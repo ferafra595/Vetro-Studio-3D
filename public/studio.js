@@ -1889,17 +1889,18 @@ function createBathroomScene(Three,back,tray){
  const plaster=finish(0xb6a490),frame=finish(0x494333,.48),terracotta=finish(0x986b4a);
  const concrete=makeSurfaceTexture(Three,'limestone').clone();
  concrete.needsUpdate=true;
- concrete.repeat.set(4,3);
- const floor=new Three.Mesh(new Three.PlaneGeometry(10100,6200),new Three.MeshStandardMaterial({
-  map:concrete,bumpMap:concrete,bumpScale:.55,roughness:.75,envMapIntensity:.25
+ concrete.repeat.set(12,12);
+ const floor=new Three.Mesh(new Three.PlaneGeometry(30000,25000),new Three.MeshStandardMaterial({
+  map:concrete,bumpMap:concrete,bumpScale:.42,roughness:.66,envMapIntensity:.31
  }));
  floor.name='Pavimento bagno';
  floor.rotation.x=-Math.PI/2;
  floor.position.set(-back.w/2,0,2000);
  floor.receiveShadow=true;
  group.add(floor);
- const box=(name,w,h,d,x,y,z,material)=>{
-  const mesh=new Three.Mesh(new Three.BoxGeometry(w,h,d),material);
+ const box=(name,w,h,d,x,y,z,material,radius=0)=>{
+  const geometry=radius?roundedSection(Three,w,h,d,radius):new Three.BoxGeometry(w,h,d);
+  const mesh=new Three.Mesh(geometry,material);
   mesh.name=name;mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
   return mesh;
  };
@@ -1918,6 +1919,22 @@ function createBathroomScene(Three,back,tray){
  wallSection('Spalla esterna finestra',windowLeft-940,windowLeft,0,ceiling);
  wallSection('Davanzale in muratura',windowLeft,jamb,0,windowBottom);
  wallSection('Architrave finestra',windowLeft,jamb,windowTop,ceiling);
+ // Interior-facing surfaces leave the shower visible from above and outside the room.
+ const roomLeft=windowLeft-940,roomRight=2200,roomDepth=6500;
+ const surface=(name,w,h,x,y,z,rx,ry,material)=>{
+  const mesh=new Three.Mesh(new Three.PlaneGeometry(w,h),material);
+  mesh.name=name;mesh.position.set(x,y,z);mesh.rotation.set(rx,ry,0);
+  mesh.receiveShadow=true;group.add(mesh);
+  return mesh;
+ };
+ const sidePlaster=finish(0xa89d8c);
+ surface('Parete laterale sinistra del bagno',roomDepth,ceiling,roomLeft,ceiling/2,roomDepth/2,0,Math.PI/2,sidePlaster);
+ surface('Parete laterale destra del bagno',roomDepth,ceiling,roomRight,ceiling/2,roomDepth/2,0,-Math.PI/2,sidePlaster);
+ surface('Soffitto del bagno',roomRight-roomLeft,roomDepth,(roomLeft+roomRight)/2,ceiling,roomDepth/2,Math.PI/2,0,finish(0xd8d0c2));
+ const led=new Three.MeshStandardMaterial({color:0xffe4c2,emissive:0xffbc78,emissiveIntensity:.82,roughness:.5});
+ box('Profilo luce a soffitto',roomRight-roomLeft-200,11,26,(roomLeft+roomRight)/2,ceiling-5,190,frame).castShadow=false;
+ box('Diffusore luce a soffitto',roomRight-roomLeft-206,3,15,(roomLeft+roomRight)/2,ceiling-11,190,led).castShadow=false;
+
  const center=(windowLeft+jamb)/2;
  const outside=document.createElement('canvas');
  outside.width=256;outside.height=512;
@@ -1938,6 +1955,16 @@ function createBathroomScene(Three,back,tray){
  box('Vista esterna',1520,windowTop-windowBottom,4,center,(windowTop+windowBottom)/2,-thickness+5,outdoor).castShadow=false;
  for(const x of [windowLeft+16,center,jamb-16])box('Montante finestra',32,windowTop-windowBottom,52,x,(windowTop+windowBottom)/2,-18,frame);
  for(const y of [windowBottom+15,windowTop-15])box('Traverso finestra',1520,30,52,center,y,-18,frame);
+ const glazing=new Three.MeshPhysicalMaterial({color:0xdde6df,metalness:0,roughness:.08,
+  transparent:true,opacity:.12,envMapIntensity:1.1,clearcoat:.8,depthWrite:false});
+ const glassHeight=windowTop-windowBottom-34;
+ for(const sign of [-1,1]){
+  const x=center+sign*376;
+  surface('Vetro finestra',716,glassHeight,x,(windowTop+windowBottom)/2,1,0,0,glazing);
+ }
+ box('Maniglia finestra',14,123,25,center-34,1060,20,frame,3);
+ box('Soglia finestra',1518,18,135,center,windowBottom-6,12,sidePlaster,2);
+
  const timber=makeSurfaceTexture(Three,'wood').clone();
  timber.needsUpdate=true;
  timber.center.set(.5,.5);timber.rotation=Math.PI/2;
@@ -1965,6 +1992,31 @@ function createBathroomScene(Three,back,tray){
  cloth.computeVertexNormals();textile.side=Three.DoubleSide;
  const towel=new Three.Mesh(cloth,textile);
  towel.position.set(758,944,168);towel.castShadow=true;towel.receiveShadow=true;group.add(towel);
+ const vanity=finish(0x39322b,.53),stone=finish(0xc0b4a0,.37),ceramic=finish(0xe3ded1,.27);
+ const vanityX=1505;
+ for(const y of [595,789])box('Cassetto sospeso',805,184,435,vanityX,y,241,vanity,6);
+ box('Piano in pietra',835,32,462,vanityX,899,242,stone,5);
+ // The basin is open at the top, with its rim and drain modelled separately.
+ const basinZ=255;
+ const bowl=new Three.Mesh(new Three.LatheGeometry([[0,0],[129,0],[174,61],[182,70],[180,75],[173,76],[164,64],[108,14],[0,14]].map(
+  ([radius,y])=>new Three.Vector2(radius,y)
+ ),48),ceramic);
+ bowl.name='Lavabo in ceramica';bowl.position.set(vanityX,915,basinZ);
+ bowl.castShadow=true;bowl.receiveShadow=true;group.add(bowl);
+ const waste=new Three.Mesh(new Three.CylinderGeometry(17,17,2,24),steel);
+ waste.name='Piletta lavabo';waste.position.set(vanityX,930,basinZ);group.add(waste);
+ const faucet=new Three.Mesh(new Three.TubeGeometry(new Three.CatmullRomCurve3([
+  new Three.Vector3(vanityX,913,76),new Three.Vector3(vanityX,1058,76),
+  new Three.Vector3(vanityX,1090,103),new Three.Vector3(vanityX,1090,165),
+  new Three.Vector3(vanityX,1078,184)
+ ]),24,9,10),steel);
+ faucet.name='Rubinetto lavabo';faucet.castShadow=true;group.add(faucet);
+ const mirror=new Three.MeshStandardMaterial({color:0x9ca7a0,metalness:1,roughness:.14,envMapIntensity:.78});
+ box('Cornice specchio',710,790,28,vanityX,1610,30,frame,18);
+ box('Specchio lavabo',682,762,6,vanityX,1610,47,mirror,15).castShadow=false;
+ const rug=finish(0x777167,.96);
+ box('Tappeto tessile',650,5,411,vanityX,2.5,785,rug,2);
+
  const px=jamb-540,pz=310;
  const pot=new Three.Mesh(new Three.LatheGeometry([
   [0,0],[124,0],[157,35],[177,120],[164,255],[172,274],[165,287],[153,278],[147,249],[0,249]
@@ -2452,11 +2504,13 @@ function roomView(){
  const Three=T(),room=V.bathroom;
  const rear=model().objects.find(o=>o.kind==='wall'&&(o.showerFixture||o.name==='Parete posteriore'));
  if(!rear)return;
- orbit.az=room.rotation.y+.20;
- orbit.el=.15;
- orbit.target=room.localToWorld(new Three.Vector3(-N(rear.w)/2-265,1350,335));
+ orbit.az=room.rotation.y+.29;
+ orbit.el=.105;
  const vertical=Math.tan(Three.MathUtils.degToRad(V.camera.fov/2));
- orbit.dist=Math.max(3510,(N(rear.w)+3130)/(2*vertical*V.camera.aspect*.94));
+ // Keep an interior composition on wide and narrow canvases.
+ const width=Math.min(N(rear.w)+3150,3700);
+ orbit.dist=Math.min(5550,Math.max(3740,width/(2*vertical*V.camera.aspect*.99)));
+ orbit.target=room.localToWorld(new Three.Vector3(-N(rear.w)*.53-70,1370,350));
  positionCamera();
 }
 function switchMode(mode){
