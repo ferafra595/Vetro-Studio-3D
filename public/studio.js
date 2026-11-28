@@ -176,7 +176,7 @@ function buildShower(add,[code,,layout,mechanism,width=1200,depth=900,returns]){
   if(layout==='angolo')panel(frontFrame,'Vetro fisso sinistro',-width/4,length-8);
   const sides=paired?[-1,1]:[layout==='angolo'?1:-1];
   for(const side of sides){
-   const leaf=panel(frontFrame,paired?'Anta '+(side<0?'sinistra':'destra'):'Anta battente',paired||layout==='angolo'?side*width/4:0,length-8,0,{openingType:'swing',openingSide:side});
+   const leaf=panel(frontFrame,paired?'Anta '+(side<0?'sinistra':'destra'):'Anta battente',paired||layout==='angolo'?side*width/4:0,length-(niche?18:8),0,{openingType:'swing',openingSide:side});
    handle(leaf,-side*(length/2-70));
   }
  }
@@ -402,7 +402,7 @@ function renderProps(){
  <form onsubmit="event.preventDefault();VS.editFitting('${o.id}',this)"><div class="vsFieldGrid">
  <label>Dal bordo sinistro (mm)<input class="field" name="x" type="number" step="any" value="${N(o.localX)}" ${['left','right'].includes(o.mountEdge)?'readonly':''}></label>
  <label>Dal basso (mm)<input class="field" name="y" type="number" step="any" value="${N(o.localY)}" ${['top','bottom'].includes(o.mountEdge)?'readonly':''}></label></div>
- <button class="btn primary">Sposta</button></form><p class="small">${fittingDimensions(o)}</p>`:'';
+ <button class="btn primary">Sposta</button></form><button class="btn" onclick="VS.frameFitting()">Inquadra accessorio</button><p class="small">${fittingDimensions(o)}</p>`:'';
  const fields=keys=>keys.map(([key,label])=>`<label>${label}<input class="field" type="number" step="0.1" value="${N(o[key],key==='mountScale'?100:0)}" onchange="VS.edit('${o.id}','${key}',this.value)"></label>`).join('');
  const finishes=['wall','floor','stair','balcony'].includes(o.kind)?`<label class="label">Finitura architettonica
  <select class="field" onchange="VS.finish(this.value)">${architecturalFinishes.map(([value,label])=>`<option value="${value}" ${o.finish===value?'selected':''}>${label}</option>`).join('')}</select></label>`:'';
@@ -416,7 +416,7 @@ function renderProps(){
  const openingFields=o.kind==='glass'?`<label class="label">Apertura<select class="field" onchange="VS.setOpening('${o.id}','openingType',this.value)"><option value="">Da modello</option>${[['fixed','Fissa'],['swing','Battente'],['slide','Scorrevole']].map(([value,label])=>`<option value="${value}" ${value===o.openingType?'selected':''}>${label}</option>`).join('')}</select></label>
  ${o.openingType==='slide'?`<label class="label">Verso di scorrimento<select class="field" onchange="VS.setOpening('${o.id}','openingSide',Number(this.value))"><option value="-1">Sinistra</option><option value="1" ${o.openingSide===1?'selected':''}>Destra</option></select></label>`:''}`:'';
  const fit=renderMeshes.get(o.id)?.userData.hingeFit;
- const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
+ const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
  const mounting=o.technicalSpec?`<p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
  el.innerHTML=`<label class="label">Nome<input class="field" value="${esc(o.name)}" onchange="VS.edit('${o.id}','name',this.value)"></label>
  ${fitting}
@@ -1253,6 +1253,59 @@ function gasketHingeSlot(mount,thickness){
  mount.quaternion.setFromRotationMatrix(rotation);
  return {center:midpoint.applyMatrix4(rotation),fits:Math.abs(gap-thickness)<=.5};
 }
+function gs304Mount(mount,fitting){
+ const Three=T();
+ let wallPlate;
+ const names=[];
+ mount.traverse(node=>{
+  if(!node.isMesh)return;
+  names.push(node.name);
+  if(/GS[-_]304[-_]D[-_]B[-_]990[-_]1[-_]S[-_]B[ _-]+P2$/i.test(node.name))wallPlate=node;
+ });
+ if(!wallPlate||names.length!==8||!['left','right'].includes(fitting.mountEdge))return null;
+ mount.updateMatrixWorld(true);
+ const glassStart=new Three.Vector3(0,-5,0).applyMatrix4(mount.matrixWorld);
+ return {wallPlate,glassStart};
+}
+function finishGS304(model){
+ const Three=T();
+ model.traverse(mesh=>{
+  if(!mesh.isMesh)return;
+  const name=mesh.name;
+  const plate=/P[123]$/i.test(name),screw=/DIN/i.test(name);
+  const gasket=/tesnenie/i.test(name),insert=/plast/i.test(name);
+  if(!plate&&!screw&&!gasket&&!insert)return;
+  for(const original of Array.isArray(mesh.material)?mesh.material:[mesh.material])original.dispose();
+  if(plate)mesh.material=hardwareMaterial(Three,{metalFinish:'satin'});
+  else if(screw)mesh.material=new Three.MeshStandardMaterial({color:0x74787b,metalness:.91,roughness:.26});
+  else mesh.material=new Three.MeshStandardMaterial({color:gasket?0x464b47:0x2c3030,roughness:.82});
+  mesh.userData.calibratedHardware=true;
+ });
+}
+function stationaryPartAtRest(node,root){
+ root.updateWorldMatrix(true,true);
+ return {node,matrix:node.matrixWorld.clone()};
+}
+function updateStationaryHardware(mesh){
+ const fixed=mesh.userData.fixedHingePart;
+ if(!fixed)return;
+ fixed.node.parent.updateWorldMatrix(true,false);
+ fixed.node.parent.matrixWorld.clone().invert().multiply(fixed.matrix).
+  decompose(fixed.node.position,fixed.node.quaternion,fixed.node.scale);
+}
+function calibratedDoorPivot(panel,parts,defaultPivot){
+ const Three=T(),axes=[];
+ for(const part of parts){
+  const pivot=renderMeshes.get(part.id)?.userData.hingeAxis;
+  if(pivot)axes.push(pivot);
+ }
+ if(!axes.length)return defaultPivot;
+ const axis=new Three.Vector3(0,1,0).applyEuler(new Three.Euler(...['rx','ry','rz'].map(key=>Three.MathUtils.degToRad(N(panel[key])))));
+ const origin=axes[0];
+ // A rigid leaf must have one common axis. Do not combine hinges installed on distinct axes.
+ if(axes.some(point=>point.clone().sub(origin).cross(axis).length()>1))return defaultPivot;
+ return origin.clone();
+}
 async function loadTechnicalGLB(o,placeholder){
  if(!window.THREE?.GLTFLoader||!V?.studio||!o.technicalId)return;
  const key=o.technicalId;
@@ -1280,14 +1333,30 @@ async function loadTechnicalGLB(o,placeholder){
   const box=new THREE.Box3().setFromObject(mount);
   const edgeMounted=['left','right','top','bottom'].includes(o.mountEdge);
   const center=gasket?.center||slot||(edgeMounted?hardwareContact(mount,box):box.getCenter(new THREE.Vector3()));
+  const calibrated=gasket?.fits?gs304Mount(mount,o):null;
   const depth=hinge?-center.z-owner.d/2:-box.min.z;
   mount.position.set(-center.x,-center.y,depth);
   if(hinge)placeholder.userData.hingeFit=slot||gasket?.fits?'glb':'glb-review';
+  if(calibrated)finishGS304(child);
   const oriented=orientHardware(THREE,o.mountEdge,mount);
-  const [dx,dy]=glassContactOffset(o);
+  let [dx,dy]=glassContactOffset(o);
+  if(calibrated){
+   const sign=o.mountEdge==='left'?1:-1;
+   const edge=o.mountEdge==='left'?0:owner.w;
+   dx=edge-o.localX-sign*(calibrated.glassStart.x-center.x);
+  }
   oriented.position.set(dx+N(o.mountX),dy+N(o.mountY),N(o.mountZ));
   placeholder.traverse(mesh=>{mesh.geometry?.dispose();mesh.material?.dispose();});
-  placeholder.clear();placeholder.add(oriented);placeholder.traverse(n=>{if(n.isMesh)n.userData.studioId=o.id});updateSlideLimits();highlight();if(U.selected===o.id)renderProps();
+  placeholder.clear();placeholder.add(oriented);
+  placeholder.traverse(n=>{if(n.isMesh)n.userData.studioId=o.id});
+  if(calibrated&&doorOpening(owner)?.type==='swing'){
+   placeholder.position.set(N(o.x),N(o.y),N(o.z));
+   placeholder.rotation.set(...['rx','ry','rz'].map(key=>THREE.MathUtils.degToRad(N(o[key]))));
+   placeholder.userData.fixedHingePart=stationaryPartAtRest(calibrated.wallPlate,placeholder);
+   placeholder.userData.hingeAxis=mount.localToWorld(new THREE.Vector3(0,-22.75,0));
+   placeholder.userData.hingeFit='gs304';
+  }
+  updateSlideLimits();highlight();if(U.selected===o.id)renderProps();
  }catch(e){console.warn('GLB accessorio non disponibile:',e)}
 }
 function disposeModel(group){
@@ -1547,7 +1616,8 @@ function previewDoors(dt){
   const position=new Three.Vector3(panel.x,panel.y,panel.z);
   const angle=new Three.Euler(...['rx','ry','rz'].map(key=>Three.MathUtils.degToRad(N(panel[key]))));
   const side=new Three.Vector3(1,0,0).applyEuler(angle);
-  const pivot=hingePlates.has(id)?doorHingePivot(panel,opening.side):position.clone().addScaledVector(side,opening.side*panel.w/2);
+  const nominalPivot=hingePlates.has(id)?doorHingePivot(panel,opening.side):position.clone().addScaledVector(side,opening.side*panel.w/2);
+  const pivot=opening.type==='swing'?calibratedDoorPivot(panel,doorParts(panel),nominalPivot):nominalPivot;
   const rotation=new Three.Quaternion().setFromAxisAngle(new Three.Vector3(0,1,0).applyEuler(angle),opening.side*progress*Math.PI*.43);
   const shift=side.clone().multiplyScalar(slideDirection(panel,opening)*(slideLimits.get(id)??panel.slideTravel??panel.w*.92)*progress);
   const hingeAngle=opening.side*progress*Math.PI*.43;
@@ -1579,12 +1649,26 @@ function previewDoors(dt){
     mesh.position.sub(pivot).applyQuaternion(rotation).add(pivot);
     mesh.quaternion.premultiply(rotation);
    }
+   if(opening.type==='swing')updateStationaryHardware(mesh);
   }
   if(!state.value&&!state.target)doorPreviews.delete(id);
  }
 }
-function highlight(){for(const [id,node] of renderMeshes){node.traverse(v=>{if(v.isMesh&&v.material?.emissive){v.material.emissive.setHex(id===U.selected?0x13798b:0);v.material.emissiveIntensity=id===U.selected?(v.userData.hardwareFinish?.065:.24):0}})}}
+function highlight(){for(const [id,node] of renderMeshes){node.traverse(v=>{if(v.isMesh&&v.material?.emissive){v.material.emissive.setHex(id===U.selected?0x13798b:0);v.material.emissiveIntensity=id===U.selected&&!v.userData.calibratedHardware?(v.userData.hardwareFinish?.065:.24):0}})}}
 function positionCamera(){if(!V?.studio)return;const target=orbit.target||new (T().Vector3)(0,1000,0);let camera=V.camera;camera.position.set(target.x+orbit.dist*Math.sin(orbit.az)*Math.cos(orbit.el),target.y+orbit.dist*Math.sin(orbit.el),target.z+orbit.dist*Math.cos(orbit.az)*Math.cos(orbit.el));camera.lookAt(target);camera.updateMatrixWorld()}
+function frameFitting(){
+ const mesh=renderMeshes.get(U.selected);
+ if(!V?.studio||!mesh)return;
+ const Three=T(),bounds=new Three.Box3().setFromObject(mesh);
+ if(bounds.isEmpty())return;
+ orbit.target=bounds.getCenter(new Three.Vector3());
+ const fitting=model().objects.find(o=>o.id===U.selected);
+ orbit.az=Three.MathUtils.degToRad(N(fitting?.ry))+(fitting?.mountEdge==='right'?.48:-.48);
+ orbit.el=.22;
+ const diameter=bounds.getSize(new Three.Vector3()).length();
+ orbit.dist=Math.max(160,diameter*2.8);
+ positionCamera();
+}
 function frameModel(){
  if(!V?.studio)return;
  const Three=T(),bounds=new Three.Box3().setFromObject(V.group);
@@ -2118,7 +2202,7 @@ window.VSCADBridge={
  else delete o.cadProfile;
  refresh(true);return {ok:true};},
 };
-window.VS={deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId){
