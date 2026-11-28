@@ -445,7 +445,7 @@ function pricingModel(){let m=model(),glass=m.objects.filter(o=>o.kind==='glass'
 function updatePricing(){let el=$id('vsQuote');if(!el)return;let p=pricingModel();el.innerHTML=`<div class="vsMetric">Vetro <b>${p.area.toFixed(2)} m²</b></div><div class="vsMetric">Materiali <b>${eur(p.material)}</b></div><div class="vsMetric">Accessori <b>${eur(p.accessories)}</b></div><div class="vsMetric">Imponibile <b>${eur(p.net)}</b></div><div class="vsMetric">Totale IVA inclusa <strong>${eur(p.total)}</strong></div><p class="small">Prezzi indicativi: da configurare nei listini della vetreria.</p>`}
 let activeProject;
 function initProject(){if(!S.current)S.current={id:null,title:'Nuovo progetto',client_id:'',status:'bozza',model:newModel(),revision:0};let m=model();if(!m.objects.length&&!m.studio.initialized){let built=build('doccia',catalog.doccia[0]);m.objects=built.objects;m.studio=built.studio;m.studio.initialized=true}U.cat=m.studio.category in catalog?m.studio.category:'doccia';if(activeProject!==S.current){activeProject=S.current;viewMode='studio';resetPresentation();savedProjectState=S.current.id?projectSignature():null;savingProject=false;saveFailed=false;U.undo=[];U.redo=[];U.selected=null}}
-function designerHTML(){initProject();return `<div class="vsWorkspace"><header class="vsHeader"><div class="vsLogo">Vetro<span>Studio</span> 3D <small id="vsTitle">${esc(S.current.title)}</small><span id="vsSaveState" class="small" role="status"></span></div><div class="vsHeadActions"><button class="btn" onclick="navigate('home')">← Gestionale</button><button class="btn" onclick="VS.shapeEditor()">2D</button><button class="btn" onclick="navigate('projects')">Apri progetto</button><button class="btn" onclick="VS.undo()" title="Annulla">↶</button><button class="btn" onclick="VS.redo()" title="Ripristina">↷</button><button class="btn primary" onclick="saveCurrent()">Salva</button><button class="btn" onclick="VS.reviewDelivery()">Controlla commessa</button><button class="btn" onclick="VS.downloadDxf()">Scarica DXF</button><select class="vsExport" onchange="VS.export(this.value);this.value='' "><option value="">Esporta...</option><option value="pdf">PDF</option><option value="png">PNG</option><option value="dxf">DXF commessa</option><option value="dxf-panel">DXF lastra selezionata</option><option value="workshop">Scheda lavorazioni</option><option value="csv">CSV</option><option value="gltf">GLTF</option></select></div></header><div class="vsContent"><nav class="vsRail">${[['models','▦','Modelli'],['draw','✎','Disegna'],['objects','▤','Elementi'],['materials','◈','Materiali']].map(([id,g,n])=>`<button onclick="VS.tab('${id}')" title="${n}" data-vstab="${id}"><b>${g}</b>${n}</button>`).join('')}</nav><aside class="vsLeft" id="vsLeft"><button class="vsCollapse" onclick="VS.toggleLeft()">‹</button><div id="vsSide"></div></aside><main class="vsViewport"><canvas id="canvas3d"></canvas><div class="vsCam"><button onclick="VS.camera('iso')">3D</button><button onclick="VS.camera('front')">Frontale</button><button onclick="VS.camera('side')">Laterale</button><button onclick="VS.camera('top')">Dall'alto</button></div><div class="vsViewTools"><button onclick="VS.frame()">⌗ Inquadra</button><button onclick="VS.toggleRight()">☷ Proprietà</button></div><div class="vsBottom"><label class="vsMode"><span>Vista</span><select id="vsVisualBtn" aria-label="Vista" onchange="VS.viewMode(this.value)"><option value="studio">Studio</option><option value="real">Ambiente</option><option value="technical">Tecnico</option></select></label><button onclick="VS.toggleQuote()">Commessa</button><button onclick="VS.toggleSnap()" id="vsSnapBtn">🧲 Snap: ON</button><button onclick="VS.toggleLeft()">☰ Strumenti</button></div><div class="vsHelp">Clic sull’anta per aprirla · Alt + trascina per ruotare</div></main><aside class="vsRight" id="vsRight"><div class="vsRightHead"><strong>Proprietà</strong><button class="btn" onclick="VS.toggleRight()">×</button></div><div id="vsProps"></div><details id="vsQuoteDetails"><summary>Commessa</summary><div id="vsQuote"></div>${[['labour','Lavorazioni €'],['installation','Posa €'],['transport','Trasporto €'],['margin','Ricarico %'],['discount','Sconto %'],['vat','IVA %']].map(([k,l])=>`<label class="label">${l}</label><input class="field" type="number" value="${N(model()[k])}" onchange="VS.cost('${k}',this.value)">`).join('')}<hr><label class="label">Titolo progetto</label><input class="field" value="${esc(S.current.title)}" oninput="S.current.title=this.value;VS.title();VS.saveState()"><label class="label">Cliente</label><select onchange="S.current.client_id=this.value;VS.saveState()"><option value="">Non assegnato</option>${S.clients.map(c=>`<option value="${c.id}" ${c.id===S.current.client_id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></details></aside></div></div>`}
+function designerHTML(){initProject();return `<div class="vsWorkspace"><header class="vsHeader"><div class="vsLogo">Vetro<span>Studio</span> 3D <small id="vsTitle">${esc(S.current.title)}</small><span id="vsSaveState" class="small" role="status"></span></div><div class="vsHeadActions"><button class="btn" onclick="navigate('home')">← Gestionale</button><button class="btn" onclick="VS.shapeEditor()">2D</button><button class="btn" onclick="navigate('projects')">Apri progetto</button><button class="btn" onclick="VS.undo()" title="Annulla">↶</button><button class="btn" onclick="VS.redo()" title="Ripristina">↷</button><button class="btn primary" onclick="saveCurrent()">Salva</button><button class="btn" onclick="VS.reviewDelivery()">Controlla commessa</button><button class="btn" onclick="VS.downloadDxf()">Scarica DXF</button><select class="vsExport" onchange="VS.export(this.value);this.value='' "><option value="">Esporta...</option><option value="pdf">PDF</option><option value="png">PNG</option><option value="dxf">DXF commessa</option><option value="dxf-panel">DXF lastra selezionata</option><option value="workshop">Scheda lavorazioni</option><option value="csv">CSV</option><option value="gltf">GLTF</option></select></div></header><div class="vsContent"><nav class="vsRail">${[['models','▦','Modelli'],['draw','✎','Disegna'],['objects','▤','Elementi'],['materials','◈','Materiali']].map(([id,g,n])=>`<button onclick="VS.tab('${id}')" title="${n}" data-vstab="${id}"><b>${g}</b>${n}</button>`).join('')}</nav><aside class="vsLeft" id="vsLeft"><button class="vsCollapse" onclick="VS.toggleLeft()">‹</button><div id="vsSide"></div></aside><main class="vsViewport"><canvas id="canvas3d"></canvas><div class="vsCam"><button onclick="VS.camera('iso')">3D</button><button onclick="VS.camera('front')">Frontale</button><button onclick="VS.camera('side')">Laterale</button><button onclick="VS.camera('top')">Dall'alto</button></div><div class="vsViewTools"><button onclick="VS.frame()">⌗ Inquadra</button><button id="vsRoomView" onclick="VS.roomView()" hidden>Vista bagno</button><button onclick="VS.toggleRight()">☷ Proprietà</button></div><div class="vsBottom"><label class="vsMode"><span>Vista</span><select id="vsVisualBtn" aria-label="Vista" onchange="VS.viewMode(this.value)"><option value="studio">Studio</option><option value="real">Ambiente</option><option value="technical">Tecnico</option></select></label><button onclick="VS.toggleQuote()">Commessa</button><button onclick="VS.toggleSnap()" id="vsSnapBtn">🧲 Snap: ON</button><button onclick="VS.toggleLeft()">☰ Strumenti</button></div><div class="vsHelp">Clic sull’anta per aprirla · Alt + trascina per ruotare</div></main><aside class="vsRight" id="vsRight"><div class="vsRightHead"><strong>Proprietà</strong><button class="btn" onclick="VS.toggleRight()">×</button></div><div id="vsProps"></div><details id="vsQuoteDetails"><summary>Commessa</summary><div id="vsQuote"></div>${[['labour','Lavorazioni €'],['installation','Posa €'],['transport','Trasporto €'],['margin','Ricarico %'],['discount','Sconto %'],['vat','IVA %']].map(([k,l])=>`<label class="label">${l}</label><input class="field" type="number" value="${N(model()[k])}" onchange="VS.cost('${k}',this.value)">`).join('')}<hr><label class="label">Titolo progetto</label><input class="field" value="${esc(S.current.title)}" oninput="S.current.title=this.value;VS.title();VS.saveState()"><label class="label">Cliente</label><select onchange="S.current.client_id=this.value;VS.saveState()"><option value="">Non assegnato</option>${S.clients.map(c=>`<option value="${c.id}" ${c.id===S.current.client_id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></details></aside></div></div>`}
 // Three.js rendering. Single source of truth: model().objects.
 function glassPanels(){return model().objects.filter(o=>['glass','mirror'].includes(o.kind));}
 const cadColors=['#126776','#a24921','#5455a0','#39764b','#945173','#68503a'];
@@ -1047,6 +1047,9 @@ function createMesh(o){
   const makeFace=(a,b)=>{if(o.kind==='wall'&&surface.startsWith('tile'))return porcelainFace(Three,surface,a,b);const t=source.clone();t.needsUpdate=true;t.repeat.set(Math.max(.2,a/650),Math.max(.2,b/650));return new Three.MeshStandardMaterial({map:t,roughness:surface==='marble'?.32:surface==='limestone'?.56:surface==='deckWood'?.67:.8,metalness:0,color:surface==='deckWood'?0xb9a58b:0xffffff})};
   material=[makeFace(o.d,o.h),makeFace(o.d,o.h),makeFace(o.w,o.d),makeFace(o.w,o.d),makeFace(o.w,o.h),makeFace(o.w,o.h)];
  }else material=hardwareMaterial(Three,o);
+ if(V?.bathroom?.visible&&model().studio.category==='doccia'&&o.kind==='wall'&&o.finish==='tile'&&o.name==='Parete sinistra'){
+  for(const face of material)face.color.setHex(0x21575b);
+ }
  const mesh=new Three.Mesh(geo,material);mesh.position.set(N(o.x),N(o.y),N(o.z));mesh.rotation.set(N(o.rx)*Math.PI/180,N(o.ry)*Math.PI/180,N(o.rz)*Math.PI/180);mesh.castShadow=!glass;mesh.receiveShadow=true;mesh.userData.studioId=o.id;
  if(glass){
   const roomGlass=['doccia','porta','vetrina'].includes(model().studio.category);
@@ -1626,7 +1629,13 @@ function drawScene(){
   if(o.technicalSpec)linkedAccessoryPosition(o);
   if(o.accessoryType==='maniglia')seatDoorHandle(o);
   if(o.kind==='accessory')seatStandardFastener(o);
-  const mesh=createMesh(o);
+  let mesh;
+  if(V.bathroom?.visible&&o.kind==='wall'&&['Parete sinistra','Parete destra'].includes(o.name)&&!N(o.rx)&&!N(o.rz)){
+   // Continue the wall to the room floor while keeping its mounting datum.
+   const drop=Math.max(0,N(o.y)-N(o.h)/2-V.bathroom.position.y);
+   mesh=createMesh({...o,h:N(o.h)+drop});
+   mesh.geometry.translate(0,-drop/2,0);
+  }else mesh=createMesh(o);
   mesh.position.z+=closedTrackOffset(o);
   group.add(mesh);renderMeshes.set(o.id,mesh);
   if(o.technicalId)loadTechnicalGLB(o,mesh);
@@ -1803,7 +1812,8 @@ function frameModel(){
  V.backdrop.position.set(orbit.target.x,bounds.min.y+span*3,orbit.target.z-span*3);
  V.backdrop.scale.set(12*span,6*span,1);
  V.sun.target.position.copy(orbit.target);
- V.sun.position.copy(orbit.target).add(new Three.Vector3(1.5,2.4,1.2).multiplyScalar(span));
+ V.lightSpan=span;
+ positionStudioSun();
  Object.assign(V.sun.shadow.camera,{left:-span*1.5,right:span*1.5,top:span*1.5,bottom:-span*1.5,far:span*7});
  V.sun.shadow.camera.updateProjectionMatrix();
  V.windowFill.target.position.copy(orbit.target);
@@ -1873,112 +1883,123 @@ function studioBackdrop(Three){
  map.encoding=Three.sRGBEncoding;
  return new Three.Mesh(new Three.PlaneGeometry(1,1),new Three.MeshBasicMaterial({map}));
 }
-function bathroomFloor(Three){
- const canvas=document.createElement('canvas');
- canvas.width=512;canvas.height=256;
- const ctx=canvas.getContext('2d');
- let seed=8027;
- const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
- const planks=['#a8957c','#9b886e','#ae9b80','#b19e85'];
- for(let row=0;row<4;row++){
-  const y=row*64,offset=row%2?-256:0;
-  ctx.fillStyle='#6d5d4e';ctx.fillRect(0,y,512,64);
-  for(let x=offset;x<512;x+=512){
-   ctx.fillStyle=planks[row];ctx.fillRect(x+1,y+1,510,62);
-   for(let i=0;i<74;i++){
-    const line=y+2+rnd()*59,drift=(rnd()-.5)*1.8;
-    ctx.strokeStyle=i%3?'rgba(74,51,36,.13)':'rgba(255,239,207,.14)';
-    ctx.lineWidth=.3+rnd()*.8;
-    ctx.beginPath();ctx.moveTo(x+2,line);
-    ctx.bezierCurveTo(x+140,line+drift,x+335,line-drift,x+510,line+drift);
-    ctx.stroke();
-   }
-  }
- }
- const map=new Three.CanvasTexture(canvas);
- map.encoding=Three.sRGBEncoding;
- map.wrapS=map.wrapT=Three.RepeatWrapping;
- map.repeat.set(7,7);map.anisotropy=8;
- return new Three.MeshStandardMaterial({map,roughness:.64,envMapIntensity:.32});
-}
 function createBathroomScene(Three,back,tray){
- const group=new Three.Group(),rough=(color,value=.72)=>new Three.MeshStandardMaterial({color,roughness:value,envMapIntensity:.47});
- const plaster=rough(0xc1b5a4),frame=rough(0x323231,.46);
- const sill=rough(0xb4a797,.41),wood=rough(0x514036,.51);
- const metal=hardwareMaterial(Three,{metalFinish:'black'});
- const glass=new Three.MeshBasicMaterial({color:0xe8edec,toneMapped:false});
- const cove=new Three.MeshBasicMaterial({color:0xffedcd,toneMapped:false});
- const floor=new Three.Mesh(new Three.PlaneGeometry(8400,5800),bathroomFloor(Three));
+ const group=new Three.Group();
+ const finish=(color,roughness=.72)=>new Three.MeshStandardMaterial({color,roughness,envMapIntensity:.38});
+ const plaster=finish(0xb6a490),frame=finish(0x494333,.48),terracotta=finish(0x986b4a);
+ const concrete=makeSurfaceTexture(Three,'limestone').clone();
+ concrete.needsUpdate=true;
+ concrete.repeat.set(4,3);
+ const floor=new Three.Mesh(new Three.PlaneGeometry(10100,6200),new Three.MeshStandardMaterial({
+  map:concrete,bumpMap:concrete,bumpScale:.55,roughness:.75,envMapIntensity:.25
+ }));
+ floor.name='Pavimento bagno';
  floor.rotation.x=-Math.PI/2;
- floor.position.set(900,0,600);floor.receiveShadow=true;group.add(floor);
- const box=(name,w,h,d,x,y,z,material,radius=0)=>{
-  const geometry=radius?roundedSection(Three,w,h,d,radius):new Three.BoxGeometry(w,h,d);
-  const mesh=new Three.Mesh(geometry,material);
+ floor.position.set(-back.w/2,0,2000);
+ floor.receiveShadow=true;
+ group.add(floor);
+ const box=(name,w,h,d,x,y,z,material)=>{
+  const mesh=new Three.Mesh(new Three.BoxGeometry(w,h,d),material);
   mesh.name=name;mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
   return mesh;
  };
- // The tiled rear wall is the central section of the room wall.
- // Use its front face as the datum for the adjoining plaster and the furnishings.
- const wallZ=-75, thickness=N(back.d), width=N(back.w);
- const base=N(tray.y)-N(tray.h)/2;
- const tileBottom=N(back.y)-N(back.h)/2-base;
- const tileTop=tileBottom+N(back.h);
- const ceiling=Math.max(3600,tileTop);
- const wallSection=(name,left,right,bottom,top)=>{
+ const thickness=N(back.d),width=N(back.w),base=N(tray.y)-N(tray.h)/2;
+ const tileBottom=N(back.y)-N(back.h)/2-base,tileTop=tileBottom+N(back.h);
+ const ceiling=Math.max(2920,tileTop+120);
+ const wallSection=(name,left,right,bottom,top,material=plaster)=>{
   if(top<=bottom)return;
-  return box(name,right-left,top-bottom,thickness,(left+right)/2,(top+bottom)/2,-thickness/2,plaster);
+  return box(name,right-left,top-bottom,thickness,(left+right)/2,(top+bottom)/2,-thickness/2,material);
  };
- const windowLeft=100,windowRight=1570;
- wallSection('Proseguimento sinistro parete bagno',-width-1100,-width,0,ceiling);
+ const jamb=-width-135, windowLeft=jamb-1520,windowBottom=38,windowTop=2520;
+ wallSection('Proseguimento sinistro parete bagno',jamb,-width,0,ceiling);
  wallSection('Parete sopra il rivestimento doccia',-width,0,tileTop,ceiling);
  wallSection('Base sotto il rivestimento doccia',-width,0,0,tileBottom);
- wallSection('Parete prima della finestra',0,windowLeft,0,ceiling);
- wallSection('Parete sottofinestra',windowLeft,windowRight,0,320);
- wallSection('Parete sopra finestra',windowLeft,windowRight,2540,ceiling);
- wallSection('Parete lavabo',windowRight,3415,0,ceiling);
- const furnishings=new Three.Group();
- const firstFurnishing=group.children.length;
- box('Vetrata diffusa',1440,2230,10,650,1430,wallZ-28,glass).castShadow=false;
- for(const x of [-84,650,1384])box('Montante finestra',26,2220,44,x,1430,wallZ+20,frame,1);
- for(const y of [320,2540])box('Traverso finestra',1470,32,46,650,y,wallZ+20,frame,2);
- box('Davanzale',1500,26,185,650,319,wallZ+28,sill,3);
- box('Cornice luminosa',1750,14,32,2130,2510,wallZ+82,cove).castShadow=false;
- for(const y of [645,804])box('Cassetto sospeso',1120,148,425,1980,y,wallZ+275,wood,3);
- box('Piano lavabo',1160,34,454,1980,907,wallZ+273,sill,4);
- box('Vasca lavabo',435,98,280,1890,956,wallZ+265,rough(0xded8cf,.37),9);
- const basinLip=box('Interno lavabo',381,4,231,1890,1006,wallZ+265,rough(0x98948a,.37),8);
- basinLip.castShadow=false;
- box('Miscelatore',17,155,18,1890,998,wallZ+113,metal,3);
- box('Bocca miscelatore',18,15,96,1890,1070,wallZ+157,metal,3);
- box('Cornice specchio',760,790,23,1980,1570,wallZ+104,frame,2);
- box('Specchio ambiente',730,760,5,1980,1570,wallZ+118,new Three.MeshStandardMaterial({color:0x9faba9,metalness:1,roughness:.085,envMapIntensity:.82}));
- const pot=new Three.Mesh(new Three.CylinderGeometry(119,78,230,36),rough(0x686257,.72));
- pot.position.set(510,115,235);pot.castShadow=true;group.add(pot);
- const soil=new Three.Mesh(new Three.CylinderGeometry(108,108,6,28),rough(0x332c24,.91));
- soil.position.set(510,229,235);group.add(soil);
- const foliage=[rough(0x39492d,.67),rough(0x566744,.63),rough(0x283b2a,.72)];
- const stem=rough(0x504536,.78);
- for(let i=0;i<9;i++){
-  const angle=i*2.3999,dx=Math.cos(angle),dz=Math.sin(angle),length=390+(i%4)*115;
-  const start=new Three.Vector3(510,231,235);
-  const end=new Three.Vector3(510+dx*(110+(i%3)*50),230+length,235+dz*130);
-  const branch=new Three.Mesh(new Three.CylinderGeometry(2.7,4.6,start.distanceTo(end),8),stem);
-  branch.position.copy(start).lerp(end,.5);
-  branch.quaternion.setFromUnitVectors(new Three.Vector3(0,1,0),end.clone().sub(start).normalize());
-  branch.castShadow=true;group.add(branch);
-  for(let j=0;j<4;j++){
-   const leaf=new Three.Mesh(new Three.SphereGeometry(1,10,6),foliage[(i+j)%3]);
-   leaf.position.copy(start).lerp(end,.4+j*.19);
-   leaf.position.x+=Math.cos(angle+j*2.2)*59;
-   leaf.position.z+=Math.sin(angle+j*2.2)*51;
-   leaf.rotation.set(.41+j*.15,angle+j*.9,.44);
-   leaf.scale.set(51-j*3,3.4,21-j);
-   leaf.castShadow=true;group.add(leaf);
-  }
+ wallSection('Parete dietro i listelli',0,2200,0,ceiling,finish(0x382a24));
+ wallSection('Spalla esterna finestra',windowLeft-940,windowLeft,0,ceiling);
+ wallSection('Davanzale in muratura',windowLeft,jamb,0,windowBottom);
+ wallSection('Architrave finestra',windowLeft,jamb,windowTop,ceiling);
+ const center=(windowLeft+jamb)/2;
+ const outside=document.createElement('canvas');
+ outside.width=256;outside.height=512;
+ const ctx=outside.getContext('2d'),sky=ctx.createLinearGradient(0,0,0,512);
+ sky.addColorStop(0,'#eef3ed');sky.addColorStop(.57,'#fff8e5');sky.addColorStop(1,'#bfc1a2');
+ ctx.fillStyle=sky;ctx.fillRect(0,0,256,512);
+ let seed=39521;
+ const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ for(let i=0;i<270;i++){
+  const x=rng()*256,y=164+rng()*360,r=3+rng()*24;
+  if(Math.abs(x-120)<54&&y<350)continue;
+  ctx.fillStyle=i%2?'rgba(128,137,89,.07)':'rgba(174,148,104,.08)';
+  ctx.beginPath();ctx.ellipse(x,y,r,r*.65,0,0,Math.PI*2);ctx.fill();
  }
- for(const mesh of group.children.slice(firstFurnishing))furnishings.add(mesh);
- furnishings.position.x=windowLeft+85;
- group.add(furnishings);
+ const view=new Three.CanvasTexture(outside);
+ view.encoding=Three.sRGBEncoding;
+ const outdoor=new Three.MeshBasicMaterial({map:view,toneMapped:false});
+ box('Vista esterna',1520,windowTop-windowBottom,4,center,(windowTop+windowBottom)/2,-thickness+5,outdoor).castShadow=false;
+ for(const x of [windowLeft+16,center,jamb-16])box('Montante finestra',32,windowTop-windowBottom,52,x,(windowTop+windowBottom)/2,-18,frame);
+ for(const y of [windowBottom+15,windowTop-15])box('Traverso finestra',1520,30,52,center,y,-18,frame);
+ const timber=makeSurfaceTexture(Three,'wood').clone();
+ timber.needsUpdate=true;
+ timber.center.set(.5,.5);timber.rotation=Math.PI/2;
+ const walnut=new Three.MeshStandardMaterial({color:0x80604e,map:timber,bumpMap:timber,bumpScale:.43,roughness:.61,envMapIntensity:.23});
+ const slatGeometry=roundedSection(Three,19,ceiling,18,2);
+ const slats=new Three.InstancedMesh(slatGeometry,walnut,75);
+ const matrix=new Three.Matrix4();
+ for(let i=0;i<slats.count;i++){
+  slats.setMatrixAt(i,matrix.makeTranslation(18+i*29,ceiling/2,9));
+  const tone=.76+rng()*.24;
+  slats.setColorAt(i,new Three.Color(tone,tone,tone));
+ }
+ slats.castShadow=true;slats.receiveShadow=true;group.add(slats);
+ const steel=hardwareMaterial(Three,{metalFinish:'satin'});
+ box('Staffa portasalviette',30,45,139,430,1150,87,steel);
+ box('Barra portasalviette',550,19,24,679,1150,148,steel);
+ box('Staffa portasalviette',30,45,139,929,1150,87,steel);
+ const textile=finish(0xb7b4a7,.93);
+ const cloth=new Three.PlaneGeometry(259,430,24,18);
+ const points=cloth.attributes.position;
+ for(let i=0;i<points.count;i++){
+  const x=points.getX(i),y=points.getY(i);
+  points.setZ(i,Math.sin(x/10)*3+Math.sin(x/23)*7+(y/430+.5)**8*8);
+ }
+ cloth.computeVertexNormals();textile.side=Three.DoubleSide;
+ const towel=new Three.Mesh(cloth,textile);
+ towel.position.set(758,944,168);towel.castShadow=true;towel.receiveShadow=true;group.add(towel);
+ const px=jamb-540,pz=310;
+ const pot=new Three.Mesh(new Three.LatheGeometry([
+  [0,0],[124,0],[157,35],[177,120],[164,255],[172,274],[165,287],[153,278],[147,249],[0,249]
+ ].map(([x,y])=>new Three.Vector2(x,y)),40),terracotta);
+ pot.position.set(px,0,pz);pot.castShadow=true;pot.receiveShadow=true;group.add(pot);
+ const soil=new Three.Mesh(new Three.CylinderGeometry(148,148,5,32),finish(0x3a2a20));
+ soil.position.set(px,253,pz);group.add(soil);
+ const greens=[finish(0x324727),finish(0x435837),finish(0x536744)];
+ const stem=finish(0x5d6230);
+ for(let i=0;i<12;i++){
+  const angle=i*2.39996,span=250+rng()*420,height=490+rng()*590;
+  const radial=new Three.Vector3(Math.cos(angle),0,Math.sin(angle));
+  const lateral=new Three.Vector3(-radial.z,0,radial.x);
+  const start=new Three.Vector3(px,255,pz);
+  const curve=new Three.QuadraticBezierCurve3(start,start.clone().addScaledVector(radial,span*.33).add(new Three.Vector3(0,height*.94,0)),start.clone().addScaledVector(radial,span).add(new Three.Vector3(0,height,0)));
+  const stalk=new Three.Mesh(new Three.TubeGeometry(curve,14,2.7,6),stem);
+  group.add(stalk);
+  const vertices=[];
+  for(let j=0;j<14;j++){
+   const t=.29+j*.047, p=curve.getPoint(t),length=(1-t)*188+13;
+   for(const side of [-1,1]){
+    const tip=p.clone().addScaledVector(lateral,side*length).addScaledVector(radial,length*.65);
+    tip.y-=length*.2;
+    const middle=p.clone().lerp(tip,.41);
+    const edge=radial.clone().multiplyScalar(19*(1-t)+5);
+    const a=middle.clone().add(edge),b=middle.clone().sub(edge);
+    for(const v of [p,a,tip,p,tip,b])vertices.push(v.x,v.y,v.z);
+   }
+  }
+  const geometry=new Three.BufferGeometry();
+  geometry.setAttribute('position',new Three.Float32BufferAttribute(vertices,3));geometry.computeVertexNormals();
+  const material=greens[i%greens.length];material.side=Three.DoubleSide;
+  const frond=new Three.Mesh(geometry,material);
+  frond.castShadow=true;frond.receiveShadow=true;group.add(frond);
+ }
  return group;
 }
 function disposeBathroomScene(room){
@@ -2014,11 +2035,19 @@ function updateBathroomScene(){
  V.windowFill.visible=Boolean(tray&&back);
  V.floor.visible=!(tray&&back);
 }
+function positionStudioSun(){
+ const Three=T();
+ const key=V.bathroom?.visible?new Three.Vector3(-3.6,3.4,1.65).applyEuler(V.bathroom.rotation):new Three.Vector3(1.5,2.4,1.2);
+ V.sun.position.copy(V.sun.target.position).addScaledVector(key,V.lightSpan||1500);
+}
 function applyStudioLighting(){
  const button=$id('vsVisualBtn');
  if(button)button.value=viewMode;
  const category=model().studio.category;
  updateBathroomScene();
+ const roomButton=$id('vsRoomView');
+ if(roomButton)roomButton.hidden=!V.bathroom?.visible;
+ positionStudioSun();
  if(V.lightingMode===viewMode&&V.lightingCategory===category)return;
  V.lightingMode=viewMode;V.lightingCategory=category;
  const studio=viewMode==='studio',bathroom=studio&&category==='doccia';
@@ -2028,9 +2057,9 @@ function applyStudioLighting(){
  V.backdrop.visible=!studio;
  V.floor.material=studio?V.presentationFloor:V.ambientFloor;
  const room=['doccia','porta','vetrina','specchio'].includes(category);
- V.sun.intensity=studio?(bathroom?.38:room?.64:.82):1.15;
- V.hemisphere.intensity=studio?(category==='doccia'?.46:room?.32:.38):.7;
- V.renderer.toneMappingExposure=studio?(bathroom?.96:room?.87:1.06):.9;
+ V.sun.intensity=studio?(bathroom?1.68:room?.64:.82):1.15;
+ V.hemisphere.intensity=studio?(category==='doccia'?.24:room?.32:.38):.7;
+ V.renderer.toneMappingExposure=studio?(bathroom?.90:room?.87:1.06):.9;
 }
 function initStudio(){
  if(!T())return toast('Three.js non caricato');
@@ -2059,7 +2088,7 @@ function initStudio(){
  sun.shadow.normalBias=2;
  sun.shadow.radius=3.8;
  scene.add(sun,sun.target);
- const windowFill=new Three.DirectionalLight(0xfff3dc,.64);
+ const windowFill=new Three.DirectionalLight(0xffefe1,.22);
  windowFill.visible=false;
  scene.add(windowFill,windowFill.target);
  const ambientFloor=new Three.MeshStandardMaterial({color:0xa6b0b6,roughness:.64,envMapIntensity:.32});
@@ -2418,6 +2447,18 @@ function toggleLeft(){document.body.classList.toggle('vsLeftClosed')}
 function toggleRight(){document.body.classList.toggle('vsRightClosed')}
 function toggleQuote(){document.body.classList.remove('vsRightClosed');$id('vsQuoteDetails').open=!$id('vsQuoteDetails').open}
 function cameraPreset(k){const p={front:[0,0],side:[Math.PI/2,0],top:[0,Math.PI/2-.02]}[k]||presentationAngle();orbit.az=p[0];orbit.el=p[1];frameModel()}
+function roomView(){
+ if(!V?.bathroom?.visible)return;
+ const Three=T(),room=V.bathroom;
+ const rear=model().objects.find(o=>o.kind==='wall'&&(o.showerFixture||o.name==='Parete posteriore'));
+ if(!rear)return;
+ orbit.az=room.rotation.y+.20;
+ orbit.el=.15;
+ orbit.target=room.localToWorld(new Three.Vector3(-N(rear.w)/2-265,1350,335));
+ const vertical=Math.tan(Three.MathUtils.degToRad(V.camera.fov/2));
+ orbit.dist=Math.max(3510,(N(rear.w)+3130)/(2*vertical*V.camera.aspect*.94));
+ positionCamera();
+}
 function switchMode(mode){
  if(!['real','studio','technical'].includes(mode))return;
  viewMode=mode;
@@ -2450,7 +2491,7 @@ window.VSCADBridge={
  else delete o.cadProfile;
  refresh(true);return {ok:true};},
 };
-window.VS={frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId){
