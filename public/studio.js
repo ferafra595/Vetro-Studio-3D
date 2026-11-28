@@ -32,63 +32,138 @@ function redo(){if(!U.redo.length)return;U.undo.push(JSON.stringify({objects:mod
 function push(a,kind,name,x,y,z,w,h,d,ext={}){a.push(object(kind,name,x,y,z,w,h,d,ext));return a[a.length-1]}
 const VEC=(x,z)=>({x,z}),shift=(p,d,a)=>VEC(p.x+d.x*a,p.z+d.z*a);
 function runStairs(c){
- const a=[],steps=Math.max(4,Math.round(N(c.steps,12))),rise=Math.max(110,N(c.rise,175)),tread=Math.max(200,N(c.tread,285)),width=Math.max(650,N(c.width,1050)),railH=Math.max(900,N(c.railHeight,1050)),glassT=Math.max(6,N(c.thickness,12)),finish=c.finish||'wood',gap=14,layout=c.layout||'straight',fix=c.fix||'borchie';
- const first=layout==='straight'?steps:Math.ceil(steps/2),second=steps-first,half=width/2,landingSize=width+220;
- const flights=[],edges=[];
- const pt=(x,z)=>({x,z});const along=(p,d,t)=>pt(p.x+d.x*t,p.z+d.z*t);
+ const a=[],steps=Math.max(4,Math.round(N(c.steps,12))),rise=Math.max(110,N(c.rise,175)),tread=Math.max(200,N(c.tread,285));
+ const width=Math.max(650,N(c.width,1050)),railH=Math.max(900,N(c.railHeight,1050)),glassT=Math.max(6,N(c.thickness,12));
+ const finish=c.finish||'wood',layout=c.layout||'straight',fix=c.fix||'borchie',half=width/2,well=220,slab=285;
+ const flights=[],railEnds=[],sides=c.side==='both'?[1,-1]:[c.side==='left'?-1:1];
+ const first=layout==='straight'?steps:Math.ceil(steps/2);
  function flight(name,start,dir,count,baseSteps){
-   const perp=pt(-dir.z,dir.x),total=count*tread;
-   for(let i=0;i<count;i++){
-     const center=along(start,dir,(i+.5)*tread),top=(baseSteps+i+1)*rise;
-     const horizontal=Math.abs(dir.x)>.5;
-     push(a,'stair',name+' · gradino '+(i+1),center.x,top-24,center.z,horizontal?tread-5:width,48,horizontal?width:tread-5,{finish,group:name,beveled:true,treadDirection:[dir.x,dir.z]});
-     push(a,'wall',name+' · alzata '+(i+1),center.x,top/2-26,center.z,horizontal?tread-8:width,Math.max(12,top-52),horizontal?width:tread-8,{finish:'concrete',group:name});
-   }
-   flights.push({name,start,end:along(start,dir,total),dir,perp,total,startHeight:baseSteps*rise,endHeight:(baseSteps+count)*rise});
+  const normal=VEC(-dir.z,dir.x),length=count*tread,y0=baseSteps*rise,y1=(baseSteps+count)*rise;
+  const middle=shift(start,dir,length/2),horizontal=dir.x!==0;
+  const core=[],bottom=t=>Math.max(0,y0+t/tread*rise-slab);
+  const landingCut=(slab-y0)*tread/rise;
+  core.push([0,bottom(0)]);
+  if(landingCut>0&&landingCut<length)core.push([landingCut,0]);
+  core.push([length,bottom(length)],[length,y1-42]);
+  for(let i=count-1;i>=0;i--){
+   const top=(baseSteps+i+1)*rise;
+   core.push([i*tread,top-42]);
+   if(i)core.push([i*tread,top-rise-42]);
+   const center=shift(start,dir,(i+.5)*tread-3);
+   push(a,'stair',name+' · gradino '+(i+1),center.x,top-21,center.z,horizontal?tread+5:width,42,horizontal?width:tread+5,
+    {finish,group:name,beveled:true,treadDirection:[dir.x,dir.z]});
+  }
+  push(a,'wall',name+' · struttura in calcestruzzo',middle.x,y1/2,middle.z,horizontal?length:width,y1,horizontal?width:length,
+   {finish:'limestone',group:name,stairSection:{polygon:core,span:length,width,angle:-Math.atan2(dir.z,dir.x)}});
+  const end=shift(start,dir,length);
+  flights.push({name,start,end,dir,normal,y0,y1,bottom});
+  return end;
  }
- const firstStart=pt(-first*tread/2,0);flight('Rampa 1',firstStart,pt(1,0),first,0);
- const joint=flights[0].end,level=first*rise;let landing=null;
- if(layout==='straight'){landing={x:joint.x+550,z:0,w:1100,d:width};}
- if(layout==='L'){landing={x:joint.x+landingSize/2,z:-landingSize/2+half,w:landingSize,d:landingSize};let secondStart=pt(joint.x+landingSize/2,joint.z-landingSize+half);flight('Rampa 2',secondStart,pt(0,-1),second,first);}
- if(layout==='U'){landing={x:joint.x+landingSize/2,z:-half-110,w:landingSize,d:width*2+220};let secondStart=pt(joint.x,joint.z-width-220);flight('Rampa 2',secondStart,pt(-1,0),second,first);}
- push(a,'floor','Pianerottolo',landing.x,level-65,landing.z,landing.w,130,landing.d,{finish,group:'Pianerottolo',beveled:true});
- function paneLine(name,p0,p1,y0,y1,offsetSign=1){
-   const dx=p1.x-p0.x,dz=p1.z-p0.z,L=Math.hypot(dx,dz);if(L<120)return;
-   const dir=pt(dx/L,dz/L),normal=pt(-dir.z,dir.x),xoff=(width/2+glassT/2+45)*offsetSign;
-   const count=Math.max(1,Math.ceil(L/Math.max(500,N(c.maxPanel,1100)))),panelLen=L/count,rot=-Math.atan2(dir.z,dir.x)*180/Math.PI;
-   const start=along(p0,normal,xoff);
-   for(let i=0;i<count;i++){
-     const t0=i*panelLen+gap/2,t1=(i+1)*panelLen-gap/2,pW=t1-t0;if(pW<100)continue;
-     const b0=y0+(y1-y0)*t0/L+40,b1=y0+(y1-y0)*t1/L+40;
-     const base=Math.min(b0,b1),height=railH+Math.abs(b1-b0),mid=along(start,dir,(t0+t1)/2);
-     const shape=[[0,b0-base],[pW,b1-base],[pW,b1-base+railH],[0,b0-base+railH]];
-     const glass=push(a,'glass',name+' · pannello '+(i+1),mid.x,base+height/2,mid.z,pW,height,glassT,{ry:rot,shape,group:name,finish:'clear'});
-     if(fix==='borchie'||fix==='morsetti'){
-       for(const local of [.22,.78]){
-         const t=t0+pW*local,q=along(start,dir,t),cy=y0+(y1-y0)*t/L+165;
-         push(a,'accessory',(fix==='borchie'?'Borchia':'Morsetto')+' · '+name,q.x+normal.x*25,cy,q.z+normal.z*25,52,52,28,{accessoryType:fix==='borchie'?'borchia':'morsetto',attachTo:glass.id,ry:rot,group:name});
-       }
-     }
-     if(fix==='profilo')push(a,'profile','Profilo base · '+name,mid.x,(b0+b1)/2-14,mid.z,pW,32,36,{profileRole:'shoe',ry:rot,rz:Math.atan2(b1-b0,pW)*180/Math.PI,group:name});
-     if(c.handrail)push(a,'profile','Corrimano · '+name,mid.x,(b0+b1)/2+railH+18,mid.z,pW+gap,38,38,{ry:rot,rz:Math.atan2(b1-b0,pW)*180/Math.PI,group:name});
-   }
-   if(fix==='montanti')for(let i=0;i<=count;i++){
-     const q=along(start,dir,L*i/count),h=y0+(y1-y0)*i/count;
-     push(a,'profile','Montante '+name+' '+(i+1),q.x,h+railH/2,q.z,42,railH,42,{group:name,profileRole:'post'});
-   }
+ const xStart=-first*tread/2,riseLevel=first*rise;
+ const joint=flight('Rampa 1',VEC(xStart,0),VEC(1,0),first,0);
+ const x0=joint.x,x1=x0+width,z1=half;
+ let end=joint,upperDir=VEC(1,0);
+ function deck(name,x,z,w,d,y,arrival=false){
+  push(a,'wall',name+' · fascia',x,y-156,z,w,228,d,{finish:'limestone',group:name});
+  push(a,'floor',name,x,y-21,z,w,42,d,{finish,group:name,beveled:true,stairArrival:arrival?[upperDir.x,upperDir.z]:undefined});
  }
- const sides=c.side==='both'?[1,-1]:[c.side==='left'?-1:1];
- for(const f of flights)for(const side of sides)paneLine(f.name,f.start,f.end,f.startHeight,f.endHeight,side);
- // Protections at actual exposed landing edges, at landing elevation (not in mid-air).
- const lx=landing.x,lz=landing.z,x0=lx-landing.w/2,x1=lx+landing.w/2,z0=lz-landing.d/2,z1=lz+landing.d/2;
- if(layout==='straight')for(const side of sides)paneLine('Pianerottolo',pt(x0,lz),pt(x1,lz),level,level,side);
  if(layout==='L'){
-   paneLine('Pianerottolo · esterno',pt(x1,z0),pt(x1,z1),level,level,0);
-   paneLine('Pianerottolo · frontale',pt(x0,z0),pt(x1,z0),level,level,0);
+  deck('Pianerottolo',x0+half,0,width,width,riseLevel);
+  upperDir=VEC(0,-1);
+  end=flight('Rampa 2',VEC(x0+half,-half),upperDir,steps-first,first);
  }
  if(layout==='U'){
-   paneLine('Pianerottolo · esterno',pt(x0,z0),pt(x1,z0),level,level,0);
-   paneLine('Pianerottolo · lato',pt(x1,z0),pt(x1,z1),level,level,0);
+  deck('Pianerottolo',x0+half,-half-well/2,width,2*width+well,riseLevel);
+  upperDir=VEC(-1,0);
+  end=flight('Rampa 2',VEC(x0,-width-well),upperDir,steps-first,first);
+ }
+ const upperY=steps*rise,arrivalLength=1250,arrivalEnd=shift(end,upperDir,arrivalLength);
+ const arrivalMiddle=shift(end,upperDir,arrivalLength/2);
+ deck('Piano di arrivo',arrivalMiddle.x,arrivalMiddle.z,upperDir.x?arrivalLength:width,upperDir.x?width:arrivalLength,upperY,true);
+ const fascia=fix==='borchie'||fix==='morsetti',offset=fascia?glassT/2+22:-28;
+ const gap=10;
+ function guard(name,p0,p1,y0,y1,lowest=()=>y0-270,extendStart=0,extendEnd=0){
+  const L=Math.hypot(p1.x-p0.x,p1.z-p0.z);
+  if(L<35)return;
+  // With the edge oriented along the perimeter its positive local Z points outside.
+  const dir=VEC((p1.x-p0.x)/L,(p1.z-p0.z)/L),normal=VEC(-dir.z,dir.x);
+  const start=shift(p0,normal,offset),slope=(y1-y0)/L,top=t=>y0+slope*t+railH;
+  const lower=t=>fascia?Math.max(8,y0+slope*t-220):y0+slope*t+(fix==='profilo'?17:35);
+  const angle=-Math.atan2(dir.z,dir.x)*180/Math.PI,tilt=Math.atan(slope)*180/Math.PI;
+  const begin=-extendStart,finish=L+extendEnd;
+  const count=Math.max(1,Math.ceil((finish-begin)/Math.max(350,N(c.maxPanel,1100))));
+  if(fix==='profilo'){
+   const mid=shift(start,dir,(begin+finish)/2);
+   push(a,'profile','Profilo base · '+name,mid.x,y0+slope*(begin+finish)/2+19,mid.z,(finish-begin)*Math.hypot(1,slope),38,55,
+    {profileRole:'shoe',ry:angle,rz:tilt,group:name});
+  }
+  if(c.handrail){
+   const mid=shift(start,dir,(begin+finish)/2);
+   push(a,'profile','Corrimano · '+name,mid.x,top((begin+finish)/2)+14,mid.z,(finish-begin)*Math.hypot(1,slope),32,32,
+    {profileRole:'stairRail',ry:angle,rz:tilt,group:name,metalFinish:'satin'});
+   for(const t of [begin,finish]){
+    const p=shift(start,dir,t);
+    const joint=railEnds.find(q=>Math.hypot(p.x-q.x,top(t)+14-q.y,p.z-q.z)<.2);
+    if(joint&&!joint.connected){
+     push(a,'profile','Raccordo corrimano',joint.x,joint.y,joint.z,32,32,32,{profileRole:'stairRailJoint',metalFinish:'satin',group:name});
+     joint.connected=true;
+    }else if(!joint)railEnds.push({...p,y:top(t)+14});
+   }
+  }
+  for(let i=0;i<count;i++){
+   const t0=begin+(finish-begin)*i/count+gap/2,t1=begin+(finish-begin)*(i+1)/count-gap/2;
+   const pw=t1-t0,mid=shift(start,dir,(t0+t1)/2);
+   const base=Math.min(lower(t0),lower(t1)),height=Math.max(top(t0),top(t1))-base;
+   const shape=[[0,lower(t0)-base]];
+   const floorCut=slope?(228-y0)/slope:Infinity;
+   if(fascia&&floorCut>t0&&floorCut<t1)shape.push([floorCut-t0,8-base]);
+   shape.push([pw,lower(t1)-base],[pw,top(t1)-base],[0,top(t0)-base]);
+   const glass=push(a,'glass',name+' · pannello '+(i+1),mid.x,base+height/2,mid.z,pw,height,glassT,
+    {ry:angle,shape,group:name,finish:'clear'});
+   if(fascia)for(const f of [.24,.76]){
+    const t=t0+pw*f,q=shift(start,dir,t),surface=y0+slope*t;
+    for(const drop of fix==='borchie'?[64,147]:[77]){
+     const cy=surface-drop;
+     if(cy-lowest(t)<27||cy-lower(t)<26)continue;
+     push(a,'accessory',(fix==='borchie'?'Borchia':'Morsetto')+' · '+name,q.x,cy,q.z,46,46,28,{
+      accessoryType:fix==='borchie'?'borchia':'morsetto',attachTo:glass.id,ry:angle,group:name,metalFinish:'satin',
+      ...(fix==='borchie'?{standOff:offset+glassT/2+.8}:{}),
+      ...(fix==='morsetti'?{stairClamp:true,standOff:offset-glassT/2}:{})
+     });
+    }
+   }
+  }
+  if(fix==='montanti')for(let i=0;i<=count;i++){
+   const t=begin+(finish-begin)*i/count,q=shift(start,dir,Math.max(24,Math.min(L-24,t)));
+   push(a,'profile','Montante · '+name,q.x,y0+slope*Math.max(24,Math.min(L-24,t))+(railH-30)/2,q.z,38,railH-30,38,
+    {group:name,profileRole:'post',ry:angle});
+  }
+ }
+ function flightEdge(f,side){
+  const left=side<0,normal=VEC(f.normal.x*side,f.normal.z*side);
+  const start=shift(left?f.end:f.start,normal,half),finish=shift(left?f.start:f.end,normal,half);
+  const length=Math.hypot(f.end.x-f.start.x,f.end.z-f.start.z);
+  const startTrim=left&&layout!=='straight'&&f===flights[0]?offset:0;
+  const endTrim=left&&layout!=='straight'&&f===flights[1]?offset:0;
+  const from=shift(start,f.dir,-startTrim),to=shift(finish,f.dir,endTrim);
+  guard(f.name,from,to,left?f.y1:f.y0,left?f.y0:f.y1,
+   t=>f.bottom(left?length-t-startTrim:t));
+ }
+ for(const f of flights)for(const side of sides)flightEdge(f,side);
+ const levelEdge=(name,p0,p1,y,e0=0,e1=0)=>guard(name,p0,p1,y,y,()=>y-270,e0,e1);
+ if(layout!=='straight'&&sides.includes(1)){
+  const outerZ=layout==='L'?-half:-width*1.5-well;
+  levelEdge('Pianerottolo · bordo esterno',VEC(x0,z1),VEC(x1,z1),riseLevel,0,offset);
+  levelEdge('Pianerottolo · bordo di svolta',VEC(x1,z1),VEC(x1,outerZ),riseLevel,offset,layout==='U'?offset:0);
+  if(layout==='U')levelEdge('Pianerottolo · secondo bordo',VEC(x1,outerZ),VEC(x0,outerZ),riseLevel,offset);
+ }
+ if(layout==='U'&&sides.includes(-1)){
+  levelEdge('Pianerottolo · affaccio sul vano',VEC(x0,-half-well),VEC(x0,-half),riseLevel,-offset,-offset);
+ }
+ const upperNormal=VEC(-upperDir.z,upperDir.x);
+ for(const side of sides){
+  const normal=VEC(upperNormal.x*side,upperNormal.z*side),start=shift(end,normal,half),finish=shift(arrivalEnd,normal,half);
+  levelEdge('Piano di arrivo',side>0?start:finish,side>0?finish:start,upperY);
  }
  return a;
 }
@@ -976,6 +1051,15 @@ function beveledFinishGeometry(Three,o){
 }
 function createMesh(o){
  const Three=T();
+ if(o.profileRole==='stairRail'||o.profileRole==='stairRailJoint'){
+  const joint=o.profileRole==='stairRailJoint';
+  const geometry=joint?new Three.SphereGeometry(16,24,12):new Three.CylinderGeometry(16,16,o.w,28);
+  if(!joint)geometry.rotateZ(Math.PI/2);
+  const mesh=new Three.Mesh(geometry,hardwareMaterial(Three,o));
+  mesh.position.set(o.x,o.y,o.z);mesh.rotation.set(0,N(o.ry)*Math.PI/180,N(o.rz)*Math.PI/180);
+  mesh.castShadow=true;mesh.receiveShadow=true;mesh.userData.studioId=o.id;
+  return mesh;
+ }
  if(o.kind==='profile'){
   if(!o.curve)return profileMesh(Three,o);
   const rail=new Three.Mesh(curvedShowerGeometry(Three,o),hardwareMaterial(Three,o));
@@ -983,7 +1067,15 @@ function createMesh(o){
   return rail;
  }
  const glass=['glass','mirror'].includes(o.kind),building=['wall','floor','stair','balcony'].includes(o.kind);let geo;
- if(o.drainDetail)geo=showerTraySurface(Three,o);
+ if(o.stairSection){
+  const section=o.stairSection,outline=new Three.Shape();
+  for(const [i,[x,y]] of section.polygon.entries())outline[i?'lineTo':'moveTo'](x-section.span/2,y-o.h/2);
+  outline.closePath();
+  geo=new Three.ExtrudeGeometry(outline,{depth:section.width,bevelEnabled:false});
+  geo.translate(0,0,-section.width/2);
+  geo.rotateY(section.angle);
+ }
+ else if(o.drainDetail)geo=showerTraySurface(Three,o);
  else if(o.curve||o.trayRadius)geo=curvedShowerGeometry(Three,o);
  else if(glass&&o.shape?.length>=3){
   const profile=new Three.Shape();
@@ -1171,6 +1263,11 @@ function createMesh(o){
      }else{
       const height=Math.max(23,N(o.h,45));
       const face=thickness/2;
+      if(o.stairClamp){
+       const standoff=N(o.standOff),mount=-face-standoff;
+       ring(diameter*.28,diameter*.28,Math.max(1,standoff-4),mount+(standoff-4)/2);
+       ring(diameter*.38,diameter*.38,3,mount+1.5);
+      }
       add(roundedSection(Three,diameter,height,5,1.8),0,0,face+3.5);
       add(roundedSection(Three,diameter,height,5,1.8),0,0,-face-3.5);
       add(roundedSection(Three,diameter*.9,height*.88,1,.35),0,0,face+.5,gasket);
@@ -1844,7 +1941,8 @@ function disposeStudio(){
  disposeModel(V.group);
  V.environment.dispose();
  V.presentationEnvironment?.dispose();
- disposeBathroomScene(V.bathroom);
+ disposeStudioRoom(V.bathroom);
+ disposeStudioRoom(V.stairRoom);
  V.floor.geometry.dispose();
  V.ambientFloor.dispose();
  V.presentationFloor.dispose();
@@ -2154,7 +2252,7 @@ function createBathroomScene(Three,back,tray,layout,returns){
  }
  return group;
 }
-function disposeBathroomScene(room){
+function disposeStudioRoom(room){
  if(!room)return;
  const materials=new Set();
  room.traverse(mesh=>{
@@ -2189,7 +2287,7 @@ function updateBathroomScene(){
    });
   const shape=JSON.stringify([N(back.w),N(back.d),N(back.h),N(back.y)-base,N(tray.w),N(tray.d),layout,returns]);
   if(V.bathroomShape!==shape){
-   if(V.bathroom){V.scene.remove(V.bathroom);disposeBathroomScene(V.bathroom);}
+   if(V.bathroom){V.scene.remove(V.bathroom);disposeStudioRoom(V.bathroom);}
    V.bathroom=createBathroomScene(T(),back,tray,layout,returns);
    V.bathroomShape=shape;
    V.scene.add(V.bathroom);
@@ -2206,11 +2304,86 @@ function positionStudioSun(){
  const key=V.bathroom?.visible?new Three.Vector3(V.bathroom.userData.layout==='corner'?3.3:-3.3,3.7,-1.85).applyEuler(V.bathroom.rotation):new Three.Vector3(1.5,2.4,1.2);
  V.sun.position.copy(V.sun.target.position).addScaledVector(key,V.lightSpan||1500);
 }
+function updateStairRoom(){
+ const active=viewMode==='studio'&&model().studio.category==='scala';
+ const objects=active?model().objects:[];
+ const arrival=objects.find(object=>object.stairArrival);
+ const sections=objects.filter(o=>o.stairSection);
+ const shape=arrival&&[...sections,arrival].map(o=>[o.x,o.y,o.z,o.w,o.h,o.d,o.stairArrival].join('/')).join('|');
+ if(V.stairRoom){
+  V.stairRoom.visible=Boolean(arrival);
+  if(!arrival)return false;
+  if(V.stairRoom.userData.shape===shape)return true;
+  V.scene.remove(V.stairRoom);
+  disposeStudioRoom(V.stairRoom);
+ }
+ if(!arrival)return false;
+ const Three=T(),room=new Three.Group();
+ room.userData.shape=shape;
+ const bounds=new Three.Box3();
+ for(const o of [...sections,arrival]){
+  bounds.expandByPoint(new Three.Vector3(o.x-o.w/2,0,o.z-o.d/2));
+  bounds.expandByPoint(new Three.Vector3(o.x+o.w/2,o.y+o.h/2,o.z+o.d/2));
+ }
+ const {min,max}=bounds,top=arrival.y+arrival.h/2;
+ const [dx,dz]=arrival.stairArrival;
+ const left=dx<0?arrival.x-arrival.w/2:min.x-2400;
+ const right=dx>0?arrival.x+arrival.w/2:max.x+2450;
+ const rear=dz<0?arrival.z-arrival.d/2:min.z-1050;
+ const front=max.z+3650,height=top+2320;
+ const finish=(color,roughness=.65)=>new Three.MeshStandardMaterial({color,roughness,envMapIntensity:.42});
+ const plaster=finish(0xd2c5b3),trim=finish(0x413b34,.46),oak=finish(0x816247,.56);
+ const box=(name,x,y,z,w,h,d,material,cast=true)=>{
+  const mesh=new Three.Mesh(new Three.BoxGeometry(w,h,d),material);
+  mesh.name=name;mesh.position.set(x,y,z);mesh.castShadow=cast;mesh.receiveShadow=true;room.add(mesh);return mesh;
+ };
+ const floor=new Three.Mesh(new Three.PlaneGeometry(right-left+14000,front-rear+9000),
+  bathroomParquet(Three,right-left+14000,front-rear+9000));
+ floor.name='Parquet soggiorno';floor.position.set((left+right)/2,-1,(front+rear)/2);
+ floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;room.add(floor);
+ const center=(left+right)/2,wallWidth=right-left;
+ box('Parete sotto la vetrata',center,top/2,rear,wallWidth,top,160,plaster);
+ const windowHeight=height-top-405,windowY=top+windowHeight/2;
+ box('Architrave soggiorno',center,height-202.5,rear,wallWidth,405,160,plaster);
+ const sky=document.createElement('canvas');sky.width=512;sky.height=256;
+ const ctx=sky.getContext('2d'),fade=ctx.createLinearGradient(0,0,0,256);
+ fade.addColorStop(0,'#8faeba');fade.addColorStop(.63,'#eae4cb');fade.addColorStop(1,'#a69a78');
+ ctx.fillStyle=fade;ctx.fillRect(0,0,512,256);
+ let seed=4619;
+ const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ for(let i=0;i<1900;i++){
+  const x=rnd()*512,y=35+rnd()*220;
+  if(Math.sin(x/71)*43+113>y)continue;
+  ctx.fillStyle=i%2?'rgba(99,93,67,.19)':'rgba(160,142,99,.19)';
+  ctx.fillRect(x,y,1+rnd()*7,1+rnd()*3);
+ }
+ const outdoor=new Three.CanvasTexture(sky);outdoor.encoding=Three.sRGBEncoding;
+ box('Vista dalla vetrata a doppia altezza',center,windowY,rear-89,wallWidth,windowHeight,3,
+  new Three.MeshBasicMaterial({map:outdoor,toneMapped:false}),false);
+ for(let i=0;i<=5;i++)box('Montante della vetrata',left+wallWidth*i/5,windowY,rear+56,30,windowHeight,75,trim,false);
+ for(const y of [top+14,height-419])box('Traverso della vetrata',center,y,rear+56,wallWidth,30,75,trim,false);
+ const sideWall=new Three.Mesh(new Three.PlaneGeometry(front-rear,height),plaster);
+ sideWall.name='Parete laterale soggiorno';
+ sideWall.rotation.y=dx<0?Math.PI/2:-Math.PI/2;
+ sideWall.position.set(dx<0?left:right,height/2,(front+rear)/2);
+ sideWall.receiveShadow=true;room.add(sideWall);
+ const rug=finish(0x817c6e,.95),fabric=finish(0x3e4849,.88);
+ const furnitureZ=max.z+1650,furnitureX=left+1550;
+ box('Tappeto soggiorno',furnitureX,2,furnitureZ,1950,4,1200,rug,false);
+ box('Divano · seduta',furnitureX,320,furnitureZ+400,1740,365,670,fabric);
+ box('Divano · schienale',furnitureX,560,furnitureZ+674,1740,350,146,fabric);
+ for(const direction of [-1,1])box('Divano · bracciolo',furnitureX+direction*836,450,furnitureZ+389,145,260,696,fabric);
+ box('Tavolino',furnitureX+410,330,furnitureZ-335,730,42,430,oak);
+ for(const direction of [-1,1])box('Base tavolino',furnitureX+410+direction*290,155,furnitureZ-335,36,310,355,trim);
+ V.stairRoom=room;V.scene.add(room);
+ return true;
+}
 function applyStudioLighting(){
  const button=$id('vsVisualBtn');
  if(button)button.value=viewMode;
  const category=model().studio.category;
  updateBathroomScene();
+ if(updateStairRoom())V.floor.visible=false;
  const roomButton=$id('vsRoomView');
  if(roomButton)roomButton.hidden=!V.bathroom?.visible;
  positionStudioSun();
@@ -2219,10 +2392,10 @@ function applyStudioLighting(){
  const studio=viewMode==='studio',bathroom=studio&&category==='doccia';
  if(studio&&!V.presentationEnvironment)V.presentationEnvironment=studioEnvironment(V.renderer,T(),true);
  V.scene.environment=(studio?V.presentationEnvironment:V.environment).texture;
- V.scene.background.setHex(bathroom?0xa8a39b:studio?0x08090a:0xdce3e7);
+ V.scene.background.setHex(bathroom?0xa8a39b:studio&&category==='scala'?0xa5a49a:studio?0x08090a:0xdce3e7);
  V.backdrop.visible=!studio;
  V.floor.material=studio?V.presentationFloor:V.ambientFloor;
- const room=['doccia','porta','vetrina','specchio'].includes(category);
+ const room=['doccia','scala','porta','vetrina','specchio'].includes(category);
  V.sun.intensity=studio?(bathroom?2.28:room?.64:.82):1.15;
  V.hemisphere.intensity=studio?(category==='doccia'?.38:room?.32:.38):.7;
  V.renderer.toneMappingExposure=studio?(bathroom?.90:room?.87:1.06):.9;
