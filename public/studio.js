@@ -100,7 +100,7 @@ function buildShower(add,[code,,layout,mechanism,width=1200,depth=900,returns]){
  const front=depth/2;
  const frontFrame={x:0,z:front,ry:0,length:width};
  const rightFrame={x:width/2,z:0,ry:90,length:depth};
- const addWall=(name,x,z,w,d)=>add('wall',name,x,wallHeight/2,z,w,wallHeight,d,{finish:'tile'});
+ const addWall=(name,x,z,w,d)=>add('wall',name,x,wallHeight/2,z,w,wallHeight,d,{finish:'tileSlate'});
  add('floor','Piatto doccia',0,-35,0,width,70,depth,{finish:'ceramic',beveled:!curved,trayRadius:curved?width:null,drainDetail:true,
   sealedSides:['rear',...(sideGlass===2||(corner&&sideGlass)?[]:['left']),...(niche&&!sideGlass?['right']:[])]});
  const back=addWall('Parete posteriore',0,-front-wall/2,width+2*wall,wall);
@@ -904,31 +904,6 @@ function porcelainFace(Three,finish,width,height){
  material.userData.porcelain=true;
  return material;
 }
-let studioShowerWallCanvas;
-function studioShowerWall(Three,material){
- if(!studioShowerWallCanvas){
-  const canvas=document.createElement('canvas');
-  canvas.width=768;canvas.height=768;
-  const ctx=canvas.getContext('2d');
-  const split=480;
-  const stone=makeSurfaceTexture(Three,'limestone').image;
-  ctx.drawImage(stone,0,0,768,768);
-  ctx.globalCompositeOperation='multiply';
-  ctx.fillStyle='#35656a';ctx.fillRect(0,0,split,768);
-  ctx.fillStyle='#d2bcaa';ctx.fillRect(split,0,768-split,768);
-  ctx.globalCompositeOperation='source-over';
-  ctx.fillStyle='rgba(25,31,30,.58)';ctx.fillRect(split,0,2,768);
-  ctx.fillStyle='rgba(255,248,225,.19)';ctx.fillRect(split+2,0,1,768);
-  studioShowerWallCanvas=canvas;
- }
- material.map.dispose();
- material.bumpMap.dispose();
- material.map=new Three.CanvasTexture(studioShowerWallCanvas);
- material.map.encoding=Three.sRGBEncoding;material.map.anisotropy=8;
- material.bumpMap=makeSurfaceTexture(Three,'limestone').clone();
- material.bumpMap.needsUpdate=true;
- material.roughness=.37;material.bumpScale=.75;
-}
 function showerTraySurface(Three,o){
  const outline=[];
  if(o.trayRadius){
@@ -1072,10 +1047,6 @@ function createMesh(o){
   const makeFace=(a,b)=>{if(o.kind==='wall'&&surface.startsWith('tile'))return porcelainFace(Three,surface,a,b);const t=source.clone();t.needsUpdate=true;t.repeat.set(Math.max(.2,a/650),Math.max(.2,b/650));return new Three.MeshStandardMaterial({map:t,roughness:surface==='marble'?.32:surface==='limestone'?.56:surface==='deckWood'?.67:.8,metalness:0,color:surface==='deckWood'?0xb9a58b:0xffffff})};
   material=[makeFace(o.d,o.h),makeFace(o.d,o.h),makeFace(o.w,o.d),makeFace(o.w,o.d),makeFace(o.w,o.h),makeFace(o.w,o.h)];
  }else material=hardwareMaterial(Three,o);
- if(V?.bathroom?.visible&&model().studio.category==='doccia'&&o.kind==='wall'&&o.finish==='tile'){
-  if(o.showerFixture)studioShowerWall(Three,material[4]);
-  if(o.name==='Parete sinistra')for(const face of material)face.color.setHex(0x21575b);
- }
  const mesh=new Three.Mesh(geo,material);mesh.position.set(N(o.x),N(o.y),N(o.z));mesh.rotation.set(N(o.rx)*Math.PI/180,N(o.ry)*Math.PI/180,N(o.rz)*Math.PI/180);mesh.castShadow=!glass;mesh.receiveShadow=true;mesh.userData.studioId=o.id;
  if(glass){
   const roomGlass=['doccia','porta','vetrina'].includes(model().studio.category);
@@ -2203,13 +2174,12 @@ function updateBathroomScene(){
   ||(enabled&&objects.find(o=>o.kind==='wall'&&o.name==='Parete posteriore'));
  if(tray&&back){
   const base=N(tray.y)-N(tray.h)/2;
-  const entry=catalog.doccia.find(([code])=>code===model().studio.template);
   const left=objects.find(o=>o.kind==='wall'&&o.name==='Parete sinistra');
   const right=objects.find(o=>o.kind==='wall'&&o.name==='Parete destra');
   const [dx,,dz]=panelVector(back,N(back.w)/2,0,N(back.d)/2);
   const wall=left&&panelVector(back,N(left.x)-N(back.x)-dx,0,N(left.z)-N(back.z)-dz,true);
   const aligned=wall&&!N(left.rx)&&!N(left.rz)&&Math.abs(N(left.ry)-N(back.ry))<.01&&Math.abs(wall[2]-N(left.d)/2)<.1&&Math.abs(wall[0]+N(back.w)-N(left.w)/2)<.1;
-  const layout=left&&right?'niche':entry?.[2]==='walkin'?'walk-in':aligned&&!right?'corner':'wall';
+  const layout=left&&right?'niche':aligned?'corner':'wall';
   const returns=(layout==='corner'?[left]:layout==='niche'?[left,right]:[])
    .filter(side=>Math.abs(N(side.ry)-N(back.ry))<.01&&!N(side.rx)&&!N(side.rz))
    .map(side=>{
