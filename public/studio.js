@@ -101,7 +101,8 @@ function buildShower(add,[code,,layout,mechanism,width=1200,depth=900,returns]){
  const frontFrame={x:0,z:front,ry:0,length:width};
  const rightFrame={x:width/2,z:0,ry:90,length:depth};
  const addWall=(name,x,z,w,d)=>add('wall',name,x,wallHeight/2,z,w,wallHeight,d,{finish:'tile'});
- add('floor','Piatto doccia',0,-35,0,width,70,depth,{finish:'ceramic',beveled:!curved,trayRadius:curved?width:null,drainDetail:true});
+ add('floor','Piatto doccia',0,-35,0,width,70,depth,{finish:'ceramic',beveled:!curved,trayRadius:curved?width:null,drainDetail:true,
+  sealedSides:['rear',...(sideGlass===2||(corner&&sideGlass)?[]:['left']),...(niche&&!sideGlass?['right']:[])]});
  const back=addWall('Parete posteriore',0,-front-wall/2,width+2*wall,wall);
  back.showerFixture=true;
  if(sideGlass===2||(corner&&sideGlass))add('glass','Parete fissa sinistra',-width/2,h/2,0,depth,h,glass,{ry:90});
@@ -863,6 +864,87 @@ function profileMesh(Three,o){
  for(const material of unused)material.dispose();
  return group;
 }
+const porcelainMaterials=new Map();
+function porcelainMaps(Three,finish){
+ if(porcelainMaterials.has(finish))return porcelainMaterials.get(finish);
+ const size=512,diffuse=document.createElement('canvas'),relief=document.createElement('canvas');
+ diffuse.width=diffuse.height=relief.width=relief.height=size;
+ const color=diffuse.getContext('2d'),height=relief.getContext('2d');
+ const palette={tile:[177,166,152],tileSage:[138,151,134],tileSlate:[96,103,108]};
+ const base=palette[finish]||palette.tile;
+ let seed=1999;
+ const next=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+ const rgb=(offset,alpha)=>`rgba(${base.map(v=>v+offset).join(',')},${alpha})`;
+ for(let y=0;y<2;y++)for(let x=0;x<2;x++){
+  const px=x*256,py=y*256,tone=Math.round((next()-.5)*15);
+  color.fillStyle=rgb(-37,1);color.fillRect(px,py,256,256);
+  height.fillStyle='#454545';height.fillRect(px,py,256,256);
+  const surface=color.createLinearGradient(px,py,px+256,py+256);
+  surface.addColorStop(0,rgb(tone+6,1));surface.addColorStop(1,rgb(tone-4,1));
+  color.fillStyle=surface;color.fillRect(px+.55,py+1,254.9,254);
+  height.fillStyle='#999';height.fillRect(px+.5,py+.9,255,254.2);
+  height.fillStyle='#c2c2c2';height.fillRect(px+1.4,py+1.6,253.2,252.8);
+  for(let i=0;i<400;i++){
+   const xx=px+4+next()*246,yy=py+4+next()*246;
+   color.fillStyle=i%2?'rgba(255,255,255,.075)':'rgba(40,32,27,.05)';
+   color.fillRect(xx,yy,next()*4+1,next()*3+1);
+  }
+ }
+ const map=new Three.CanvasTexture(diffuse),bump=new Three.CanvasTexture(relief);
+ map.encoding=Three.sRGBEncoding;
+ for(const texture of [map,bump]){texture.wrapS=texture.wrapT=Three.RepeatWrapping;texture.anisotropy=8;}
+ const result={map,bump};
+ porcelainMaterials.set(finish,result);
+ return result;
+}
+function porcelainFace(Three,finish,width,height){
+ const source=porcelainMaps(Three,finish),map=source.map.clone(),bumpMap=source.bump.clone();
+ for(const texture of [map,bumpMap]){texture.repeat.set(width/1200,height/600);texture.needsUpdate=true;}
+ const material=new Three.MeshStandardMaterial({map,bumpMap,bumpScale:.85,roughness:.52,envMapIntensity:.64});
+ material.userData.porcelain=true;
+ return material;
+}
+function showerTraySurface(Three,o){
+ const outline=[];
+ if(o.trayRadius){
+  const left=-o.w/2,back=-o.d/2,radius=o.trayRadius;
+  for(let i=0;i<=32;i++){
+   const angle=i*Math.PI/64;
+   outline.push([left+radius*Math.cos(angle),back+radius*Math.sin(angle)]);
+  }
+  outline.push([left,back]);
+ }else{
+  const r=Math.min(18,o.w/8,o.d/8);
+  for(const [sx,sz,angle] of [[1,1,0],[-1,1,Math.PI/2],[-1,-1,Math.PI],[1,-1,3*Math.PI/2]]){
+   const cx=sx*(o.w/2-r),cz=sz*(o.d/2-r);
+   for(let j=0;j<=6;j++){const t=angle+j*Math.PI/12;outline.push([cx+Math.cos(t)*r,cz+Math.sin(t)*r]);}
+  }
+ }
+ const points=outline.flatMap(([x,z],i)=>{
+  const [nextX,nextZ]=outline[(i+1)%outline.length],steps=Math.max(1,Math.ceil(Math.hypot(nextX-x,nextZ-z)/45));
+  return Array.from({length:steps},(_,j)=>[x+(nextX-x)*j/steps,z+(nextZ-z)*j/steps]);
+ });
+ const drainZ=-o.d*.3,opening=35,top=o.h/2;
+ const positions=[],indices=[];
+ const levels=[0,.81,.91,.97,1,1],profile=[top-17,top-12,top-2,top,top-1,-top];
+ const count=points.length;
+ for(const [i,ratio] of levels.entries()){
+  for(const [x,z] of points){
+   const dx=x,dz=z-drainZ,len=Math.hypot(dx,dz);
+   const t=opening/len+(1-opening/len)*ratio;
+   positions.push(dx*t,profile[i],drainZ+dz*t);
+  }
+ }
+ for(let ring=0;ring<levels.length-1;ring++)for(let i=0;i<count;i++){
+  const a=ring*count+i,b=ring*count+(i+1)%count,c=a+count,d=b+count;
+  indices.push(a,b,c,b,d,c);
+ }
+ const geometry=new Three.BufferGeometry();
+ geometry.setAttribute('position',new Three.Float32BufferAttribute(positions,3));
+ geometry.setIndex(indices);
+ geometry.computeVertexNormals();
+ return geometry;
+}
 function beveledFinishGeometry(Three,o){
  const w=N(o.w),h=N(o.h),d=N(o.d);
  const bevel=Math.min(2.5,h/5,d/5);
@@ -901,7 +983,8 @@ function createMesh(o){
   return rail;
  }
  const glass=['glass','mirror'].includes(o.kind),building=['wall','floor','stair','balcony'].includes(o.kind);let geo;
- if(o.curve||o.trayRadius)geo=curvedShowerGeometry(Three,o);
+ if(o.drainDetail)geo=showerTraySurface(Three,o);
+ else if(o.curve||o.trayRadius)geo=curvedShowerGeometry(Three,o);
  else if(glass&&o.shape?.length>=3){
   const profile=new Three.Shape();
   for(const [index,[x,y]] of o.shape.entries()){
@@ -957,9 +1040,11 @@ function createMesh(o){
    polishedEdge.thickness=o.d*1.5;
    material=geo.type==='ExtrudeGeometry'?[material,polishedEdge]:[polishedEdge,polishedEdge,polishedEdge,polishedEdge,material,material];
   }
+ }else if(o.drainDetail){
+  material=new Three.MeshPhysicalMaterial({color:0xe5e0d6,roughness:.32,clearcoat:.45,clearcoatRoughness:.32,envMapIntensity:.62,side:Three.DoubleSide});
  }else if(building){
   const source=makeSurfaceTexture(Three,o.finish||'concrete');const surface=o.finish||'concrete';
-  const makeFace=(a,b)=>{const t=source.clone();t.needsUpdate=true;t.repeat.set(Math.max(.2,a/650),Math.max(.2,b/650));return new Three.MeshStandardMaterial({map:t,roughness:surface==='marble'?.32:surface==='limestone'?.56:surface==='deckWood'?.67:.8,metalness:0,color:surface==='deckWood'?0xb9a58b:0xffffff})};
+  const makeFace=(a,b)=>{if(o.kind==='wall'&&surface.startsWith('tile'))return porcelainFace(Three,surface,a,b);const t=source.clone();t.needsUpdate=true;t.repeat.set(Math.max(.2,a/650),Math.max(.2,b/650));return new Three.MeshStandardMaterial({map:t,roughness:surface==='marble'?.32:surface==='limestone'?.56:surface==='deckWood'?.67:.8,metalness:0,color:surface==='deckWood'?0xb9a58b:0xffffff})};
   material=[makeFace(o.d,o.h),makeFace(o.d,o.h),makeFace(o.w,o.d),makeFace(o.w,o.d),makeFace(o.w,o.h),makeFace(o.w,o.h)];
  }else material=hardwareMaterial(Three,o);
  const mesh=new Three.Mesh(geo,material);mesh.position.set(N(o.x),N(o.y),N(o.z));mesh.rotation.set(N(o.rx)*Math.PI/180,N(o.ry)*Math.PI/180,N(o.rz)*Math.PI/180);mesh.castShadow=!glass;mesh.receiveShadow=true;mesh.userData.studioId=o.id;
@@ -972,14 +1057,28 @@ function createMesh(o){
  }
  if(o.kind==='floor'&&o.name==='Piatto doccia'){
   const steel=hardwareMaterial(Three,{metalFinish:'satin'});
-  const drain=new Three.Mesh(new Three.CylinderGeometry(34,34,2,38),steel);
-  drain.position.set(0,o.h/2+1,-o.d*.3);
+  const z=-o.d*.3,y=o.h/2-(o.drainDetail?17:0);
+  const drain=new Three.Mesh(new Three.CylinderGeometry(31,31,2,40),steel);
+  drain.position.set(0,y-.15,z);
   mesh.add(drain);
   if(o.drainDetail){
+   const seal=new Three.MeshStandardMaterial({color:0xb9b2a6,roughness:.48});
+   for(const side of o.sealedSides||[]){
+    const rear=side==='rear',length=rear?o.w:o.d;
+    const strip=new Three.Mesh(new Three.CylinderGeometry(2.4,2.4,length-18,12),seal);
+    if(rear)strip.rotation.z=Math.PI/2;else strip.rotation.x=Math.PI/2;
+    strip.position.set(rear?0:(side==='left'?-1:1)*(o.w/2-2.5),o.h/2-.6,rear?-o.d/2+2.5:0);
+    mesh.add(strip);
+   }
+   if(!o.sealedSides?.length)seal.dispose();
    const socket=new Three.MeshStandardMaterial({color:0x2b3237,roughness:.8});
-   for(const x of [-14,-7,0,7,14]){
-    const slot=new Three.Mesh(new Three.BoxGeometry(2,.45,30-12*Math.abs(x)/14),socket);
-    slot.position.set(x,o.h/2+2.22,-o.d*.3);mesh.add(slot);
+   const inset=new Three.Mesh(new Three.CylinderGeometry(35,35,4,48),socket);
+   inset.position.set(0,y-2.7,z);mesh.add(inset);
+   const edge=new Three.Mesh(new Three.TorusGeometry(33,1,10,48),steel);
+   edge.rotateX(Math.PI/2);edge.position.set(0,y-.15,z);mesh.add(edge);
+   for(const x of [-17,-8.5,0,8.5,17]){
+    const slot=new Three.Mesh(new Three.BoxGeometry(2.6,.5,42-20*Math.abs(x)/17),socket);
+    slot.position.set(x,y+.98,z);mesh.add(slot);
    }
   }
  }
@@ -1368,6 +1467,7 @@ function disposeModel(group){
    for(const material of materials){
     if(!material)continue;
     if(material.map&&!node.userData.sharedStudioMaps&&material.map!==materialCache.get(material.userData?.surface))material.map.dispose();
+    if(material.userData.porcelain)material.bumpMap.dispose();
     material.dispose();
    }
   });
@@ -1783,8 +1883,8 @@ function applyStudioLighting(){
  V.backdrop.visible=!studio;
  V.floor.material=studio?V.presentationFloor:V.ambientFloor;
  const room=['doccia','porta','vetrina','specchio'].includes(category);
- V.sun.intensity=studio?(room?.64:.82):1.15;
- V.hemisphere.intensity=studio?(room?.32:.38):.7;
+ V.sun.intensity=studio?(category==='doccia'?.5:room?.64:.82):1.15;
+ V.hemisphere.intensity=studio?(category==='doccia'?.46:room?.32:.38):.7;
  V.renderer.toneMappingExposure=studio?(room?.87:1.06):.9;
 }
 function initStudio(){
