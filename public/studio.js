@@ -1901,7 +1901,7 @@ function bathroomFloor(Three){
  map.repeat.set(7,7);map.anisotropy=8;
  return new Three.MeshStandardMaterial({map,roughness:.64,envMapIntensity:.32});
 }
-function createBathroomScene(Three){
+function createBathroomScene(Three,back,tray){
  const group=new Three.Group(),rough=(color,value=.72)=>new Three.MeshStandardMaterial({color,roughness:value,envMapIntensity:.47});
  const plaster=rough(0xc1b5a4),frame=rough(0x323231,.46);
  const sill=rough(0xb4a797,.41),wood=rough(0x514036,.51);
@@ -1917,11 +1917,27 @@ function createBathroomScene(Three){
   mesh.name=name;mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
   return mesh;
  };
- const wallZ=-950;
- box('Parete sinistra ambiente',2240,3600,150,-1200,1800,wallZ,plaster);
- box('Parete sottofinestra',1470,320,140,650,160,wallZ,plaster);
- box('Parete sopra finestra',1470,1060,150,650,3070,wallZ,plaster);
- box('Parete lavabo',1850,3600,150,2305,1800,wallZ,plaster);
+ // The tiled rear wall is the central section of the room wall.
+ // Use its front face as the datum for the adjoining plaster and the furnishings.
+ const wallZ=-75, thickness=N(back.d), width=N(back.w);
+ const base=N(tray.y)-N(tray.h)/2;
+ const tileBottom=N(back.y)-N(back.h)/2-base;
+ const tileTop=tileBottom+N(back.h);
+ const ceiling=Math.max(3600,tileTop);
+ const wallSection=(name,left,right,bottom,top)=>{
+  if(top<=bottom)return;
+  return box(name,right-left,top-bottom,thickness,(left+right)/2,(top+bottom)/2,-thickness/2,plaster);
+ };
+ const windowLeft=100,windowRight=1570;
+ wallSection('Proseguimento sinistro parete bagno',-width-1100,-width,0,ceiling);
+ wallSection('Parete sopra il rivestimento doccia',-width,0,tileTop,ceiling);
+ wallSection('Base sotto il rivestimento doccia',-width,0,0,tileBottom);
+ wallSection('Parete prima della finestra',0,windowLeft,0,ceiling);
+ wallSection('Parete sottofinestra',windowLeft,windowRight,0,320);
+ wallSection('Parete sopra finestra',windowLeft,windowRight,2540,ceiling);
+ wallSection('Parete lavabo',windowRight,3415,0,ceiling);
+ const furnishings=new Three.Group();
+ const firstFurnishing=group.children.length;
  box('Vetrata diffusa',1440,2230,10,650,1430,wallZ-28,glass).castShadow=false;
  for(const x of [-84,650,1384])box('Montante finestra',26,2220,44,x,1430,wallZ+20,frame,1);
  for(const y of [320,2540])box('Traverso finestra',1470,32,46,650,y,wallZ+20,frame,2);
@@ -1937,15 +1953,15 @@ function createBathroomScene(Three){
  box('Cornice specchio',760,790,23,1980,1570,wallZ+104,frame,2);
  box('Specchio ambiente',730,760,5,1980,1570,wallZ+118,new Three.MeshStandardMaterial({color:0x9faba9,metalness:1,roughness:.085,envMapIntensity:.82}));
  const pot=new Three.Mesh(new Three.CylinderGeometry(119,78,230,36),rough(0x686257,.72));
- pot.position.set(510,115,-640);pot.castShadow=true;group.add(pot);
+ pot.position.set(510,115,235);pot.castShadow=true;group.add(pot);
  const soil=new Three.Mesh(new Three.CylinderGeometry(108,108,6,28),rough(0x332c24,.91));
- soil.position.set(510,229,-640);group.add(soil);
+ soil.position.set(510,229,235);group.add(soil);
  const foliage=[rough(0x39492d,.67),rough(0x566744,.63),rough(0x283b2a,.72)];
  const stem=rough(0x504536,.78);
  for(let i=0;i<9;i++){
   const angle=i*2.3999,dx=Math.cos(angle),dz=Math.sin(angle),length=390+(i%4)*115;
-  const start=new Three.Vector3(510,231,-640);
-  const end=new Three.Vector3(510+dx*(110+(i%3)*50),230+length,-640+dz*130);
+  const start=new Three.Vector3(510,231,235);
+  const end=new Three.Vector3(510+dx*(110+(i%3)*50),230+length,235+dz*130);
   const branch=new Three.Mesh(new Three.CylinderGeometry(2.7,4.6,start.distanceTo(end),8),stem);
   branch.position.copy(start).lerp(end,.5);
   branch.quaternion.setFromUnitVectors(new Three.Vector3(0,1,0),end.clone().sub(start).normalize());
@@ -1960,6 +1976,9 @@ function createBathroomScene(Three){
    leaf.castShadow=true;group.add(leaf);
   }
  }
+ for(const mesh of group.children.slice(firstFurnishing))furnishings.add(mesh);
+ furnishings.position.x=windowLeft+85;
+ group.add(furnishings);
  return group;
 }
 function disposeBathroomScene(room){
@@ -1974,16 +1993,26 @@ function disposeBathroomScene(room){
 }
 function updateBathroomScene(){
  const enabled=viewMode==='studio'&&model().studio.category==='doccia';
- const tray=enabled&&model().objects.find(o=>o.name==='Piatto doccia');
- if(tray&&!V.bathroom){
-  V.bathroom=createBathroomScene(T());
-  V.scene.add(V.bathroom);
+ const objects=model().objects;
+ const tray=enabled&&objects.find(o=>o.kind==='floor'&&o.name==='Piatto doccia');
+ const back=enabled&&objects.find(o=>o.kind==='wall'&&o.showerFixture)
+  ||(enabled&&objects.find(o=>o.kind==='wall'&&o.name==='Parete posteriore'));
+ if(tray&&back){
+  const base=N(tray.y)-N(tray.h)/2;
+  const shape=[N(back.w),N(back.d),N(back.h),N(back.y)-base].join('/');
+  if(V.bathroomShape!==shape){
+   if(V.bathroom){V.scene.remove(V.bathroom);disposeBathroomScene(V.bathroom);}
+   V.bathroom=createBathroomScene(T(),back,tray);
+   V.bathroomShape=shape;
+   V.scene.add(V.bathroom);
+  }
+  const [dx,,dz]=panelVector(back,N(back.w)/2,0,N(back.d)/2);
+  V.bathroom.position.set(N(back.x)+dx,base,N(back.z)+dz);
+  V.bathroom.rotation.set(N(back.rx)*Math.PI/180,N(back.ry)*Math.PI/180,N(back.rz)*Math.PI/180);
  }
- if(V.bathroom){
-  V.bathroom.visible=Boolean(tray);
-  if(tray)V.bathroom.position.set(N(tray.x)+tray.w/2,N(tray.y)-tray.h/2,N(tray.z)+250-tray.d/2);
- }
- if(V.windowFill)V.windowFill.visible=Boolean(tray);
+ if(V.bathroom)V.bathroom.visible=Boolean(tray&&back);
+ V.windowFill.visible=Boolean(tray&&back);
+ V.floor.visible=!(tray&&back);
 }
 function applyStudioLighting(){
  const button=$id('vsVisualBtn');
