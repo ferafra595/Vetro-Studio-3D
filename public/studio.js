@@ -1959,7 +1959,7 @@ function bathroomParquet(Three,width,depth){
  texture.anisotropy=8;
  return new Three.MeshStandardMaterial({map:texture,roughness:.59,envMapIntensity:.31});
 }
-function createBathroomScene(Three,back,tray){
+function createBathroomScene(Three,back,tray,layout,returns){
  const group=new Three.Group();
  const finish=(color,roughness=.72)=>new Three.MeshStandardMaterial({color,roughness,envMapIntensity:.38});
  const plaster=finish(0xc6bca9),frame=finish(0xc5bdb0,.49),terracotta=finish(0xa47456);
@@ -1987,16 +1987,26 @@ function createBathroomScene(Three,back,tray){
   if(top<=bottom)return;
   return box(name,right-left,top-bottom,thickness,(left+right)/2,(top+bottom)/2,-thickness/2,material);
  };
- const jamb=-width-135, windowLeft=jamb-1520,windowBottom=38,windowTop=2520;
- wallSection('Proseguimento sinistro parete bagno',jamb,-width,0,ceiling);
+ const corner=layout==='corner',leftWall=returns[0];
+ const windowLeft=corner?145:-width-1655,jamb=windowLeft+1520;
+ const accentStart=corner?jamb+135:0,roomRight=accentStart+2200,roomDepth=5100;
+ const windowBottom=38,windowTop=2520;
+ if(!corner)wallSection('Proseguimento sinistro parete bagno',jamb,-width,0,ceiling);
+ else{
+  wallSection('Spalla tra doccia e finestra',0,windowLeft,0,ceiling);
+  wallSection('Spalla tra finestra e listelli',jamb,accentStart,0,ceiling);
+ }
  wallSection('Parete sopra il rivestimento doccia',-width,0,tileTop,ceiling);
  wallSection('Base sotto il rivestimento doccia',-width,0,0,tileBottom);
- wallSection('Parete dietro i listelli',0,2200,0,ceiling,finish(0x382a24));
- wallSection('Spalla esterna finestra',windowLeft-940,windowLeft,0,ceiling);
+ wallSection('Parete dietro i listelli',accentStart,roomRight,0,ceiling,finish(0x382a24));
+ if(!corner)wallSection('Spalla esterna finestra',windowLeft-940,windowLeft,0,ceiling);
  wallSection('Davanzale in muratura',windowLeft,jamb,0,windowBottom);
  wallSection('Architrave finestra',windowLeft,jamb,windowTop,ceiling);
  // Interior-facing surfaces leave the shower visible from above and outside the room.
- const roomLeft=windowLeft-940,roomRight=2200,roomDepth=5100;
+ const roomLeft=corner?leftWall.inside:windowLeft-940;
+ group.userData.layout=layout;
+ group.userData.roomLeft=roomLeft;
+ group.userData.windowCenter=(windowLeft+jamb)/2;
  const surface=(name,w,h,x,y,z,rx,ry,material)=>{
   const mesh=new Three.Mesh(new Three.PlaneGeometry(w,h),material);
   mesh.name=name;mesh.position.set(x,y,z);mesh.rotation.set(rx,ry,0);
@@ -2004,7 +2014,23 @@ function createBathroomScene(Three,back,tray){
   return mesh;
  };
  const sidePlaster=plaster;
- surface('Parete laterale sinistra del bagno',roomDepth,ceiling,roomLeft,ceiling/2,roomDepth/2,0,Math.PI/2,sidePlaster);
+ if(corner){
+  // The model's existing tiled wall forms the lower, rear portion of this room wall.
+  const start=Math.max(0,leftWall.start),end=Math.max(start,leftWall.end);
+  const sideSection=(name,from,to,bottom,top)=>{
+   if(to<=from||top<=bottom)return;
+   box(name,leftWall.thickness,top-bottom,to-from,roomLeft-leftWall.thickness/2,(bottom+top)/2,(from+to)/2,plaster);
+  };
+  sideSection('Parete angolare sopra il rivestimento',start,end,leftWall.top,ceiling);
+  sideSection('Parete angolare oltre il piatto',end,Math.max(end,roomDepth),0,ceiling);
+  sideSection('Giunzione posteriore parete angolare',0,start,0,ceiling);
+ }else surface('Parete laterale sinistra del bagno',roomDepth,ceiling,roomLeft,ceiling/2,roomDepth/2,0,Math.PI/2,sidePlaster);
+ if(layout==='niche'){
+  for(const wall of returns){
+   const height=ceiling-wall.top;
+   if(height>0)box('Parete sopra il ritorno della nicchia',wall.thickness,height,wall.end-wall.start,wall.center,wall.top+height/2,(wall.start+wall.end)/2,plaster);
+  }
+ }
  surface('Parete laterale destra del bagno',roomDepth,ceiling,roomRight,ceiling/2,roomDepth/2,0,-Math.PI/2,sidePlaster);
  surface('Soffitto del bagno',roomRight-roomLeft,roomDepth,(roomLeft+roomRight)/2,ceiling,roomDepth/2,Math.PI/2,0,finish(0xd8d0c2));
  const led=new Three.MeshStandardMaterial({color:0xffe4c2,emissive:0xffbc78,emissiveIntensity:.82,roughness:.5});
@@ -2061,11 +2087,12 @@ function createBathroomScene(Three,back,tray){
  const slats=new Three.InstancedMesh(slatGeometry,walnut,75);
  const matrix=new Three.Matrix4();
  for(let i=0;i<slats.count;i++){
-  slats.setMatrixAt(i,matrix.makeTranslation(18+i*29,ceiling/2,9));
+  slats.setMatrixAt(i,matrix.makeTranslation(accentStart+18+i*29,ceiling/2,9));
   const tone=.76+rng()*.24;
   slats.setColorAt(i,new Three.Color(tone,tone,tone));
  }
  slats.castShadow=true;slats.receiveShadow=true;group.add(slats);
+ const firstAccentDetail=group.children.length;
  const steel=hardwareMaterial(Three,{metalFinish:'satin'});
  box('Staffa portasalviette',30,45,139,430,1150,87,steel);
  box('Barra portasalviette',550,19,24,679,1150,148,steel);
@@ -2107,6 +2134,7 @@ function createBathroomScene(Three,back,tray){
  const hanging=new Three.Mesh(drape,textile);
  hanging.name='Telo sullo sgabello';hanging.position.set(stoolX+57,0,stoolZ-105);
  hanging.castShadow=true;hanging.receiveShadow=true;group.add(hanging);
+ for(const detail of group.children.slice(firstAccentDetail))detail.position.x+=accentStart;
  box('Architrave in legno',1650,58,134,center,windowTop+56,17,walnut,5);
  const px=jamb-540,pz=310;
  const pot=new Three.Mesh(new Three.LatheGeometry([
@@ -2121,7 +2149,7 @@ function createBathroomScene(Three,back,tray){
  fade.addColorStop(0,'rgba(28,20,13,.48)');fade.addColorStop(.43,'rgba(28,20,13,.29)');fade.addColorStop(1,'rgba(28,20,13,0)');
  ao.fillStyle=fade;ao.fillRect(0,0,64,64);
  const contact=new Three.MeshBasicMaterial({map:new Three.CanvasTexture(contactCanvas),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
- for(const [x,z,w,d] of [[px,pz,620,470],[stoolX,stoolZ,590,500],[-width/2,N(tray.d)/2,N(tray.w)+290,N(tray.d)+240]]){
+ for(const [x,z,w,d] of [[px,pz,620,470],[accentStart+stoolX,stoolZ,590,500],[-width/2,N(tray.d)/2,N(tray.w)+290,N(tray.d)+240]]){
   surface('Ombra di contatto',w,d,x,1,z,-Math.PI/2,0,contact);
  }
  const greens=[finish(0x223716),finish(0x344921),finish(0x415731)];
@@ -2175,14 +2203,27 @@ function updateBathroomScene(){
   ||(enabled&&objects.find(o=>o.kind==='wall'&&o.name==='Parete posteriore'));
  if(tray&&back){
   const base=N(tray.y)-N(tray.h)/2;
-  const shape=[N(back.w),N(back.d),N(back.h),N(back.y)-base].join('/');
+  const entry=catalog.doccia.find(([code])=>code===model().studio.template);
+  const left=objects.find(o=>o.kind==='wall'&&o.name==='Parete sinistra');
+  const right=objects.find(o=>o.kind==='wall'&&o.name==='Parete destra');
+  const [dx,,dz]=panelVector(back,N(back.w)/2,0,N(back.d)/2);
+  const wall=left&&panelVector(back,N(left.x)-N(back.x)-dx,0,N(left.z)-N(back.z)-dz,true);
+  const aligned=wall&&!N(left.rx)&&!N(left.rz)&&Math.abs(N(left.ry)-N(back.ry))<.01&&Math.abs(wall[2]-N(left.d)/2)<.1&&Math.abs(wall[0]+N(back.w)-N(left.w)/2)<.1;
+  const layout=left&&right?'niche':entry?.[2]==='walkin'?'walk-in':aligned&&!right?'corner':'wall';
+  const returns=(layout==='corner'?[left]:layout==='niche'?[left,right]:[])
+   .filter(side=>Math.abs(N(side.ry)-N(back.ry))<.01&&!N(side.rx)&&!N(side.rz))
+   .map(side=>{
+    const [x,,z]=panelVector(back,N(side.x)-N(back.x)-dx,0,N(side.z)-N(back.z)-dz,true);
+    return {center:x,inside:x+N(side.w)/2,start:z-N(side.d)/2,end:z+N(side.d)/2,
+     thickness:N(side.w),top:N(side.y)+N(side.h)/2-base};
+   });
+  const shape=JSON.stringify([N(back.w),N(back.d),N(back.h),N(back.y)-base,N(tray.w),N(tray.d),layout,returns]);
   if(V.bathroomShape!==shape){
    if(V.bathroom){V.scene.remove(V.bathroom);disposeBathroomScene(V.bathroom);}
-   V.bathroom=createBathroomScene(T(),back,tray);
+   V.bathroom=createBathroomScene(T(),back,tray,layout,returns);
    V.bathroomShape=shape;
    V.scene.add(V.bathroom);
   }
-  const [dx,,dz]=panelVector(back,N(back.w)/2,0,N(back.d)/2);
   V.bathroom.position.set(N(back.x)+dx,base,N(back.z)+dz);
   V.bathroom.rotation.set(N(back.rx)*Math.PI/180,N(back.ry)*Math.PI/180,N(back.rz)*Math.PI/180);
  }
@@ -2192,7 +2233,7 @@ function updateBathroomScene(){
 }
 function positionStudioSun(){
  const Three=T();
- const key=V.bathroom?.visible?new Three.Vector3(-3.3,3.7,-1.85).applyEuler(V.bathroom.rotation):new Three.Vector3(1.5,2.4,1.2);
+ const key=V.bathroom?.visible?new Three.Vector3(V.bathroom.userData.layout==='corner'?3.3:-3.3,3.7,-1.85).applyEuler(V.bathroom.rotation):new Three.Vector3(1.5,2.4,1.2);
  V.sun.position.copy(V.sun.target.position).addScaledVector(key,V.lightSpan||1500);
 }
 function applyStudioLighting(){
@@ -2607,14 +2648,15 @@ function roomView(){
  const Three=T(),room=V.bathroom;
  const rear=model().objects.find(o=>o.kind==='wall'&&(o.showerFixture||o.name==='Parete posteriore'));
  if(!rear)return;
- orbit.az=room.rotation.y+.32;
- orbit.el=.11;
+ const corner=room.userData.layout==='corner';
+ orbit.az=room.rotation.y+(corner?.47:.32);
+ orbit.el=corner?.18:.11;
  const vertical=Math.tan(Three.MathUtils.degToRad(V.camera.fov/2));
  // Keep an interior composition on wide and narrow canvases.
  const panoramic=V.camera.aspect>=1.25;
  const width=N(rear.w)+(panoramic?2930:1950);
  orbit.dist=Math.max(3660,width/(2*vertical*Math.max(.92,V.camera.aspect)*.92));
- orbit.target=room.localToWorld(new Three.Vector3(-N(rear.w)/2+(panoramic?190:0),1350,290));
+ orbit.target=room.localToWorld(new Three.Vector3(-N(rear.w)/2+(corner?(panoramic?880:510):panoramic?190:0),1350,290));
  positionCamera();
 }
 function switchMode(mode){
