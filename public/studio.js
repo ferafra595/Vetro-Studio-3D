@@ -2,7 +2,7 @@
 (()=>{'use strict';
 const T=()=>window.THREE, $id=id=>document.getElementById(id), mm=n=>Math.round(n*10)/10, uid=()=>crypto.randomUUID?.()||(`vs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`), N=(v,d=0)=>Number.isFinite(+v)?+v:d;
 const catalog={
- scala:[['S01','Scala dritta · borchie','straight','borchie'],['S02','Scala dritta · profilo','straight','profilo'],['S03','Scala a L · borchie','L','borchie'],['S04','Scala a L · montanti','L','montanti'],['S05','Scala a U · borchie','U','borchie'],['S06','Scala a U · profilo','U','profilo']],
+ scala:[['S01','Scala dritta · borchie','straight','borchie'],['S02','Scala dritta · profilo','straight','profilo'],['S03','Scala a L · borchie','L','borchie'],['S04','Scala a L · montanti','L','montanti'],['S05','Scala a U · borchie','U','borchie'],['S06','Scala a U · profilo','U','profilo'],['S07','Scala dritta · montanti tondi','straight','montanti','round'],['S08','Scala a U · montanti quadri','U','montanti','square'],['S09','Scala dritta · morsetti laterali','straight','morsetti']],
  parapetto:[['P01','Parapetto a borchie','linear','borchie'],['P02','Parapetto con profilo','linear','profilo'],['P03','Ringhiera con montanti','linear','montanti'],['P04','Parapetto ad angolo','corner','morsetti'],['P05','Vetro a filo · borchie frontali','fascia','borchie']],
  doccia:[
   ['D01','Walk-in fisso','walkin','profilo'],['D02','Nicchia · scorrevole singola','nicchia','scorrevole'],
@@ -35,7 +35,11 @@ function runStairs(c){
  const a=[],steps=Math.max(4,Math.round(N(c.steps,12))),rise=Math.max(110,N(c.rise,175)),tread=Math.max(200,N(c.tread,285));
  const width=Math.max(650,N(c.width,1050)),railH=Math.max(900,N(c.railHeight,1050)),glassT=Math.max(6,N(c.thickness,12));
  const finish=c.finish||'wood',layout=c.layout||'straight',fix=c.fix||'borchie',half=width/2,well=220,slab=285;
- const flights=[],railEnds=[],sides=c.side==='both'?[1,-1]:[c.side==='left'?-1:1];
+ const wallSide=c.placement==='wall'?(layout==='straight'?-1:1):0;
+ const requested=c.side==='left'?[-1]:c.side==='right'?[1]:[1,-1];
+ const sides=requested.filter(side=>side!==wallSide);
+ if(!sides.length&&wallSide)sides.push(-wallSide);
+ const flights=[],railEnds=[],wallRuns=[];
  const first=layout==='straight'?steps:Math.ceil(steps/2);
  function flight(name,start,dir,count,baseSteps){
   const normal=VEC(-dir.z,dir.x),length=count*tread,y0=baseSteps*rise,y1=(baseSteps+count)*rise;
@@ -56,7 +60,8 @@ function runStairs(c){
   push(a,'wall',name+' · struttura in calcestruzzo',middle.x,y1/2,middle.z,horizontal?length:width,y1,horizontal?width:length,
    {finish:'limestone',group:name,stairSection:{polygon:core,span:length,width,angle:-Math.atan2(dir.z,dir.x)}});
   const end=shift(start,dir,length);
-  flights.push({name,start,end,dir,normal,y0,y1,bottom});
+  const stepTop=t=>y0+Math.max(1,Math.min(count,Math.floor(t/tread)+1))*rise;
+  flights.push({name,start,end,dir,normal,y0,y1,bottom,stepTop});
   return end;
  }
  const xStart=-first*tread/2,riseLevel=first*rise;
@@ -65,7 +70,7 @@ function runStairs(c){
  let end=joint,upperDir=VEC(1,0);
  function deck(name,x,z,w,d,y,arrival=false){
   push(a,'wall',name+' · fascia',x,y-156,z,w,228,d,{finish:'limestone',group:name});
-  push(a,'floor',name,x,y-21,z,w,42,d,{finish,group:name,beveled:true,stairArrival:arrival?[upperDir.x,upperDir.z]:undefined});
+  push(a,'floor',name,x,y-21,z,w,42,d,{finish,group:name,beveled:true,stairArrival:arrival?[upperDir.x,upperDir.z]:undefined,stairWalls:arrival?wallRuns:undefined});
  }
  if(layout==='L'){
   deck('Pianerottolo',x0+half,0,width,width,riseLevel);
@@ -80,23 +85,33 @@ function runStairs(c){
  const upperY=steps*rise,arrivalLength=1250,arrivalEnd=shift(end,upperDir,arrivalLength);
  const arrivalMiddle=shift(end,upperDir,arrivalLength/2);
  deck('Piano di arrivo',arrivalMiddle.x,arrivalMiddle.z,upperDir.x?arrivalLength:width,upperDir.x?width:arrivalLength,upperY,true);
- const fascia=fix==='borchie'||fix==='morsetti',offset=fascia?glassT/2+22:-28;
+ const fascia=fix!=='montanti',offset=fascia?glassT/2+22:-38;
  const gap=10;
- function guard(name,p0,p1,y0,y1,lowest=()=>y0-270,extendStart=0,extendEnd=0){
+ function guard(name,p0,p1,y0,y1,lowest=()=>y0-270,extendStart=0,extendEnd=0,support=null,seat=null){
   const L=Math.hypot(p1.x-p0.x,p1.z-p0.z);
   if(L<35)return;
   // With the edge oriented along the perimeter its positive local Z points outside.
   const dir=VEC((p1.x-p0.x)/L,(p1.z-p0.z)/L),normal=VEC(-dir.z,dir.x);
   const start=shift(p0,normal,offset),slope=(y1-y0)/L,top=t=>y0+slope*t+railH;
-  const lower=t=>fascia?Math.max(8,y0+slope*t-220):y0+slope*t+(fix==='profilo'?17:35);
+  const shoeDrop=y0===0||y1===0?105:137;
+  const lower=t=>fix==='profilo'?Math.max(10,y0+slope*t-shoeDrop):fascia?Math.max(8,y0+slope*t-220):y0+slope*t+(support?rise+18:42);
   const angle=-Math.atan2(dir.z,dir.x)*180/Math.PI,tilt=Math.atan(slope)*180/Math.PI;
   const begin=-extendStart,finish=L+extendEnd;
   const count=Math.max(1,Math.ceil((finish-begin)/Math.max(350,N(c.maxPanel,1100))));
   if(fix==='profilo'){
-   const mid=shift(start,dir,(begin+finish)/2);
-   push(a,'profile','Profilo base · '+name,mid.x,y0+slope*(begin+finish)/2+19,mid.z,(finish-begin)*Math.hypot(1,slope),38,55,
-    {profileRole:'shoe',ry:angle,rz:tilt,group:name});
+   const foot=y0===0?Math.min(L/3,shoeDrop/(Math.abs(slope)||1)):0;
+   const heel=y1===0?Math.min(L/3,shoeDrop/(Math.abs(slope)||1)):0;
+   const from=Math.max(begin,foot||begin),to=Math.min(finish,heel?L-heel:finish);
+   const mid=shift(start,dir,(from+to)/2);
+   const fasten=[];
+   for(let t=from+105;t<to-65;t+=310)fasten.push((t-(from+to)/2)*Math.hypot(1,slope));
+   push(a,'profile','Profilo base · '+name,mid.x,y0+slope*(from+to)/2-shoeDrop+11,mid.z,(to-from)*Math.hypot(1,slope),74,2*offset,
+    {profileRole:'stairShoe',ry:angle,rz:tilt,group:name,fasten,glassThickness:glassT});
   }
+  const posts=fix==='montanti'?Array.from({length:count+1},(_,i)=>{
+   const t=Math.max(34,Math.min(L-34,begin+(finish-begin)*i/count));
+   return seat?seat(t):t;
+  }):null;
   if(c.handrail){
    const mid=shift(start,dir,(begin+finish)/2);
    push(a,'profile','Corrimano · '+name,mid.x,top((begin+finish)/2)+14,mid.z,(finish-begin)*Math.hypot(1,slope),32,32,
@@ -111,16 +126,18 @@ function runStairs(c){
    }
   }
   for(let i=0;i<count;i++){
-   const t0=begin+(finish-begin)*i/count+gap/2,t1=begin+(finish-begin)*(i+1)/count-gap/2;
+   const t0=posts?posts[i]+23:begin+(finish-begin)*i/count+gap/2;
+   const t1=posts?posts[i+1]-23:begin+(finish-begin)*(i+1)/count-gap/2;
+   if(t1<=t0)continue;
    const pw=t1-t0,mid=shift(start,dir,(t0+t1)/2);
    const base=Math.min(lower(t0),lower(t1)),height=Math.max(top(t0),top(t1))-base;
    const shape=[[0,lower(t0)-base]];
-   const floorCut=slope?(228-y0)/slope:Infinity;
-   if(fascia&&floorCut>t0&&floorCut<t1)shape.push([floorCut-t0,8-base]);
+   const minimum=fix==='profilo'?10:8,cut=slope?((fix==='profilo'?shoeDrop:220)+minimum-y0)/slope:Infinity;
+   if(fascia&&cut>t0&&cut<t1)shape.push([cut-t0,minimum-base]);
    shape.push([pw,lower(t1)-base],[pw,top(t1)-base],[0,top(t0)-base]);
    const glass=push(a,'glass',name+' · pannello '+(i+1),mid.x,base+height/2,mid.z,pw,height,glassT,
     {ry:angle,shape,group:name,finish:'clear'});
-   if(fascia)for(const f of [.24,.76]){
+   if(fix==='borchie'||fix==='morsetti')for(const f of [.24,.76]){
     const t=t0+pw*f,q=shift(start,dir,t),surface=y0+slope*t;
     for(const drop of fix==='borchie'?[64,147]:[77]){
      const cy=surface-drop;
@@ -133,10 +150,17 @@ function runStairs(c){
     }
    }
   }
-  if(fix==='montanti')for(let i=0;i<=count;i++){
-   const t=begin+(finish-begin)*i/count,q=shift(start,dir,Math.max(24,Math.min(L-24,t)));
-   push(a,'profile','Montante · '+name,q.x,y0+slope*Math.max(24,Math.min(L-24,t))+(railH-30)/2,q.z,38,railH-30,38,
-    {group:name,profileRole:'post',ry:angle});
+  if(posts)for(const [i,t] of posts.entries()){
+   const q=shift(start,dir,t),floor=support?support(t):y0,head=top(t)+(c.handrail?0:9),height=head-floor;
+   const jaws=[];
+   for(const sign of [-1,1]){
+    const adjacent=posts[i+sign];
+    if(adjacent===undefined||Math.abs(adjacent-t)<48)continue;
+    const along=t+sign*36;
+    for(const y of [Math.max(lower(along)+69,floor+83),top(along)-119])jaws.push({sign,y:y-floor-height/2});
+   }
+   push(a,'profile','Montante · '+name,q.x,floor+height/2,q.z,38,height,38,
+    {group:name,profileRole:'stairPost',ry:angle,postShape:c.postShape||'square',glassThickness:glassT,jaws});
   }
  }
  function flightEdge(f,side){
@@ -147,7 +171,26 @@ function runStairs(c){
   const endTrim=left&&layout!=='straight'&&f===flights[1]?offset:0;
   const from=shift(start,f.dir,-startTrim),to=shift(finish,f.dir,endTrim);
   guard(f.name,from,to,left?f.y1:f.y0,left?f.y0:f.y1,
-   t=>f.bottom(left?length-t-startTrim:t));
+   t=>f.bottom(left?length-t-startTrim:t),0,0,t=>f.stepTop(left?length-t-startTrim:t),t=>{
+    const real=left?length-t-startTrim:t,step=Math.max(0,Math.min(length/tread-1,Math.floor(real/tread)));
+    const position=step*tread+Math.max(34,Math.min(tread-34,real-step*tread));
+    return left?length-position-startTrim:position;
+   });
+ }
+ function wallRun(start,end){
+  wallRuns.push([start.x,start.z,end.x,end.z]);
+ }
+ if(wallSide){
+  for(const f of flights){
+   const distance=wallSide*half;
+   if(wallSide>0)wallRun(shift(f.start,f.normal,distance),shift(f.end,f.normal,distance));
+   else wallRun(shift(f.end,f.normal,distance),shift(f.start,f.normal,distance));
+  }
+  if(layout==='L'||layout==='U'){
+   const outerZ=layout==='L'?-half:-width*1.5-well;
+   wallRun(VEC(x0,z1),VEC(x1,z1));wallRun(VEC(x1,z1),VEC(x1,outerZ));
+   if(layout==='U')wallRun(VEC(x1,outerZ),VEC(x0,outerZ));
+  }
  }
  for(const f of flights)for(const side of sides)flightEdge(f,side);
  const levelEdge=(name,p0,p1,y,e0=0,e1=0)=>guard(name,p0,p1,y,y,()=>y-270,e0,e1);
@@ -161,6 +204,10 @@ function runStairs(c){
   levelEdge('Pianerottolo · affaccio sul vano',VEC(x0,-half-well),VEC(x0,-half),riseLevel,-offset,-offset);
  }
  const upperNormal=VEC(-upperDir.z,upperDir.x);
+ if(wallSide){
+  const start=shift(end,upperNormal,wallSide*half),finish=shift(arrivalEnd,upperNormal,wallSide*half);
+  if(wallSide>0)wallRun(start,finish);else wallRun(finish,start);
+ }
  for(const side of sides){
   const normal=VEC(upperNormal.x*side,upperNormal.z*side),start=shift(end,normal,half),finish=shift(arrivalEnd,normal,half);
   levelEdge('Piano di arrivo',side>0?start:finish,side>0?finish:start,upperY);
@@ -386,7 +433,7 @@ function buildMirror(add,kind){
  mirror.cadProfile={points,bulges,constraints:{}};
  mirror.shape=window.VSGeometry.tessellateProfile(points,bulges,.18);
 }
-function build(cat,t){const a=[],code=t[0],kind=t[2],fix=t[3],cfg={category:cat,template:code,settings:{steps:12,rise:175,tread:285,width:1050,railHeight:1080,maxPanel:1050,thickness:12,finish:'wood',layout:kind,fix,side:'right',handrail:fix==='montanti'}};
+function build(cat,t){const a=[],code=t[0],kind=t[2],fix=t[3],cfg={category:cat,template:code,settings:{steps:12,rise:175,tread:285,width:1050,railHeight:1080,maxPanel:1050,thickness:12,finish:'wood',layout:kind,fix,side:'auto',placement:kind==='straight'?'wall':'free',postShape:t[4]||'square',handrail:fix==='montanti'}};
  const add=(k,n,x,y,z,w,h,d,o={})=>push(a,k,n,x,y,z,w,h,d,o);
  if(cat==='scala')return {objects:runStairs(cfg.settings),studio:cfg};
  if(cat==='parapetto'&&kind==='fascia')buildFasciaBalustrade(add);
@@ -889,7 +936,50 @@ function profileMesh(Three,o){
  const upperRail=/binario|guida superiore/i.test(name);
  const handrail=/corrimano/i.test(name);
  const base=/profilo base/i.test(name)||o.profileRole==='shoe';
- if(upperRail||base){
+ if(o.profileRole==='stairPost'){
+  const round=o.postShape==='round';
+  const cylinder=(name,diameter,height,x,y,z)=>{
+   const mesh=new Three.Mesh(new Three.CylinderGeometry(diameter/2,diameter/2,height,32),metal);
+   mesh.name=name;mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;
+   mesh.userData.studioId=o.id;mesh.userData.hardwareFinish=true;group.add(mesh);unused.delete(metal);
+   return mesh;
+  };
+  if(round){
+   cylinder('Tubolare tondo',w,h-5,0,2.5,0);
+   cylinder('Rosone tondo',68,7,0,-h/2+3.5,0);
+   cylinder('Tappo tondo',w+.7,3,0,h/2-1.5,0);
+  }else{
+   add('Tubolare quadro',w,h-5,d,0,2.5,0,1.7);
+   add('Piastra quadra',68,7,68,0,-h/2+3.5,0,3);
+   add('Tappo quadro',w+.7,3,d+.7,0,h/2-1.5,0,1.3);
+  }
+  for(const [x,z] of [[-22,-22],[-22,22],[22,-22],[22,22]])cylinder('Vite della piastra',7,3,x,-h/2+8,z);
+  const glass=N(o.glassThickness,12);
+  for(const {sign,y} of o.jaws||[]){
+   add('Attacco morsetto',12,36,27,sign*21,y,0,3);
+   for(const face of [-1,1]){
+    add('Ganascia arrotondata',37,34,5,sign*35,y,face*(glass/2+3.5),7.5);
+    add('Guarnizione a contatto col vetro',32,30,1,sign*37,y,face*(glass/2+.5),5,polymer);
+   }
+   for(const dy of [-8,8]){
+    const screw=cylinder('Vite della ganascia',5,1.8,sign*42,y+dy,glass/2+6.5);
+    screw.rotation.x=Math.PI/2;
+   }
+  }
+ }else if(o.profileRole==='stairShoe'){
+  const side=5,glass=N(o.glassThickness,12);
+  add('Fondo del profilo portavetro',w,6,d,0,-h/2+3,0,2);
+  for(const sign of [-1,1]){
+   add('Fianco portante estruso',w,h-6,side,0,3,sign*(d-side)/2,2);
+   add('Guarnizione continua portavetro',w,8,3,0,11,sign*(glass/2+1.5),.8,polymer);
+   add('Cuneo di serraggio',w,12,6,0,-15,sign*(glass/2+3),1.2,inset);
+  }
+  for(const x of o.fasten||[]){
+   add('Piastrina di fissaggio',41,28,3,x,-8,-d/2+.6,2);
+   add('Testa fissaggio incassata',9,9,2,x,-8,-d/2+2,2,inset);
+  }
+  for(const sign of [-1,1])add('Tappo sagomato di estremità',2,h,d,sign*(w/2-1),0,0,2,polymer);
+ }else if(upperRail||base){
   const side=Math.min(4,d/7,h/5),cap=Math.min(2,w/12),sign=upperRail?1:-1;
   add('Anima del profilo',w,side,d,0,sign*(h-side)/2,0,.9);
   for(const z of [-1,1]){
@@ -1927,7 +2017,7 @@ function frameModel(){
  V.sun.target.position.copy(orbit.target);
  V.lightSpan=span;
  positionStudioSun();
- const shadowSpan=span*(V.bathroom?.visible?2.5:1.5);
+ const shadowSpan=span*(V.bathroom?.visible||V.stairRoom?.visible?2.5:1.5);
  Object.assign(V.sun.shadow.camera,{left:-shadowSpan,right:shadowSpan,top:shadowSpan,bottom:-shadowSpan,far:span*9});
  V.sun.shadow.camera.updateProjectionMatrix();
  V.windowFill.target.position.copy(orbit.target);
@@ -2301,7 +2391,7 @@ function updateBathroomScene(){
 }
 function positionStudioSun(){
  const Three=T();
- const key=V.bathroom?.visible?new Three.Vector3(V.bathroom.userData.layout==='corner'?3.3:-3.3,3.7,-1.85).applyEuler(V.bathroom.rotation):new Three.Vector3(1.5,2.4,1.2);
+ const key=V.bathroom?.visible?new Three.Vector3(V.bathroom.userData.layout==='corner'?3.3:-3.3,3.7,-1.85).applyEuler(V.bathroom.rotation):V.stairRoom?.visible?new Three.Vector3(-1.5,3.1,-2.4):new Three.Vector3(1.5,2.4,1.2);
  V.sun.position.copy(V.sun.target.position).addScaledVector(key,V.lightSpan||1500);
 }
 function updateStairRoom(){
@@ -2309,7 +2399,7 @@ function updateStairRoom(){
  const objects=active?model().objects:[];
  const arrival=objects.find(object=>object.stairArrival);
  const sections=objects.filter(o=>o.stairSection);
- const shape=arrival&&[...sections,arrival].map(o=>[o.x,o.y,o.z,o.w,o.h,o.d,o.stairArrival].join('/')).join('|');
+ const shape=arrival&&[...sections,arrival].map(o=>[o.x,o.y,o.z,o.w,o.h,o.d,o.stairArrival,JSON.stringify(o.stairWalls)].join('/')).join('|');
  if(V.stairRoom){
   V.stairRoom.visible=Boolean(arrival);
   if(!arrival)return false;
@@ -2329,12 +2419,17 @@ function updateStairRoom(){
  const [dx,dz]=arrival.stairArrival;
  const left=dx<0?arrival.x-arrival.w/2:min.x-2400;
  const right=dx>0?arrival.x+arrival.w/2:max.x+2450;
- const rear=dz<0?arrival.z-arrival.d/2:min.z-1050;
+ const walls=arrival.stairWalls||[];
+ const attachedStraight=walls.length===2&&dx>0;
+ const rear=attachedStraight?walls[0][1]:dz<0?arrival.z-arrival.d/2:min.z-1050;
  const front=max.z+3650,height=top+2320;
  const finish=(color,roughness=.65)=>new Three.MeshStandardMaterial({color,roughness,envMapIntensity:.42});
  const plaster=finish(0xd2c5b3),trim=finish(0x413b34,.46),oak=finish(0x816247,.56);
- const box=(name,x,y,z,w,h,d,material,cast=true)=>{
-  const mesh=new Three.Mesh(new Three.BoxGeometry(w,h,d),material);
+ const mineral=makeSurfaceTexture(Three,'limestone').clone();
+ mineral.needsUpdate=true;mineral.repeat.set(4,2);
+ plaster.map=mineral;plaster.bumpMap=mineral;plaster.bumpScale=.65;
+ const box=(name,x,y,z,w,h,d,material,cast=true,radius=0)=>{
+  const mesh=new Three.Mesh(radius?roundedSection(Three,w,h,d,radius):new Three.BoxGeometry(w,h,d),material);
   mesh.name=name;mesh.position.set(x,y,z);mesh.castShadow=cast;mesh.receiveShadow=true;room.add(mesh);return mesh;
  };
  const floor=new Three.Mesh(new Three.PlaneGeometry(right-left+14000,front-rear+9000),
@@ -2342,7 +2437,14 @@ function updateStairRoom(){
  floor.name='Parquet soggiorno';floor.position.set((left+right)/2,-1,(front+rear)/2);
  floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;room.add(floor);
  const center=(left+right)/2,wallWidth=right-left;
- box('Parete sotto la vetrata',center,top/2,rear,wallWidth,top,160,plaster);
+ box('Parete sotto la vetrata',center,top/2,rear-80,wallWidth,top,160,plaster);
+ if(!attachedStraight)for(const [x0,z0,x1,z1] of walls){
+  const dx=x1-x0,dz=z1-z0,length=Math.hypot(dx,dz);
+  const wall=new Three.Mesh(new Three.PlaneGeometry(length,height),plaster);
+  wall.name='Parete di appoggio della scala';
+  wall.position.set((x0+x1)/2,height/2,(z0+z1)/2);wall.rotation.y=Math.atan2(dz,-dx);
+  wall.receiveShadow=true;room.add(wall);
+ }
  const windowHeight=height-top-405,windowY=top+windowHeight/2;
  box('Architrave soggiorno',center,height-202.5,rear,wallWidth,405,160,plaster);
  const sky=document.createElement('canvas');sky.width=512;sky.height=256;
@@ -2367,11 +2469,17 @@ function updateStairRoom(){
  sideWall.rotation.y=dx<0?Math.PI/2:-Math.PI/2;
  sideWall.position.set(dx<0?left:right,height/2,(front+rear)/2);
  sideWall.receiveShadow=true;room.add(sideWall);
+ const ceiling=new Three.Mesh(new Three.PlaneGeometry(wallWidth,front-rear),plaster);
+ ceiling.name='Soffitto soggiorno';ceiling.rotation.x=Math.PI/2;ceiling.position.set(center,height,(front+rear)/2);
+ ceiling.receiveShadow=true;room.add(ceiling);
+ box('Battiscopa soggiorno',center,44,rear+9,wallWidth,88,18,oak);
  const rug=finish(0x817c6e,.95),fabric=finish(0x3e4849,.88);
  const furnitureZ=max.z+1650,furnitureX=left+1550;
  box('Tappeto soggiorno',furnitureX,2,furnitureZ,1950,4,1200,rug,false);
- box('Divano · seduta',furnitureX,320,furnitureZ+400,1740,365,670,fabric);
- box('Divano · schienale',furnitureX,560,furnitureZ+674,1740,350,146,fabric);
+ box('Divano · seduta',furnitureX,320,furnitureZ+400,1740,365,670,fabric,true,32);
+ box('Divano · schienale',furnitureX,560,furnitureZ+674,1740,350,146,fabric,true,24);
+ const linen=finish(0xada08d,.94);
+ for(const i of [-1,0,1])box('Cuscino di seduta',furnitureX+i*495,518,furnitureZ+365,478,95,520,linen,true,26);
  for(const direction of [-1,1])box('Divano · bracciolo',furnitureX+direction*836,450,furnitureZ+389,145,260,696,fabric);
  box('Tavolino',furnitureX+410,330,furnitureZ-335,730,42,430,oak);
  for(const direction of [-1,1])box('Base tavolino',furnitureX+410+direction*290,155,furnitureZ-335,36,310,355,trim);
@@ -2396,8 +2504,8 @@ function applyStudioLighting(){
  V.backdrop.visible=!studio;
  V.floor.material=studio?V.presentationFloor:V.ambientFloor;
  const room=['doccia','scala','porta','vetrina','specchio'].includes(category);
- V.sun.intensity=studio?(bathroom?2.28:room?.64:.82):1.15;
- V.hemisphere.intensity=studio?(category==='doccia'?.38:room?.32:.38):.7;
+ V.sun.intensity=studio?(bathroom?2.28:category==='scala'?1.38:room?.64:.82):1.15;
+ V.hemisphere.intensity=studio?(category==='doccia'||category==='scala'?.38:room?.32:.38):.7;
  V.renderer.toneMappingExposure=studio?(bathroom?.90:room?.87:1.06):.9;
 }
 function initStudio(){
@@ -2779,8 +2887,8 @@ function applyShape(){
  o.shape=result.points;o.holes=result.holes;
  closeModal();refresh(true);toast('Sagoma e forature aggiornate nel modello 3D');
 }
-function changeSettings(key,v){const studio=model().studio;if(studio.category!=='scala')return;const before=structuredClone(studio.settings),updated={...before,[key]:['fix','side','finish','layout'].includes(key)?v:key==='handrail'?v==='true':N(v)};if(['rise','tread','width','steps','maxPanel','railHeight','thickness'].includes(key)&&updated[key]<=0){toast('Inserisci una misura maggiore di zero');return}if(['steps','layout','width','rise','tread'].includes(key)&&!confirm('Aggiornare la geometria della scala e dei pannelli collegati? Gli oggetti aggiunti manualmente saranno conservati.'))return;remember();studio.settings=updated;if(key==='layout')resetPresentation();const detached=model().objects.filter(o=>o.manual);model().objects=[...runStairs(updated),...detached];U.selected=null;refresh(true);frameModel()}
-function updateParamPanel(){const el=$id('vsParams');if(!el)return;const st=model().studio;if(st.category!=='scala'){el.innerHTML='';return}const s=st.settings;el.innerHTML=`<h3 style="margin-top:20px">Configura scala</h3><p class="small">Modifica il modello completo. I valori sono in millimetri.</p><label class="label">Tipo scala</label><select class="field" onchange="VS.changeSettings('layout',this.value)">${[['straight','Dritta'],['L','A L'],['U','A U']].map(([v,l])=>`<option value="${v}" ${s.layout===v?'selected':''}>${l}</option>`).join('')}</select><label class="label">Sistema di fissaggio</label><select class="field" onchange="VS.changeSettings('fix',this.value)">${[['borchie','Borchie laterali'],['profilo','Profilo continuo'],['morsetti','Morsetti'],['montanti','Montanti']].map(([v,l])=>`<option value="${v}" ${s.fix===v?'selected':''}>${l}</option>`).join('')}</select><label class="label">Lato parapetto</label><select class="field" onchange="VS.changeSettings('side',this.value)">${[['right','Destro'],['left','Sinistro'],['both','Entrambi']].map(([v,l])=>`<option value="${v}" ${s.side===v?'selected':''}>${l}</option>`).join('')}</select><label class="label"><input type="checkbox" ${s.handrail?'checked':''} onchange="VS.changeSettings('handrail',String(this.checked))"> Corrimano</label>${[['steps','Numero alzate'],['rise','Alzata mm'],['tread','Pedata mm'],['width','Larghezza mm'],['railHeight','Altezza parapetto mm'],['maxPanel','Larghezza massima lastra mm'],['thickness','Spessore vetro mm']].map(([k,l])=>`<label class="label">${l}</label><input class="field" type="number" min="1" step="1" value="${N(s[k])}" onchange="VS.changeSettings('${k}',this.value)">`).join('')}`}
+function changeSettings(key,v){const studio=model().studio;if(studio.category!=='scala')return;const before=structuredClone(studio.settings),updated={...before,[key]:['fix','side','finish','layout','placement','postShape'].includes(key)?v:key==='handrail'?v==='true':N(v)};if(['rise','tread','width','steps','maxPanel','railHeight','thickness'].includes(key)&&updated[key]<=0){toast('Inserisci una misura maggiore di zero');return}if(['steps','layout','width','rise','tread'].includes(key)&&!confirm('Aggiornare la geometria della scala e dei pannelli collegati? Gli oggetti aggiunti manualmente saranno conservati.'))return;remember();studio.settings=updated;if(key==='layout')resetPresentation();const detached=model().objects.filter(o=>o.manual);model().objects=[...runStairs(updated),...detached];U.selected=null;refresh(true);frameModel()}
+function updateParamPanel(){const el=$id('vsParams');if(!el)return;const st=model().studio;if(st.category!=='scala'){el.innerHTML='';return}const s=st.settings;el.innerHTML=`<h3 style="margin-top:20px">Configura scala</h3><p class="small">Modifica il modello completo. I valori sono in millimetri.</p><label class="label">Tipo scala</label><select class="field" onchange="VS.changeSettings('layout',this.value)">${[['straight','Dritta'],['L','A L'],['U','A U']].map(([v,l])=>`<option value="${v}" ${s.layout===v?'selected':''}>${l}</option>`).join('')}</select><label class="label">Sistema di fissaggio</label><select class="field" onchange="VS.changeSettings('fix',this.value)">${[['borchie','Borchie laterali'],['profilo','Profilo continuo'],['morsetti','Morsetti'],['montanti','Montanti']].map(([v,l])=>`<option value="${v}" ${s.fix===v?'selected':''}>${l}</option>`).join('')}</select><label class="label">Posizione nell’ambiente</label><select class="field" onchange="VS.changeSettings('placement',this.value)"><option value="free" ${s.placement!=='wall'?'selected':''}>Libera su entrambi i lati</option><option value="wall" ${s.placement==='wall'?'selected':''}>Addossata a una parete</option></select>${s.fix==='montanti'?`<label class="label">Sezione montante</label><select class="field" onchange="VS.changeSettings('postShape',this.value)"><option value="square" ${s.postShape!=='round'?'selected':''}>Quadra</option><option value="round" ${s.postShape==='round'?'selected':''}>Tonda</option></select>`:''}<label class="label">Lato parapetto</label><select class="field" onchange="VS.changeSettings('side',this.value)">${[['auto','Automatico · lati liberi'],['right','Destro'],['left','Sinistro'],['both','Entrambi']].map(([v,l])=>`<option value="${v}" ${s.side===v?'selected':''}>${l}</option>`).join('')}</select><label class="label"><input type="checkbox" ${s.handrail?'checked':''} onchange="VS.changeSettings('handrail',String(this.checked))"> Corrimano</label>${[['steps','Numero alzate'],['rise','Alzata mm'],['tread','Pedata mm'],['width','Larghezza mm'],['railHeight','Altezza parapetto mm'],['maxPanel','Larghezza massima lastra mm'],['thickness','Spessore vetro mm']].map(([k,l])=>`<label class="label">${l}</label><input class="field" type="number" min="1" step="1" value="${N(s[k])}" onchange="VS.changeSettings('${k}',this.value)">`).join('')}`}
 function navToolbar(){}
 function toggleLeft(){document.body.classList.toggle('vsLeftClosed')}
 function toggleRight(){document.body.classList.toggle('vsRightClosed')}
