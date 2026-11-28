@@ -1883,17 +1883,43 @@ function studioBackdrop(Three){
  map.encoding=Three.sRGBEncoding;
  return new Three.Mesh(new Three.PlaneGeometry(1,1),new Three.MeshBasicMaterial({map}));
 }
+function bathroomParquet(Three,width,depth){
+ const canvas=document.createElement('canvas');
+ canvas.width=1024;canvas.height=512;
+ const ctx=canvas.getContext('2d');
+ const grain=makeSurfaceTexture(Three,'wood').image;
+ const tones=['#c19366','#ac7950','#bd895a','#cd9b70','#b38257','#c5976b','#a87953','#bc9067'];
+ ctx.fillStyle='#604431';
+ ctx.fillRect(0,0,1024,512);
+ for(let row=0;row<8;row++){
+  const y=row*64,offset=(row*197)%512;
+  for(let plank=0;plank<2;plank++){
+   for(const wrap of [-1024,0]){
+    const x=plank*512+offset+wrap;
+    ctx.fillStyle=tones[(row+plank*3)%tones.length];
+    ctx.fillRect(x+1,y+1,510,62);
+    ctx.globalAlpha=.32;
+    ctx.drawImage(grain,0,(row*53+plank*89)%440,512,64,x+1,y+1,510,62);
+    ctx.globalAlpha=1;
+    ctx.fillStyle='rgba(255,231,187,.25)';
+    ctx.fillRect(x+2,y+1,508,1);
+   }
+  }
+ }
+ const texture=new Three.CanvasTexture(canvas);
+ texture.encoding=Three.sRGBEncoding;
+ texture.wrapS=texture.wrapT=Three.RepeatWrapping;
+ texture.repeat.set(width/2700,depth/1440);
+ texture.anisotropy=8;
+ return new Three.MeshStandardMaterial({map:texture,roughness:.59,envMapIntensity:.31});
+}
 function createBathroomScene(Three,back,tray){
  const group=new Three.Group();
  const finish=(color,roughness=.72)=>new Three.MeshStandardMaterial({color,roughness,envMapIntensity:.38});
  const plaster=finish(0xb6a490),frame=finish(0x494333,.48),terracotta=finish(0x986b4a);
- const concrete=makeSurfaceTexture(Three,'limestone').clone();
- concrete.needsUpdate=true;
- concrete.repeat.set(12,12);
- const floor=new Three.Mesh(new Three.PlaneGeometry(30000,25000),new Three.MeshStandardMaterial({
-  map:concrete,bumpMap:concrete,bumpScale:.42,roughness:.66,envMapIntensity:.31
- }));
- floor.name='Pavimento bagno';
+ const floorWidth=30000,floorDepth=25000;
+ const floor=new Three.Mesh(new Three.PlaneGeometry(floorWidth,floorDepth),bathroomParquet(Three,floorWidth,floorDepth));
+ floor.name='Parquet bagno';
  floor.rotation.x=-Math.PI/2;
  floor.position.set(-back.w/2,0,2000);
  floor.receiveShadow=true;
