@@ -2508,9 +2508,10 @@ function roomView(){
  orbit.el=.105;
  const vertical=Math.tan(Three.MathUtils.degToRad(V.camera.fov/2));
  // Keep an interior composition on wide and narrow canvases.
- const width=Math.min(N(rear.w)+3150,3700);
- orbit.dist=Math.min(5550,Math.max(3740,width/(2*vertical*V.camera.aspect*.99)));
- orbit.target=room.localToWorld(new Three.Vector3(-N(rear.w)*.53-70,1370,350));
+ const panoramic=V.camera.aspect>=1.25;
+ const width=N(rear.w)+(panoramic?3500:2300);
+ orbit.dist=Math.max(3980,width/(2*vertical*Math.max(.92,V.camera.aspect)*.92));
+ orbit.target=room.localToWorld(new Three.Vector3(-N(rear.w)/2+(panoramic?190:0),1350,290));
  positionCamera();
 }
 function switchMode(mode){
