@@ -24,7 +24,7 @@ jobs:
           git clone --depth 1 --branch 0.13.4 --recurse-submodules https://github.com/LibreDWG/libredwg.git /tmp/libredwg
           cd /tmp/libredwg
           autoreconf -fi
-          emconfigure ./configure --host=wasm32-unknown-emscripten --disable-shared --enable-static --disable-json --without-perl --without-python
+          emconfigure ./configure --host=wasm32-unknown-emscripten --disable-shared --enable-static --disable-json --disable-bindings --disable-python --disable-docs
           emmake make -C src -j2
           cd "$GITHUB_WORKSPACE"
           mkdir -p public/vendor/dwg-writer
