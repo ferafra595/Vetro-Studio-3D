@@ -47,6 +47,23 @@ if(p==='/api/login'&&method==='POST'){
 }
 const u=await auth(req,env);if(!u)return fail(401,'Sessione non valida. Effettua l’accesso.');
 if(u.role==='tenant'&&u.tenant_status==='paused'&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Account in sola lettura: abbonamento sospeso');
+if(p==='/api/export-dwg'&&method==='POST'){
+ if(u.role!=='tenant')return fail(403,'Accesso riservato alla vetreria');
+ if(!env.CAD_CONVERTER_URL||!env.CAD_CONVERTER_TOKEN)return fail(503,'Servizio DWG non configurato');
+ const endpoint=String(env.CAD_CONVERTER_URL).replace(/\/$/,'')+'/export-dwg';
+ if(!endpoint.startsWith('https://'))return fail(503,'Servizio CAD: URL HTTPS obbligatorio');
+ let form;try{form=await req.formData()}catch{return fail(400,'Caricamento DXF non valido')}
+ const file=form.get('dxf');
+ if(!file||typeof file.arrayBuffer!=='function'||!file.size||file.size>12*1024*1024)return fail(400,'DXF mancante o troppo grande');
+ const forward=new FormData();forward.append('dxf',file,'source.dxf');
+ try{
+  const result=await fetch(endpoint,{method:'POST',headers:{'X-CAD-Token':env.CAD_CONVERTER_TOKEN},body:forward,signal:AbortSignal.timeout(60000)});
+  if(!result.ok){const data=await result.json().catch(()=>({}));return fail(result.status===422?422:502,String(data.detail||'Conversione DWG non disponibile'))}
+  const binary=await result.arrayBuffer();
+  if(binary.byteLength>10*1024*1024||!/^AC10\d\d$/.test(new TextDecoder().decode(binary.slice(0,6))))return fail(502,'Risposta DWG non valida');
+  return new Response(binary,{headers:{'content-type':'application/acad','cache-control':'no-store','content-disposition':'attachment; filename="vetri.dwg"'}});
+ }catch{return fail(502,'Servizio DWG non raggiungibile')}
+}
 // Libreria tecnica privata: dati su D1, file CAD su R2; nessuna condivisione tra vetrerie.
 if(p.startsWith('/api/technical-accessories')){
  if(u.role!=='tenant')return fail(403,'Accesso riservato alla vetreria');
