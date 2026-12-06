@@ -116,3 +116,30 @@ async def convert(x_cad_token: str | None=Header(None),
             'suggested_layers':suggested if raw else [],'selected_layers':eligible if raw else [],
             'candidate_count':(len(raw['circles'])+len(raw['polylines'])) if raw else 0,
             'warnings':warnings,'requires_approval':True}
+
+@app.post('/export-dwg')
+async def export_dwg(x_cad_token: str | None=Header(None), dxf:UploadFile=File(...)):
+    import hmac
+    from fastapi.responses import Response
+    secret=os.getenv('CAD_CONVERTER_TOKEN','')
+    if not secret or not x_cad_token or not hmac.compare_digest(x_cad_token,secret):fail(401,'Token convertitore non valido')
+    data=await dxf.read(LIMIT+1)
+    if not data or len(data)>LIMIT:fail(413,'DXF vuoto o troppo grande')
+    with tempfile.TemporaryDirectory(prefix='vs_dwg_') as tmp:
+        src=Path(tmp)/'source.dxf'; out=Path(tmp)/'output.dwg'
+        src.write_bytes(data)
+        try:
+            doc=ezdxf.readfile(src)
+            if int(doc.header.get('$INSUNITS',0))!=4:fail(422,'DXF non espresso in millimetri')
+            if not len(doc.modelspace()):fail(422,'DXF privo di geometrie')
+        except HTTPException:raise
+        except Exception:fail(422,'DXF non valido')
+        try:
+            result=subprocess.run(['dxf2dwg','-o',str(out),str(src)],capture_output=True,timeout=35,check=False)
+        except FileNotFoundError:fail(503,'Convertitore DWG non installato')
+        except subprocess.TimeoutExpired:fail(422,'Conversione DWG scaduta')
+        if result.returncode or not out.is_file():fail(422,'Conversione DWG fallita')
+        if out.stat().st_size>MAX_OUTPUT:fail(413,'DWG troppo grande')
+        binary=out.read_bytes()
+        if not re.match(rb'^AC10\d\d',binary[:6]):fail(422,'Risultato non riconosciuto come DWG')
+        return Response(content=binary,media_type='application/acad',headers={'Cache-Control':'no-store'})
