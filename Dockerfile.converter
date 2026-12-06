@@ -7,7 +7,8 @@ FROM python:3.11-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY --from=libredwg /usr/local/bin/dwgread /usr/local/bin/dwgread
 # Static libreDWG build may need supporting compiled executable libraries; check dwgread --version during image build.
-RUN dwgread --version
+COPY --from=libredwg /usr/local/bin/dxf2dwg /usr/local/bin/dxf2dwg
+RUN dwgread --version && dxf2dwg --version
 WORKDIR /app
 COPY requirements-converter.txt .
 RUN pip install --no-cache-dir -r requirements-converter.txt
