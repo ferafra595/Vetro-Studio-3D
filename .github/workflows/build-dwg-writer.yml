@@ -1,0 +1,51 @@
+name: Build local DWG writer
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-dwg-writer.yml'
+      - 'tools/dwg-writer.c'
+      - 'public/dwg-export-worker.js'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emscripten-core/setup-emsdk@v14
+        with:
+          version: '4.0.10'
+      - name: Build LibreDWG with write support
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool gettext autopoint texinfo
+          git clone --depth 1 --branch 0.13.4 --recurse-submodules https://github.com/LibreDWG/libredwg.git /tmp/libredwg
+          cd /tmp/libredwg
+          autoreconf -fi
+          emconfigure ./configure --host=wasm32-unknown-emscripten --disable-shared --enable-static --disable-json --without-perl --without-python
+          emmake make -C src -j2
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p public/vendor/dwg-writer
+          LIB=$(find /tmp/libredwg/src -name libredwg.a -print -quit)
+          test -n "$LIB"
+          emcc tools/dwg-writer.c "$LIB" -I/tmp/libredwg/include -I/tmp/libredwg/src -I/tmp/libredwg -O2 --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=536870912 -sFORCE_FILESYSTEM=1 -sEXPORTED_FUNCTIONS='["_vs_dxf_to_dwg"]' -sEXPORTED_RUNTIME_METHODS='["FS","ccall"]' -o public/vendor/dwg-writer/dwg-writer.js
+          cp /tmp/libredwg/COPYING public/vendor/dwg-writer/COPYING
+          git -C /tmp/libredwg archive --format=tar.gz --output="$GITHUB_WORKSPACE/public/vendor/dwg-writer/libredwg-source.tar.gz" HEAD
+          cp tools/dwg-writer.c public/vendor/dwg-writer/writer-source.c
+          test -s public/vendor/dwg-writer/dwg-writer.wasm
+      - name: Browser round-trip gate
+        run: |
+          npm install --no-save --package-lock=false playwright-core@1.56.1 polygon-clipping@0.15.7
+          node tests/dwg-writer-smoke.cjs
+      - name: Publish verified WASM
+        run: |
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add public/vendor/dwg-writer
+          if ! git diff --cached --quiet; then
+            git commit -m "build: publish verified local DWG writer"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
