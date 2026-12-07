@@ -1,3 +1,4 @@
+import {backupFiles,technicalKey,inspectBackup} from './backup.js';
 import {planPolicy,planAllows,subscriptionReadOnly} from './entitlements.js';
 import {allowed,staffRole,staffAPI} from './staff.js';
 import {business} from './business.js';
@@ -258,6 +259,19 @@ if(method==='DELETE'&&id){if(u.role!=='tenant')return fail(403,'Non autorizzato'
  await env.DB.prepare(`DELETE FROM ${table} WHERE id=? AND tenant_id=?`).bind(id,u.tenant_id).run();await audit(env,u,table+'.delete',id);return json({ok:true})}
 }
 const msg=p.match(/^\/api\/tickets\/([\w-]+)\/messages$/);if(msg){const ticket=await env.DB.prepare('SELECT * FROM tickets WHERE id=?').bind(msg[1]).first();if(!ticket||u.role==='tenant'&&ticket.tenant_id!==u.tenant_id)return fail(404,'Ticket non trovato');if(method==='GET')return json({items:(await env.DB.prepare('SELECT * FROM ticket_messages WHERE ticket_id=? ORDER BY created_at').bind(ticket.id).all()).results});if(method==='POST'){const x=await parse(req);if(!x.message)return fail(400,'Scrivi un messaggio');await env.DB.prepare('INSERT INTO ticket_messages(id,ticket_id,tenant_id,sender,message) VALUES(?,?,?,?,?)').bind(uid(),ticket.id,ticket.tenant_id,u.role,textv(x.message,10000)).run();return json({ok:true})}}
+if(p.startsWith('/api/backup/')&&u.role==='tenant'){
+ if(u.staff_role!=='titolare')return fail(403,'Solo il titolare può gestire i backup');
+ if(p==='/api/backup/files'&&method==='GET')return json(await backupFiles(env.DB,env.TECH_FILES,u.tenant_id));
+ if(p==='/api/backup/inspect'&&method==='POST'){try{return json(inspectBackup(await parse(req),u.tenant_id))}catch(e){return fail(400,e.message)}}
+ const match=p.match(/^\/api\/backup\/files\/([\w-]+)\/(dwg|dxf|step|glb)$/);
+ if(match&&method==='GET'){
+  if(!env.TECH_FILES)return fail(503,'Archivio R2 non collegato');
+  const item=await env.DB.prepare('SELECT id FROM technical_accessories WHERE tenant_id=? AND id=?').bind(u.tenant_id,match[1]).first();if(!item)return fail(404,'File non trovato');
+  const obj=await env.TECH_FILES.get(technicalKey(u.tenant_id,item.id,match[2]));if(!obj)return fail(404,'File non trovato');
+  return new Response(obj.body,{headers:{'content-type':'application/octet-stream','cache-control':'no-store','content-disposition':'attachment; filename="'+item.id+'.'+match[2]+'"'}});
+ }
+ return fail(404,'Operazione sconosciuta');
+}
 if(p==='/api/export'&&u.role==='tenant'){
  if(u.staff_role!=='titolare')return fail(403,'Solo il titolare può esportare i dati');
  const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','audit'];
