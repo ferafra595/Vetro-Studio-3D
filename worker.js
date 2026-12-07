@@ -1,3 +1,4 @@
+import {business} from './business.js';
 const json=(v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store',...headers}});
 const uid=()=>crypto.randomUUID();
 const iso=()=>new Date().toISOString();
@@ -64,6 +65,7 @@ if(p==='/api/export-dwg'&&method==='POST'){
   return new Response(binary,{headers:{'content-type':'application/acad','cache-control':'no-store','content-disposition':'attachment; filename="vetri.dwg"'}});
  }catch{return fail(502,'Servizio DWG non raggiungibile')}
 }
+if(p.startsWith('/api/business/'))return business(req,env,u);
 // Libreria tecnica privata: dati su D1, file CAD su R2; nessuna condivisione tra vetrerie.
 if(p.startsWith('/api/technical-accessories')){
  if(u.role!=='tenant')return fail(403,'Accesso riservato alla vetreria');
