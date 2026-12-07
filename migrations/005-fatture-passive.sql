@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS vs_supplier_bills(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,supplier_id TEXT NOT NULL,order_id TEXT,number TEXT NOT NULL,issued_on TEXT NOT NULL,due_on TEXT,net_cents INTEGER NOT NULL CHECK(net_cents>=0),vat_cents INTEGER NOT NULL CHECK(vat_cents>=0),description TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,supplier_id,number,issued_on));
+CREATE TABLE IF NOT EXISTS vs_supplier_payments(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,bill_id TEXT NOT NULL,amount_cents INTEGER NOT NULL CHECK(amount_cents>0),paid_on TEXT NOT NULL,method TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS vs_supplier_payments_idx ON vs_supplier_payments(tenant_id,bill_id);
+CREATE TRIGGER IF NOT EXISTS vs_supplier_payment_guard BEFORE INSERT ON vs_supplier_payments BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM vs_supplier_bills WHERE tenant_id=NEW.tenant_id AND id=NEW.bill_id) THEN RAISE(ABORT,'invalid bill') END;
+ SELECT CASE WHEN NEW.amount_cents+COALESCE((SELECT SUM(amount_cents) FROM vs_supplier_payments WHERE tenant_id=NEW.tenant_id AND bill_id=NEW.bill_id),0)>(SELECT net_cents+vat_cents FROM vs_supplier_bills WHERE tenant_id=NEW.tenant_id AND id=NEW.bill_id) THEN RAISE(ABORT,'payment exceeded') END;
+END;
+CREATE TABLE IF NOT EXISTS vs_client_tax(tenant_id TEXT NOT NULL,client_id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(tenant_id,client_id));
