@@ -9,7 +9,7 @@ export async function finance(db,t,path,method,x){
  if(!ready.has(db))ready.set(db,db.batch(schema.map(s=>db.prepare(s))).catch(e=>{ready.delete(db);throw e}));await ready.get(db);
  const q=(s,...a)=>db.prepare(s).bind(...a),rows=async(s,...a)=>(await q(s,...a).all()).results;
  const get=(table,key)=>q('SELECT * FROM '+table+' WHERE tenant_id=? AND id=?',t,key).first();
- const docs="SELECT d.*,c.name client_name,j.title job_title,COALESCE((SELECT SUM(r.amount_cents) FROM vs_receipts r WHERE r.tenant_id=d.tenant_id AND r.document_id=d.id),0) paid_cents FROM vs_documents d JOIN clients c ON c.id=d.client_id AND c.tenant_id=d.tenant_id JOIN vs_jobs j ON j.id=d.job_id AND j.tenant_id=d.tenant_id WHERE d.tenant_id=?";
+ const docs="SELECT d.*,c.name client_name,j.title job_title,COALESCE((SELECT SUM(r.amount_cents) FROM vs_receipts r WHERE r.tenant_id=d.tenant_id AND r.document_id=d.id),0) paid_cents,COALESCE((SELECT SUM(n.gross_cents) FROM vs_documents n WHERE n.tenant_id=d.tenant_id AND n.reference_id=d.id AND n.kind='nota_credito' AND n.status='registrato'),0) credited_cents FROM vs_documents d JOIN clients c ON c.id=d.client_id AND c.tenant_id=d.tenant_id JOIN vs_jobs j ON j.id=d.job_id AND j.tenant_id=d.tenant_id WHERE d.tenant_id=?";
  try{
  if(path==='documents'&&method==='GET')return out({items:await rows(docs+' ORDER BY d.issued_on DESC,d.created_at DESC',t)});
  if(path==='documents'&&method==='POST'){
