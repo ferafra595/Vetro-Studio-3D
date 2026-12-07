@@ -40,13 +40,16 @@ self.onmessage=async({data})=>{
  try{
   const source=new TextDecoder().decode(data), expected=geometry(source);
   const mod=await createModule({locateFile:name=>'/vendor/dwg-writer/'+name});
-  // LibreDWG requires declared layer table records to preserve entity layer handles.
-  const layerNames=[...new Set(JSON.parse(expected).map(key=>JSON.parse(key)[1]))];
-  const table=['0','SECTION','2','TABLES','0','TABLE','2','LAYER','70',String(layerNames.length+1)];
-  for(const name of new Set(['0',...layerNames]))table.push('0','LAYER','100','AcDbSymbolTableRecord','100','AcDbLayerTableRecord','2',name,'70','0','62','7','6','CONTINUOUS');
-  table.push('0','ENDTAB','0','ENDSEC');
-  const prepared=source.replace(/0\r?\nSECTION\r?\n2\r?\nENTITIES/,match=>table.join('\n')+'\n'+match);
-  mod.FS.writeFile('/input.dxf',new TextEncoder().encode(prepared.endsWith('\n')?prepared:prepared+'\n'));
+  // Build a real DWG document with native CAD entities, not a minimal DXF import.
+  const records=JSON.parse(expected).map(key=>{
+   const [type,layer,...args]=JSON.parse(key);
+   if(!/^[A-Z0-9_]{1,100}$/.test(layer))throw Error('Nome layer non valido');
+   if(type==='LINE')return [type,layer,...args.flat()].join(' ');
+   if(type==='CIRCLE')return [type,layer,...args].join(' ');
+   if(type==='LWPOLYLINE'){const [closed,elevation,points]=args;return [type,layer,closed,elevation,points.length,...points.flat()].join(' ');}
+   throw Error('Entità non supportata');
+  });
+  mod.FS.writeFile('/geometry.txt',records.join('\n')+'\n');
   const code=mod.ccall('vs_dxf_to_dwg','number',[],[]);
   if(code!==0)throw Error('Conversione DWG non riuscita (codice '+code+')');
   const bytes=mod.FS.readFile('/output.dwg');
