@@ -636,7 +636,7 @@ function cadPage(){
  const panels=glassPanels();
  const active=model().objects.find(o=>o.id===U.selected);
  const selected=panels.find(o=>o.id===(active?.attachTo||active?.id));
- return `<div class="panel"><h2>${esc(S.current.title)}</h2>
+ return `<div class="panel"><div class="flex wrap"><div><h2>${esc(S.current.title)}</h2><p class="small">Progettazione CAD · ${S.current.id?'Revisione '+S.current.revision:'Nuovo progetto'}</p></div><div class="actions"><button class="btn primary" onclick="VS.newCadProject()">＋ Nuovo progetto 2D</button><button class="btn" onclick="VS.openCadArchive()">Apri progetto salvato</button></div></div>
  ${cadPlan(panels)}
  <div class="grid2"><label>Lastra
  <select id="vsCadPanel" ${panels.length?'':'disabled'}>
@@ -650,6 +650,26 @@ function cadPage(){
  </div>
  <div class="grid2">${panels.map(cadPanelCard).join('')}</div>
  </div>`;
+}
+async function canLeaveCadProject(){
+ if(!S.current||savedProjectState===projectSignature())return true;
+ if(savingProject)return toast('Salvataggio in corso'),false;
+ if(confirm('Salvare il progetto corrente prima di continuare?')){await saveCurrent();return !!S.current.id&&savedProjectState===projectSignature();}
+ return confirm('Abbandonare le modifiche non salvate?');
+}
+async function newCadProject(){
+ if(!await canLeaveCadProject())return;
+ S.current={id:null,title:'Nuovo progetto 2D',client_id:'',status:'bozza',model:newModel('libero'),revision:0};
+ initProject();model().objects=[];model().studio={category:'libero',template:null,settings:{},initialized:true};
+ U.selected=null;U.undo=[];U.redo=[];navigate('cad');
+}
+async function openCadArchive(){
+ try{const r=await api('/projects');const projects=r.items.filter(p=>parsed(p.model,{}).type!=='glass_quote');
+ openModal(`<h3>Apri progetto in CAD 2D</h3>${projects.map(p=>`<div class="item"><div><b>${esc(p.title)}</b><div class="small">Revisione ${Number(p.revision)||0} · ${esc(p.status)}</div></div><button class="btn" onclick="VS.loadCadProject('${esc(p.id)}')">Apri</button></div>`).join('')||'<p>Nessun progetto salvato.</p>'}`);
+ }catch(e){toast(e.message)}
+}
+async function loadCadProject(id){
+ try{if(!await canLeaveCadProject())return;const r=await api('/projects/'+id),p=r.item,m=parsed(p.model,newModel());if(m.type==='glass_quote')throw Error('Apri questo documento da Preventivi');S.current={...p,model:m,quote:parsed(p.quote,{})};closeModal();navigate('cad');}catch(e){toast(e.message)}
 }
 function openCad(id=$id('vsCadPanel')?.value,fittingId=null){
  const panel=glassPanels().find(o=>o.id===id);
@@ -3054,7 +3074,7 @@ window.VSCADBridge={
  else delete o.cadProfile;
  refresh(true);return {ok:true};},
 };
-window.VS={roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId,format='dxf'){
