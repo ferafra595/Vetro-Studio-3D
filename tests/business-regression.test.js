@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {allowed} from '../staff.js';
+import {planPolicy,planAllows,subscriptionReadOnly} from '../entitlements.js';
+import {metrics} from '../analytics.js';
+import {buildInvoice} from '../fatturapa.js';
+test('employee permissions deny sensitive endpoints',()=>{
+ for(const r of ['commerciale','tecnico','produzione','magazzino','amministrazione']){
+  assert.equal(allowed(r,'/api/business/staff','POST'),false);
+  assert.equal(allowed(r,'/api/export','GET'),false);
+  assert.equal(allowed(r,'/api/tenant/preferences','PATCH'),false);
+  assert.equal(allowed(r,'/api/me','GET'),true);
+ }
+ assert.equal(allowed('produzione','/api/business/operations/abc','PATCH'),true);
+ assert.equal(allowed('produzione','/api/business/documents','GET'),false);
+ assert.equal(allowed('titolare','/api/export','GET'),true);
+});
+test('subscription expiration and downgrade',()=>{
+ const p=planPolicy('professional'),e=planPolicy('enterprise');
+ for(const route of ['jobs','stock/moves','documents','staff','costs']){
+  assert.equal(planAllows(p,'/api/business/'+route,'POST'),false);
+  assert.equal(planAllows(e,'/api/business/'+route,'POST'),true);
+  assert.equal(planAllows(p,'/api/business/'+route,'GET'),true);
+ }
+ assert.equal(planAllows(p,'/api/projects','POST'),true);
+ assert.equal(subscriptionReadOnly('active','2026-12-07','2026-12-07'),false);
+ assert.equal(subscriptionReadOnly('active','2026-12-06','2026-12-07'),true);
+ assert.equal(subscriptionReadOnly('paused',null,'2026-12-07'),true);
+});
+test('financial reporting separates period flows, credits and lifetime contribution',()=>{
+ const data={documents:[{kind:'fattura',status:'registrato',issued_on:'2026-12-01',net_cents:10000,gross_cents:12200,paid_cents:5000,credited_cents:1220},{kind:'nota_credito',status:'registrato',issued_on:'2026-12-02',net_cents:1000,gross_cents:1220},{kind:'fattura',status:'bozza',issued_on:'2026-12-01',net_cents:99999}],receipts:[{kind:'fattura',paid_on:'2026-12-03',amount_cents:5000}],bills:[{issued_on:'2026-12-01',net_cents:2000,vat_cents:440,paid_cents:1000}],payments:[{paid_on:'2026-12-04',amount_cents:1000}],jobs:[{id:'a',client_id:'b',status:'produzione',net_cents:10000,cost_cents:3000}],costs:[{incurred_on:'2026-12-05',amount_cents:3000}],operations:[],agenda:[],stock:[],projects:[]};
+ const m=metrics(data,'2026-12-01','2026-12-07','2026-12-07');
+ assert.equal(m.net,9000);assert.equal(m.receivable,5980);assert.equal(m.payable,1440);assert.equal(m.cashFlow,4000);assert.equal(m.jobs[0].margin,7000);
+});
+test('ordinary invoice XML escapes text and rejects mismatched VAT',()=>{
+ const seller={name:'Vetreria Test',vat:'12345678903',street:'Via Roma 1',zip:'88100',city:'Catanzaro',province:'CZ',country:'IT',regime:'RF01'};
+ const buyer={...seller,name:'Cliente & Figli',sdi:'0000000'};
+ const document={kind:'fattura',status:'registrato',net_cents:10000,vat_cents:2200,gross_cents:12200,issued_on:'2026-12-07',description:'Vetro & posa'};
+ const input={document,seller,buyer,number:'2026/1',progressive:'00001',rate:22};
+ assert.match(buildInvoice(input),/Cliente &amp; Figli/);
+ assert.match(buildInvoice(input),/<ImportoTotaleDocumento>122\.00<\/ImportoTotaleDocumento>/);
+ assert.throws(()=>buildInvoice({...input,rate:10}));
+});
