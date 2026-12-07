@@ -632,6 +632,7 @@ function cadPanelCard(panel,index){
  <span><strong>${index+1}. ${esc(panel.name)}</strong><br>${width} × ${height} × ${N(panel.d)} mm${panel.curve?' · R '+panel.curve.radius+' mm':''}</span></button>`;
 }
 function cadPage(){
+ if(S.me?.capabilities?.enterprise===false)return '<div class="panel">CAD 2D riservato al piano Enterprise.</div>';
  initProject();
  const panels=glassPanels();
  const active=model().objects.find(o=>o.id===U.selected);
@@ -2857,6 +2858,7 @@ function reviewMarkup(review){
  </div></div>`;
 }
 async function reviewDelivery(format=null,panelId){
+ if(S.me?.capabilities?.enterprise===false&&['dxf','dwg','workshop'].includes(format))return toast('Esportazione tecnica riservata al piano Enterprise');
  const panels=glassPanels().map((panel,index)=>({panel,index})).filter(o=>!panelId||o.panel.id===panelId);
  if(!panels.length&&format!=='pdf')return toast('Nessuna lastra da controllare');
  for(const item of panels){
@@ -3106,7 +3108,7 @@ exportDXF=function(panelId,format='dxf'){
  rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+deliveryRevision());
  rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+deliveryFilename()+(panelId===undefined?'':'-lastra-'+(panels.findIndex(o=>o.id===panelId)+1));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
 let dwgExportPending=false;
-async function convertWorkshopDwg(filename,data){if(dwgExportPending)return toast('Conversione DWG già in corso');dwgExportPending=true;toast('Conversione DWG locale in corso…');try{const {exportDwg}=await import('/dwg-export.js');const blob=await exportDwg(data);const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download=filename+'.dwg';document.body.append(link);link.click();link.remove()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}toast('DWG generato: verifica nel CAD prima della lavorazione')}catch(e){toast(e.message)}finally{dwgExportPending=false}}
+async function convertWorkshopDwg(filename,data){if(S.me?.capabilities?.enterprise===false)return toast('DWG riservato al piano Enterprise');if(dwgExportPending)return toast('Conversione DWG già in corso');dwgExportPending=true;toast('Conversione DWG locale in corso…');try{const {exportDwg}=await import('/dwg-export.js');const blob=await exportDwg(data);const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download=filename+'.dwg';document.body.append(link);link.click();link.remove()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}toast('DWG generato: verifica nel CAD prima della lavorazione')}catch(e){toast(e.message)}finally{dwgExportPending=false}}
 function exportWorkshopSheet(){
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind));
  if(!panels.length)return toast('Nessuna lastra da esportare');
