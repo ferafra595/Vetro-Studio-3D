@@ -22,7 +22,7 @@ export async function business(req,env,u){
  let x={};if(method!=='GET'){try{x=await req.json();if(!x||Array.isArray(x)||typeof x!=='object')return error('Dati non validi')}catch{return error('Dati non validi')}}
  if(/^(supplier-bills|supplier-payments|client-tax)(\/|$)/.test(path)){if(path.startsWith('supplier-'))await inventory(db,t,'suppliers','GET',{});return payables(db,t,path,method,x);}
  if(/^(stock|suppliers|purchases)(\/|$)/.test(path))return inventory(db,t,path,method,x);
- if(/^(documents|receipts)(\/|$)/.test(path))return finance(db,t,path,method,x);
+ if(/^(documents|receipts|fiscal-profile)(\/|$)/.test(path))return finance(db,t,path,method,x);
  if(path==='jobs'&&method==='GET')return response({items:await rows('SELECT j.*,c.name client_name,COALESCE((SELECT SUM(k.amount_cents) FROM vs_job_costs k WHERE k.tenant_id=j.tenant_id AND k.job_id=j.id),0) cost_cents FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY j.created_at DESC',t)});
  if(path==='jobs'&&method==='POST'){
   const p=await project(txt(x.quote_id));if(!p||decode(p.model)?.type!=='glass_quote'||!p.client_id)return error('Preventivo valido con cliente obbligatorio');
