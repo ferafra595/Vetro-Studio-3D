@@ -1,3 +1,4 @@
+import {analytics} from './analytics.js';
 import {payables} from './payables.js';
 import {finance} from './finance.js';
 import {inventory} from './inventory.js';
@@ -20,6 +21,11 @@ export async function business(req,env,u){
  const job=key=>query('SELECT * FROM vs_jobs WHERE tenant_id=? AND id=?',t,key).first();
  const project=key=>query('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,key).first();
  let x={};if(method!=='GET'){try{x=await req.json();if(!x||Array.isArray(x)||typeof x!=='object')return error('Dati non validi')}catch{return error('Dati non validi')}}
+ if(path==='analytics'&&method==='GET')return analytics(req,db,t,async key=>{
+  const result=await business(new Request(new URL('/api/business/'+key,req.url),{method:'GET'}),env,u);
+  if(!result.ok)throw Error('Analytics source unavailable: '+key);
+  return (await result.json()).items;
+ });
  if(/^(supplier-bills|supplier-payments|client-tax)(\/|$)/.test(path)){if(path.startsWith('supplier-'))await inventory(db,t,'suppliers','GET',{});return payables(db,t,path,method,x);}
  if(/^(stock|suppliers|purchases)(\/|$)/.test(path))return inventory(db,t,path,method,x);
  if(/^(documents|receipts|fiscal-profile)(\/|$)/.test(path))return finance(db,t,path,method,x);
