@@ -1,3 +1,4 @@
+import {allowed,staffRole,staffAPI} from './staff.js';
 import {business} from './business.js';
 const json=(v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store',...headers}});
 const uid=()=>crypto.randomUUID();
@@ -48,6 +49,11 @@ if(p==='/api/login'&&method==='POST'){
 }
 const u=await auth(req,env);if(!u)return fail(401,'Sessione non valida. Effettua l’accesso.');
 if(u.role==='tenant'&&u.tenant_status==='paused'&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Account in sola lettura: abbonamento sospeso');
+if(u.role==='tenant'){
+ u.staff_role=await staffRole(env.DB,u);
+ if(!allowed(u.staff_role,p,method))return fail(403,'Permessi insufficienti per questa operazione');
+ if(/^\/api\/business\/(staff|activity)(\/|$)/.test(p))return staffAPI(req,env,u,{json,fail,uid,setPass,audit,parse});
+}
 if(p==='/api/export-dwg'&&method==='POST'){
  if(u.role!=='tenant')return fail(403,'Accesso riservato alla vetreria');
  if(!env.CAD_CONVERTER_URL||!env.CAD_CONVERTER_TOKEN)return fail(503,'Servizio DWG non configurato');
@@ -65,7 +71,11 @@ if(p==='/api/export-dwg'&&method==='POST'){
   return new Response(binary,{headers:{'content-type':'application/acad','cache-control':'no-store','content-disposition':'attachment; filename="vetri.dwg"'}});
  }catch{return fail(502,'Servizio DWG non raggiungibile')}
 }
-if(p.startsWith('/api/business/'))return business(req,env,u);
+if(p.startsWith('/api/business/')){
+ const result=await business(req,env,u);
+ if(result.ok&&!['GET','HEAD'].includes(method))await audit(env,u,'business.'+method.toLowerCase(),p.slice(14)).catch(e=>console.error('Audit failed',e));
+ return result;
+}
 // Libreria tecnica privata: dati su D1, file CAD su R2; nessuna condivisione tra vetrerie.
 if(p.startsWith('/api/technical-accessories')){
  if(u.role!=='tenant')return fail(403,'Accesso riservato alla vetreria');
@@ -161,14 +171,14 @@ if(p.startsWith('/api/technical-accessories')){
  }
  return fail(405,'Metodo non supportato');
 }
-if(p==='/api/me')return json({id:u.id,email:u.email,role:u.role,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,tenantStatus:u.tenant_status,endsAt:u.ends_at});
+if(p==='/api/me')return json({id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,tenantStatus:u.tenant_status,endsAt:u.ends_at});
 if(p==='/api/logout'&&method==='POST'){const token=req.headers.get('cookie')?.match(/vs_session=([^;]+)/)?.[1];if(token)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(token)).run();return json({ok:true},200,{'set-cookie':'vs_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'})}
 if(p==='/api/account/password'&&method==='POST'){if(u.role==='superadmin')return fail(403,'Modifica le credenziali SUPER ADMIN dai segreti Cloudflare');const x=await parse(req);if(!x.current||!x.next)return fail(400,'Compila entrambi i campi');const row=await env.DB.prepare('SELECT password_salt,password_hash FROM users WHERE id=?').bind(u.id).first();if(await passhash(x.current,row.password_salt)!==row.password_hash)return fail(403,'Password attuale errata');const [salt,hash]=await setPass(x.next);await env.DB.prepare('UPDATE users SET password_salt=?,password_hash=? WHERE id=?').bind(salt,hash,u.id).run();await audit(env,u,'password.changed');return json({ok:true})}
 if(p==='/api/signup-requests'&&u.role==='superadmin'&&method==='GET')return json({items:(await env.DB.prepare('SELECT * FROM signup_requests ORDER BY created_at DESC LIMIT 300').all()).results});
 const signMatch=p.match(/^\/api\/signup-requests\/([\w-]+)$/);if(signMatch&&u.role==='superadmin'&&method==='PATCH'){const x=await parse(req);if(!['pending','reviewed','rejected'].includes(x.status))return fail(400,'Stato non valido');await env.DB.prepare('UPDATE signup_requests SET status=? WHERE id=?').bind(x.status,signMatch[1]).run();return json({ok:true})}
 if(p==='/api/plans'&&method==='GET')return json({items:(await env.DB.prepare('SELECT * FROM plans ORDER BY created_at DESC').all()).results});
 if(p==='/api/plans'&&method==='POST'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=x.id||uid();if(!x.name)return fail(400,'Nome obbligatorio');await env.DB.prepare('INSERT INTO plans(id,name,monthly,yearly,max_projects,enabled,features) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,monthly=excluded.monthly,yearly=excluded.yearly,max_projects=excluded.max_projects,enabled=excluded.enabled,features=excluded.features').bind(id,textv(x.name,120),num(x.monthly),num(x.yearly),num(x.max_projects),x.enabled===false?0:1,JSON.stringify(x.features||{})).run();await audit(env,u,'plan.upsert',id);return json({ok:true,id})}
-if(p==='/api/tenants'&&method==='GET'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');return json({items:(await env.DB.prepare('SELECT t.*,u.email login_email FROM tenants t LEFT JOIN users u ON u.tenant_id=t.id ORDER BY t.created_at DESC').all()).results})}
+if(p==='/api/tenants'&&method==='GET'){await staffRole(env.DB,{id:'',tenant_id:''});if(u.role!=='superadmin')return fail(403,'Non autorizzato');return json({items:(await env.DB.prepare('SELECT t.*,u.email login_email FROM tenants t LEFT JOIN users u ON u.tenant_id=t.id AND NOT EXISTS(SELECT 1 FROM vs_staff s WHERE s.user_id=u.id) ORDER BY t.created_at DESC').all()).results})}
 if(p==='/api/tenants'&&method==='POST'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');let x=await parse(req);if(!x.name||!x.email||!x.password)return fail(400,'Ragione sociale, email e password obbligatorie');const id=uid(),userId=uid(),[salt,hash]=await setPass(x.password);try{await env.DB.batch([env.DB.prepare('INSERT INTO tenants(id,name,email,phone,address,vat,plan_id,status,ends_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,textv(x.name,160),textv(x.email,200),textv(x.phone,70),textv(x.address,250),textv(x.vat,40),x.plan_id||'professional','active',x.ends_at||null),env.DB.prepare("INSERT INTO users(id,tenant_id,email,password_salt,password_hash,role) VALUES(?,?,?,?,?,'tenant')").bind(userId,id,String(x.email).toLowerCase(),salt,hash)]);await audit(env,u,'tenant.create',id);return json({ok:true,id})}catch(e){return fail(400,'Creazione fallita: email già presente o dati non validi')}}
 const tmatch=p.match(/^\/api\/tenants\/([^/]+)$/);if(tmatch&&method==='PATCH'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=tmatch[1];const t=await env.DB.prepare('SELECT * FROM tenants WHERE id=?').bind(id).first();if(!t)return fail(404,'Vetreria non trovata');await env.DB.prepare('UPDATE tenants SET name=?,status=?,plan_id=?,ends_at=?,phone=?,address=?,vat=? WHERE id=?').bind(textv(x.name??t.name,160),x.status??t.status,x.plan_id??t.plan_id,x.ends_at===undefined?t.ends_at:x.ends_at,textv(x.phone??t.phone,70),textv(x.address??t.address,250),textv(x.vat??t.vat,40),id).run();await audit(env,u,'tenant.update',id);return json({ok:true})}
 if(p==='/api/tenant/profile'&&method==='PATCH'){if(u.role!=='tenant')return fail(403,'Non autorizzato');const x=await parse(req);await env.DB.prepare('UPDATE tenants SET name=?,vat=?,phone=?,address=? WHERE id=?').bind(textv(x.name,160),textv(x.vat,40),textv(x.phone,70),textv(x.address,250),u.tenant_id).run();return json({ok:true})}
