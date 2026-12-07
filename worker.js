@@ -14,7 +14,7 @@ async function passhash(password,salt){let k=await crypto.subtle.importKey('raw'
 async function setPass(pass){let salt=b64(crypto.getRandomValues(new Uint8Array(16)));return [salt,await passhash(pass,salt)]}
 function cookie(token){return `vs_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800`}
 const fail=(s,msg)=>json({error:msg},s);
-async function auth(req,env){const token=req.headers.get('cookie')?.match(/(?:^|;\s*)vs_session=([^;]+)/)?.[1];if(!token)return null;const row=await env.DB.prepare('SELECT u.id,u.tenant_id,u.email,u.role,u.active,t.status tenant_status,t.name tenant_name,t.plan_id,t.ends_at FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN tenants t ON t.id=u.tenant_id WHERE s.token_hash=? AND s.expires_at>?').bind(await sha(token),iso()).first();if(!row||!row.active||row.tenant_status==='blocked'||(row.role==='tenant'&&!row.tenant_id))return null;return row}
+async function auth(req,env){const token=req.headers.get('cookie')?.match(/(?:^|;\s*)vs_session=([^;]+)/)?.[1];if(!token)return null;const row=await env.DB.prepare('SELECT u.id,u.tenant_id,u.email,u.role,u.active,t.status tenant_status,t.name tenant_name,t.plan_id,t.ends_at FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN tenants t ON t.id=u.tenant_id WHERE s.token_hash=? AND s.expires_at>?').bind(await sha(token),iso()).first();if(!row||!row.active||(row.role==='tenant'&&(!row.tenant_id||!['active','paused'].includes(row.tenant_status))))return null;return row}
 async function begin(req,env,user){const token=hex(crypto.getRandomValues(new Uint8Array(32)));let expires=new Date(Date.now()+7*86400000).toISOString();await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await sha(token),user.id,expires).run();return json({ok:true,role:user.role,tenantId:user.tenant_id},200, {'set-cookie':cookie(token)})}
 const parse=async req=>{try{return await req.json()}catch{return {}}};
 const num=x=>Number.isFinite(Number(x))?Number(x):0;
@@ -49,7 +49,7 @@ if(p==='/api/login'&&method==='POST'){
  return await begin(req,env,row);
 }
 const u=await auth(req,env);if(!u)return fail(401,'Sessione non valida. Effettua l’accesso.');
-if(u.role==='tenant'&&(u.tenant_status==='paused'||(u.ends_at&&u.ends_at.slice(0,10)<new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})))&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Account in sola lettura: abbonamento sospeso');
+if(u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}))&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Account in sola lettura: abbonamento sospeso');
 if(u.role==='tenant'){
  const plan=await env.DB.prepare('SELECT features,enabled FROM plans WHERE id=?').bind(u.plan_id||'professional').first();
  let features={};try{features=JSON.parse(plan?.features||'{}')}catch{}
