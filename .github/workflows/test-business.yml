@@ -1,0 +1,23 @@
+name: Verifica gestionale
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  business:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Controllo sintassi
+        run: |
+          for f in worker.js business.js inventory.js finance.js payables.js analytics.js staff.js entitlements.js fatturapa.js public/app.js public/business.js public/inventory.js public/finance.js public/payables.js public/control.js public/fatturapa.js; do
+            node --check "$f"
+          done
+      - name: Test regressione gestionale
+        run: node --test tests/business-regression.test.js
+      - name: Test vincoli database SQLite
+        run: python3 tests/ledger_regression.py
