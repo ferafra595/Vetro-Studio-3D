@@ -252,6 +252,17 @@ if(method==='DELETE'&&id){if(u.role!=='tenant')return fail(403,'Non autorizzato'
  await env.DB.prepare(`DELETE FROM ${table} WHERE id=? AND tenant_id=?`).bind(id,u.tenant_id).run();await audit(env,u,table+'.delete',id);return json({ok:true})}
 }
 const msg=p.match(/^\/api\/tickets\/([\w-]+)\/messages$/);if(msg){const ticket=await env.DB.prepare('SELECT * FROM tickets WHERE id=?').bind(msg[1]).first();if(!ticket||u.role==='tenant'&&ticket.tenant_id!==u.tenant_id)return fail(404,'Ticket non trovato');if(method==='GET')return json({items:(await env.DB.prepare('SELECT * FROM ticket_messages WHERE ticket_id=? ORDER BY created_at').bind(ticket.id).all()).results});if(method==='POST'){const x=await parse(req);if(!x.message)return fail(400,'Scrivi un messaggio');await env.DB.prepare('INSERT INTO ticket_messages(id,ticket_id,tenant_id,sender,message) VALUES(?,?,?,?,?)').bind(uid(),ticket.id,ticket.tenant_id,u.role,textv(x.message,10000)).run();return json({ok:true})}}
-if(p==='/api/export'&&u.role==='tenant'){const data={};for(let table of ['clients','projects','catalogue','tickets'])data[table]=(await env.DB.prepare(`SELECT * FROM ${table} WHERE tenant_id=?`).bind(u.tenant_id).all()).results;return json({exportedAt:iso(),tenantId:u.tenant_id,data})}
+if(p==='/api/export'&&u.role==='tenant'){
+ if(u.staff_role!=='titolare')return fail(403,'Solo il titolare può esportare i dati');
+ const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','audit'];
+ const available=new Set((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(r=>r.name));
+ const selected=tables.filter(t=>available.has(t));
+ const results=await env.DB.batch(selected.map(t=>env.DB.prepare('SELECT * FROM '+t+' WHERE tenant_id=?').bind(u.tenant_id)));
+ const data=Object.fromEntries(selected.map((t,i)=>[t,results[i].results]));
+ const company=await env.DB.prepare('SELECT * FROM tenants WHERE id=?').bind(u.tenant_id).first();
+ const staff=available.has('vs_staff')?(await env.DB.prepare('SELECT s.user_id,s.name,s.role,u.email,u.active FROM vs_staff s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=?').bind(u.tenant_id).all()).results:[];
+ await audit(env,u,'backup.export');
+ return json({format:'vetrostudio-data',version:2,exportedAt:iso(),tenantId:u.tenant_id,company,staff,data,missingTables:tables.filter(t=>!available.has(t)),limitations:['R2 binary files excluded','Passwords and sessions excluded','Not an automatic restore package']});
+}
 return fail(404,'Endpoint sconosciuto')}
 export default {async fetch(req,env){try{if(new URL(req.url).pathname.startsWith('/api/'))return await handle(req,env);return env.ASSETS.fetch(req)}catch(err){console.error(err);return fail(500,'Errore server. Controlla i log di Cloudflare.')}}};
