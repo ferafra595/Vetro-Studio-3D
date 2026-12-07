@@ -45,7 +45,16 @@ export async function business(req,env,u){
    const status=x.status??j.status,allowed=['confermata','progettazione','produzione','pronta','montaggio','completata','annullata'];if(!allowed.includes(status))return error('Stato non valido');
    const due=x.due_date===undefined?j.due_date:x.due_date||null;if(due&&!day(due))return error('Data non valida');
    const pid=x.project_id===undefined?j.project_id:x.project_id||null; if(pid){const p=await project(pid);if(!p||p.client_id!==j.client_id||decode(p.model)?.type==='glass_quote')return error('Seleziona un progetto tecnico dello stesso cliente')}
-   if(['pronta','montaggio','completata'].includes(status)){const ops=await rows('SELECT status,revision FROM vs_job_operations WHERE tenant_id=? AND job_id=?',t,j.id);const p=pid&&await project(pid);if(!p||!ops.length||ops.some(o=>o.status!=='completata'||o.revision!==p.revision))return error('Completa le lavorazioni della revisione corrente prima di avanzare')}
+   if(['pronta','montaggio','completata'].includes(status)){
+    const p=pid&&await project(pid);if(!p)return error('Progetto tecnico obbligatorio');
+    const panels=decode(p.model)?.objects?.filter(o=>['glass','mirror'].includes(o.kind))||[];
+    const ops=await rows('SELECT panel_id,status,operation FROM vs_job_operations WHERE tenant_id=? AND job_id=? AND revision=?',t,j.id,p.revision);
+    if(!panels.length||ops.some(o=>o.status!=='completata')||panels.some(panel=>!ops.some(o=>o.panel_id===panel.id&&o.operation==='controllo'&&o.status==='completata')))return error('Completa le lavorazioni correnti e il controllo di ogni lastra prima di avanzare');
+   }
+   if(['annullata','completata'].includes(status)){
+    const stockTable=await query("SELECT name FROM sqlite_master WHERE type='table' AND name='vs_stock_moves'").first();
+    if(stockTable){const pending=await rows("SELECT stock_id,SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END) qty FROM vs_stock_moves WHERE tenant_id=? AND job_id=? GROUP BY stock_id HAVING qty>0",t,j.id);if(pending.length)return error('Consuma o rilascia tutti i materiali riservati prima di chiudere la commessa',409)}
+   }
    if(pid!==j.project_id&&(await query('SELECT COUNT(*) n FROM vs_job_operations WHERE tenant_id=? AND job_id=?',t,j.id).first()).n)return error('Non puoi sostituire un progetto con lavorazioni già registrate');
    await query('UPDATE vs_jobs SET status=?,due_date=?,project_id=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?',status,due,pid,t,j.id).run();return response({ok:true});
   }
@@ -53,12 +62,13 @@ export async function business(req,env,u){
  if(path==='operations'&&method==='GET')return response({items:await rows('SELECT o.*,j.title job_title,p.revision current_revision FROM vs_job_operations o JOIN vs_jobs j ON j.id=o.job_id AND j.tenant_id=o.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE o.tenant_id=? ORDER BY j.title,o.panel_label,o.operation',t)});
  if(path==='operations'&&method==='POST'){
   const j=await job(txt(x.job_id)),p=j?.project_id&&await project(j.project_id);if(!p)return error('Collega prima un progetto tecnico');
+  if(['annullata','completata'].includes(j.status))return error('Commessa chiusa',409);
   const panels=decode(p.model)?.objects?.filter(o=>['glass','mirror'].includes(o.kind))||[];const panel=panels.find(o=>o.id===x.panel_id);if(!panel)return error('Lastra non trovata');
   const op=txt(x.operation,60);if(!['taglio','molatura','foratura','scassi','tempra','controllo','imballaggio'].includes(op))return error('Lavorazione non valida');
   await query('INSERT INTO vs_job_operations(id,tenant_id,job_id,panel_id,panel_label,revision,operation) VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,job_id,panel_id,revision,operation) DO NOTHING',id(),t,j.id,panel.id,txt(panel.name)||'Lastra',p.revision,op).run();return response({ok:true});
  }
  const om=path.match(/^operations\/([\w-]+)$/);
- if(om&&method==='PATCH'){if(!['da_fare','in_corso','completata','bloccata'].includes(x.status))return error('Stato non valido');const result=await query('UPDATE vs_job_operations SET status=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?',x.status,txt(x.notes,2000),t,om[1]).run();return result.meta.changes?response({ok:true}):error('Lavorazione non trovata',404)}
+ if(om&&method==='PATCH'){if(!['da_fare','in_corso','completata','bloccata'].includes(x.status))return error('Stato non valido');const operation=await query('SELECT o.*,j.status job_status,p.revision current_revision FROM vs_job_operations o JOIN vs_jobs j ON j.id=o.job_id AND j.tenant_id=o.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE o.tenant_id=? AND o.id=?',t,om[1]).first();if(!operation)return error('Lavorazione non trovata',404);if(['completata','annullata'].includes(operation.job_status)||operation.revision!==operation.current_revision)return error('Lavorazione di commessa chiusa o revisione superata',409);if(['pronta','montaggio'].includes(operation.job_status)&&x.status!=='completata')return error('Riporta prima la commessa in produzione',409);const result=await query('UPDATE vs_job_operations SET status=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?',x.status,txt(x.notes,2000),t,om[1]).run();return result.meta.changes?response({ok:true}):error('Lavorazione non trovata',404)}
  if(path==='agenda'&&method==='GET')return response({items:await rows('SELECT a.*,j.title job_title FROM vs_agenda a LEFT JOIN vs_jobs j ON j.id=a.job_id AND j.tenant_id=a.tenant_id WHERE a.tenant_id=? ORDER BY a.starts_at',t)});
  if(path==='agenda'&&method==='POST'){const title=txt(x.title),kind=x.kind,start=Date.parse(x.starts_at),end=Date.parse(x.ends_at),jid=x.job_id||null;if(!title||!['sopralluogo','appuntamento','produzione','consegna','montaggio'].includes(kind)||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return error('Titolo, tipo e orari validi obbligatori');if(jid&&!await job(jid))return error('Commessa non trovata');await query('INSERT INTO vs_agenda(id,tenant_id,job_id,title,kind,starts_at,ends_at,notes) VALUES(?,?,?,?,?,?,?,?)',id(),t,jid,title,kind,new Date(start).toISOString(),new Date(end).toISOString(),txt(x.notes,2000)).run();return response({ok:true})}
  const am=path.match(/^agenda\/([\w-]+)$/);
