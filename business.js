@@ -1,0 +1,56 @@
+// VetroStudio operations API. All records are scoped to the authenticated tenant.
+const schema=["CREATE TABLE IF NOT EXISTS vs_jobs (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, client_id TEXT NOT NULL, quote_id TEXT NOT NULL, project_id TEXT, title TEXT NOT NULL, quote_revision INTEGER NOT NULL, quote_snapshot TEXT NOT NULL, net_cents INTEGER NOT NULL CHECK(net_cents>=0), gross_cents INTEGER NOT NULL CHECK(gross_cents>=0), status TEXT NOT NULL DEFAULT 'confermata' CHECK(status IN ('confermata','progettazione','produzione','pronta','montaggio','completata','annullata')), due_date TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,quote_id))","CREATE INDEX IF NOT EXISTS vs_jobs_tenant ON vs_jobs(tenant_id,status)","CREATE TABLE IF NOT EXISTS vs_job_operations (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, panel_id TEXT NOT NULL, panel_label TEXT NOT NULL, revision INTEGER NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'da_fare' CHECK(status IN ('da_fare','in_corso','completata','bloccata')), notes TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,job_id,panel_id,revision,operation))","CREATE INDEX IF NOT EXISTS vs_ops_job ON vs_job_operations(tenant_id,job_id)","CREATE TABLE IF NOT EXISTS vs_agenda (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT, title TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('sopralluogo','appuntamento','produzione','consegna','montaggio')), starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'programmato' CHECK(status IN ('programmato','completato','annullato')), notes TEXT NOT NULL DEFAULT '')","CREATE INDEX IF NOT EXISTS vs_agenda_tenant ON vs_agenda(tenant_id,starts_at)","CREATE TABLE IF NOT EXISTS vs_job_costs (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, kind TEXT NOT NULL, description TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0), incurred_on TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)","CREATE INDEX IF NOT EXISTS vs_costs_job ON vs_job_costs(tenant_id,job_id)"];
+let initialized=new WeakMap();
+async function ensure(db){if(!initialized.has(db)){const p=db.batch(schema.map(s=>db.prepare(s))).catch(e=>{initialized.delete(db);throw e});initialized.set(db,p)}await initialized.get(db)}
+const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store'}});
+const error=(msg,status=400)=>response({error:msg},status);
+const id=()=>crypto.randomUUID();
+const txt=(x,n=200)=>String(x??'').trim().slice(0,n);
+const day=x=>/^\d{4}-\d{2}-\d{2}$/.test(x||'')&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+const cents=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100000000?Math.round(x*100):null;
+const decode=x=>{try{return JSON.parse(x)}catch{return null}};
+export async function business(req,env,u){
+ if(u.role!=='tenant'||!u.tenant_id)return error('Accesso riservato',403);
+ const db=env.DB,t=u.tenant_id,path=new URL(req.url).pathname.replace('/api/business/',''),method=req.method;
+ await ensure(db);
+ const query=(s,...a)=>db.prepare(s).bind(...a), rows=async(s,...a)=>(await query(s,...a).all()).results;
+ const job=key=>query('SELECT * FROM vs_jobs WHERE tenant_id=? AND id=?',t,key).first();
+ const project=key=>query('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,key).first();
+ let x={};if(method!=='GET'){try{x=await req.json();if(!x||Array.isArray(x)||typeof x!=='object')return error('Dati non validi')}catch{return error('Dati non validi')}}
+ if(path==='jobs'&&method==='GET')return response({items:await rows('SELECT j.*,c.name client_name,COALESCE((SELECT SUM(k.amount_cents) FROM vs_job_costs k WHERE k.tenant_id=j.tenant_id AND k.job_id=j.id),0) cost_cents FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY j.created_at DESC',t)});
+ if(path==='jobs'&&method==='POST'){
+  const p=await project(txt(x.quote_id));if(!p||decode(p.model)?.type!=='glass_quote'||!p.client_id)return error('Preventivo valido con cliente obbligatorio');
+  const customer=await query('SELECT id FROM clients WHERE tenant_id=? AND id=?',t,p.client_id).first();if(!customer)return error('Cliente non trovato');
+  const q=decode(p.quote),net=cents(q?.net),gross=cents(q?.total);if(net===null||gross===null||gross<net)return error('Importi preventivo non validi');
+  const key=id();
+  await db.batch([query("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,title,quote_revision,quote_snapshot,net_cents,gross_cents) SELECT ?,tenant_id,client_id,id,title,revision,?,?,? FROM projects WHERE tenant_id=? AND id=? AND revision=? ON CONFLICT(tenant_id,quote_id) DO NOTHING",key,JSON.stringify({model:decode(p.model),quote:q}),net,gross,t,p.id,p.revision),query("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND quote_id=?)",t,p.id,t,p.id)]);
+  const saved=await query('SELECT id FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,p.id).first();return saved?response({ok:true,id:saved.id}):error('Preventivo modificato: riprova',409);
+ }
+ const jm=path.match(/^jobs\/([\w-]+)$/);
+ if(jm){const j=await job(jm[1]);if(!j)return error('Commessa non trovata',404);
+  if(method==='GET')return response({item:j,operations:await rows('SELECT * FROM vs_job_operations WHERE tenant_id=? AND job_id=? ORDER BY panel_label,operation',t,j.id),costs:await rows('SELECT * FROM vs_job_costs WHERE tenant_id=? AND job_id=? ORDER BY incurred_on DESC',t,j.id)});
+  if(method==='PATCH'){
+   const status=x.status??j.status,allowed=['confermata','progettazione','produzione','pronta','montaggio','completata','annullata'];if(!allowed.includes(status))return error('Stato non valido');
+   const due=x.due_date===undefined?j.due_date:x.due_date||null;if(due&&!day(due))return error('Data non valida');
+   const pid=x.project_id===undefined?j.project_id:x.project_id||null; if(pid){const p=await project(pid);if(!p||p.client_id!==j.client_id||decode(p.model)?.type==='glass_quote')return error('Seleziona un progetto tecnico dello stesso cliente')}
+   if(['pronta','montaggio','completata'].includes(status)){const ops=await rows('SELECT status,revision FROM vs_job_operations WHERE tenant_id=? AND job_id=?',t,j.id);const p=pid&&await project(pid);if(!p||!ops.length||ops.some(o=>o.status!=='completata'||o.revision!==p.revision))return error('Completa le lavorazioni della revisione corrente prima di avanzare')}
+   if(pid!==j.project_id&&(await query('SELECT COUNT(*) n FROM vs_job_operations WHERE tenant_id=? AND job_id=?',t,j.id).first()).n)return error('Non puoi sostituire un progetto con lavorazioni già registrate');
+   await query('UPDATE vs_jobs SET status=?,due_date=?,project_id=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?',status,due,pid,t,j.id).run();return response({ok:true});
+  }
+ }
+ if(path==='operations'&&method==='GET')return response({items:await rows('SELECT o.*,j.title job_title,p.revision current_revision FROM vs_job_operations o JOIN vs_jobs j ON j.id=o.job_id AND j.tenant_id=o.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE o.tenant_id=? ORDER BY j.title,o.panel_label,o.operation',t)});
+ if(path==='operations'&&method==='POST'){
+  const j=await job(txt(x.job_id)),p=j?.project_id&&await project(j.project_id);if(!p)return error('Collega prima un progetto tecnico');
+  const panels=decode(p.model)?.objects?.filter(o=>['glass','mirror'].includes(o.kind))||[];const panel=panels.find(o=>o.id===x.panel_id);if(!panel)return error('Lastra non trovata');
+  const op=txt(x.operation,60);if(!['taglio','molatura','foratura','scassi','tempra','controllo','imballaggio'].includes(op))return error('Lavorazione non valida');
+  await query('INSERT INTO vs_job_operations(id,tenant_id,job_id,panel_id,panel_label,revision,operation) VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,job_id,panel_id,revision,operation) DO NOTHING',id(),t,j.id,panel.id,txt(panel.name)||'Lastra',p.revision,op).run();return response({ok:true});
+ }
+ const om=path.match(/^operations\/([\w-]+)$/);
+ if(om&&method==='PATCH'){if(!['da_fare','in_corso','completata','bloccata'].includes(x.status))return error('Stato non valido');const result=await query('UPDATE vs_job_operations SET status=?,notes=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?',x.status,txt(x.notes,2000),t,om[1]).run();return result.meta.changes?response({ok:true}):error('Lavorazione non trovata',404)}
+ if(path==='agenda'&&method==='GET')return response({items:await rows('SELECT a.*,j.title job_title FROM vs_agenda a LEFT JOIN vs_jobs j ON j.id=a.job_id AND j.tenant_id=a.tenant_id WHERE a.tenant_id=? ORDER BY a.starts_at',t)});
+ if(path==='agenda'&&method==='POST'){const title=txt(x.title),kind=x.kind,start=Date.parse(x.starts_at),end=Date.parse(x.ends_at),jid=x.job_id||null;if(!title||!['sopralluogo','appuntamento','produzione','consegna','montaggio'].includes(kind)||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return error('Titolo, tipo e orari validi obbligatori');if(jid&&!await job(jid))return error('Commessa non trovata');await query('INSERT INTO vs_agenda(id,tenant_id,job_id,title,kind,starts_at,ends_at,notes) VALUES(?,?,?,?,?,?,?,?)',id(),t,jid,title,kind,new Date(start).toISOString(),new Date(end).toISOString(),txt(x.notes,2000)).run();return response({ok:true})}
+ const am=path.match(/^agenda\/([\w-]+)$/);
+ if(am&&method==='PATCH'){if(!['programmato','completato','annullato'].includes(x.status))return error('Stato non valido');const r=await query('UPDATE vs_agenda SET status=? WHERE tenant_id=? AND id=?',x.status,t,am[1]).run();return r.meta.changes?response({ok:true}):error('Evento non trovato',404)}
+ if(path==='costs'&&method==='POST'){const j=await job(txt(x.job_id)),amount=cents(x.amount),description=txt(x.description);if(!j||!amount||!description||!day(x.incurred_on)||!['materiali','manodopera','fornitore','trasporto','altro'].includes(x.kind))return error('Dati costo non validi');await query('INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,?,?,?,?)',id(),t,j.id,x.kind,description,amount,x.incurred_on).run();return response({ok:true})}
+ return error('Operazione sconosciuta',404);
+}
