@@ -6,6 +6,8 @@ on:
       - '.github/workflows/build-dwg-writer.yml'
       - 'tools/dwg-writer.c'
       - 'public/dwg-export-worker.js'
+      - 'public/dwg-export.js'
+      - 'tests/dwg-writer-smoke.cjs'
   workflow_dispatch:
 permissions:
   contents: write
