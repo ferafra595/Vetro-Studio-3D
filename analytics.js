@@ -10,12 +10,12 @@ export function metrics({documents,receipts,bills,payments,jobs,costs,operations
  const incoming=period(receipts,'paid_on').reduce((a,d)=>a+sign(d)*d.amount_cents,0);
  const outgoing=sum(period(payments,'paid_on'),'amount_cents');
  const direct=sum(period(costs,'incurred_on'),'amount_cents');
- const due=invoices.map(d=>({...d,residual:Math.max(0,d.gross_cents-d.paid_cents-d.credited_cents)}));
+ const due=invoices.map(d=>({...d,residual:Math.max(0,d.gross_cents-(d.paid_cents||0)-(d.credited_cents||0))}));
  const supplierDue=bills.map(d=>({...d,residual:Math.max(0,d.net_cents+d.vat_cents-d.paid_cents)}));
  const active=jobs.filter(j=>!['completata','annullata'].includes(j.status));
  const jobRows=jobs.filter(j=>j.status!=='annullata').map(j=>{const revenue=j.net_cents, cost=j.cost_cents;return {id:j.id,title:j.title,client:j.client_name,client_id:j.client_id,status:j.status,revenue,cost,margin:revenue-cost,percent:revenue?(revenue-cost)/revenue*100:null}});
- const byClient={};for(const j of jobRows){const r=byClient[j.client_id]??={client:j.client,revenue:0,cost:0,margin:0,jobs:0};r.revenue+=j.revenue;r.cost+=j.cost;r.margin+=j.margin;r.jobs++}
- const month={};const add=(d,k,v)=>{const key=d.slice(0,7);(month[key]??={month:key,net:0,incoming:0,outgoing:0,direct:0})[k]+=v};
+ const byClient=Object.create(null);for(const j of jobRows){const r=byClient[j.client_id]??={client:j.client,revenue:0,cost:0,margin:0,jobs:0};r.revenue+=j.revenue;r.cost+=j.cost;r.margin+=j.margin;r.jobs++}
+ const month=Object.create(null);const add=(d,k,v)=>{const key=d.slice(0,7);(month[key]??={month:key,net:0,incoming:0,outgoing:0,direct:0})[k]+=v};
  for(const d of period(financial,'issued_on'))add(d.issued_on,'net',sign(d)*d.net_cents);
  for(const d of period(receipts,'paid_on'))add(d.paid_on,'incoming',sign(d)*d.amount_cents);
  for(const d of period(payments,'paid_on'))add(d.paid_on,'outgoing',d.amount_cents);
