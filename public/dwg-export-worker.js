@@ -16,7 +16,7 @@ function geometry(text){
  }
  if(entity)entities.push(entity);
  if(units!==4||!entities.length)throw Error('Disegno senza unità in millimetri o privo di geometria');
- const number=v=>{const n=Number(v);if(!Number.isFinite(n))throw Error('Quota non valida');return Math.round(n*10000)/10000};
+ const number=v=>{const n=Number(v);if(!Number.isFinite(n))throw Error('Quota non valida');return Object.is(n,-0)?0:n};
  const keys=entities.map(({type,groups})=>{
    const one=(k,d)=>groups.find(g=>g[0]===k)?.[1]??d;
    const val=(k,d)=>number(one(k,d));
@@ -59,7 +59,10 @@ self.onmessage=async({data})=>{
   const roundtrip=engine.dwg_write_dxf(bytes);
   if(!roundtrip)throw Error('DWG non rileggibile');
   const actual=geometry(new TextDecoder().decode(roundtrip));
-  if(actual!==expected){
+  // Compare full-precision values; tolerate only floating-point serialization noise.
+  const comparable=(value)=>typeof value==='number'?Math.round(value*1e9)/1e9:Array.isArray(value)?value.map(comparable):value;
+  const signature=s=>JSON.stringify(JSON.parse(s).map(k=>JSON.stringify(comparable(JSON.parse(k)))).sort());
+  if(signature(actual)!==signature(expected)){
    const a=JSON.parse(expected),b=JSON.parse(actual);
    throw Error('Controllo DWG non superato. Atteso '+a.length+' entità, letto '+b.length+'. Mancante: '+(a.find(x=>!b.includes(x))||'nessuna').slice(0,240)+'; inatteso: '+(b.find(x=>!a.includes(x))||'nessuno').slice(0,240));
   }
