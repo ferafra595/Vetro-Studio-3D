@@ -1,5 +1,5 @@
 // Read-only backup helpers. Never accept arbitrary R2 keys from clients.
-export const backupTables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','audit'];
+export const backupTables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','vs_crm_profiles','vs_crm_contacts','vs_crm_deals','vs_crm_tasks','audit'];
 const validId=s=>typeof s==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(s);
 export function technicalKey(tenant,id,ext){if(!validId(tenant)||!validId(id)||!['dwg','dxf','step','glb'].includes(ext))throw Error('Identificativo file non valido');return 'technical/'+tenant+'/'+id+'/'+ext}
 export async function backupFiles(db,bucket,tenant){
@@ -18,7 +18,7 @@ export function inspectBackup(data,tenant){
   counts[table]=rows.length;
  }
  const keys=table=>new Set((data.data[table]||[]).map(r=>r.id));
- const links=[['projects','client_id','clients'],['vs_jobs','client_id','clients'],['vs_jobs','quote_id','projects'],['vs_jobs','project_id','projects'],['vs_job_operations','job_id','vs_jobs'],['vs_job_costs','job_id','vs_jobs'],['vs_stock_moves','stock_id','vs_stock'],['vs_stock_moves','job_id','vs_jobs'],['vs_purchase_lines','order_id','vs_purchase_orders'],['vs_purchase_lines','stock_id','vs_stock'],['vs_documents','job_id','vs_jobs'],['vs_receipts','document_id','vs_documents'],['vs_supplier_payments','bill_id','vs_supplier_bills']];
+ const links=[['vs_crm_profiles','client_id','clients'],['vs_crm_contacts','client_id','clients'],['vs_crm_deals','client_id','clients'],['vs_crm_deals','quote_id','projects'],['vs_crm_tasks','client_id','clients'],['vs_crm_tasks','deal_id','vs_crm_deals'],['projects','client_id','clients'],['vs_jobs','client_id','clients'],['vs_jobs','quote_id','projects'],['vs_jobs','project_id','projects'],['vs_job_operations','job_id','vs_jobs'],['vs_job_costs','job_id','vs_jobs'],['vs_stock_moves','stock_id','vs_stock'],['vs_stock_moves','job_id','vs_jobs'],['vs_purchase_lines','order_id','vs_purchase_orders'],['vs_purchase_lines','stock_id','vs_stock'],['vs_documents','job_id','vs_jobs'],['vs_receipts','document_id','vs_documents'],['vs_supplier_payments','bill_id','vs_supplier_bills']];
  for(const [table,field,target] of links){const ids=keys(target);for(const row of data.data[table]||[])if(row[field]&&!ids.has(row[field]))issues.push({table,id:row.id,field,target})}
  return {counts,issues,valid:issues.length===0,missingTables:backupTables.filter(t=>!(t in data.data))};
 }
