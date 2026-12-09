@@ -41,3 +41,7 @@ test('ordinary invoice XML escapes text and rejects mismatched VAT',()=>{
  assert.match(buildInvoice(input),/<ImportoTotaleDocumento>122\.00<\/ImportoTotaleDocumento>/);
  assert.throws(()=>buildInvoice({...input,rate:10}));
 });
+
+import {dealSummary} from '../crm.js';
+test('CRM weighted forecast excludes won and lost opportunities',()=>{const d=dealSummary([{stage:'richiesta',estimated_cents:10000,probability:20},{stage:'trattativa',estimated_cents:20000,probability:50},{stage:'vinta',estimated_cents:50000,probability:100},{stage:'persa',estimated_cents:100000,probability:0}]);assert.deepEqual(d,{open:2,value:30000,weighted:12000,won:1,lost:1});});
+test('CRM roles deny production and allow commercial staff',()=>{assert.equal(allowed('commerciale','/api/business/crm/deals','POST'),true);assert.equal(allowed('produzione','/api/business/crm/deals','GET'),false);assert.equal(allowed('magazzino','/api/business/crm/clients/x','GET'),false);});
