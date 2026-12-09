@@ -7,7 +7,7 @@ export function allowed(role,path,method){
  if(['/api/me','/api/logout','/api/account/password'].includes(path))return true;
  if(path==='/api/tenant/preferences'&&read(method))return true;
  const p=path.replace(/^\/api\//,'');
- if(role==='commerciale')return /^(clients|projects|catalogue)(\/|$)/.test(p)&&method!=='DELETE'&&(!p.startsWith('catalogue')||read(method))||/^business\/(jobs|agenda)(\/|$)/.test(p)||/^business\/operations(?:\/[\w-]+)?$/.test(p)&&['GET','POST','PATCH'].includes(method)||p==='business/costs'&&method==='POST';
+ if(role==='commerciale')return /^business\/crm\//.test(p)&&['GET','POST','PATCH'].includes(method)||/^(clients|projects|catalogue)(\/|$)/.test(p)&&method!=='DELETE'&&(!p.startsWith('catalogue')||read(method))||/^business\/(jobs|agenda)(\/|$)/.test(p)||/^business\/operations(?:\/[\w-]+)?$/.test(p)&&['GET','POST','PATCH'].includes(method)||p==='business/costs'&&method==='POST';
  if(role==='tecnico')return /^(projects|technical-accessories|catalogue)(\/|$)/.test(p)&&method!=='DELETE'&&(!p.startsWith('catalogue')||read(method))||p==='clients'&&read(method)||/^business\/(operations|agenda)(\/|$)/.test(p)&&read(method);
  if(role==='produzione')return /^business\/operations(?:\/[\w-]+)?$/.test(p)&&['GET','PATCH'].includes(method)||p==='business/agenda'&&read(method);
  if(role==='magazzino')return /^business\/(stock|suppliers|purchases)(\/|$)/.test(p)||p==='business/jobs'&&read(method)||p==='projects'&&read(method);
