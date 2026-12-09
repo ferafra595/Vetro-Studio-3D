@@ -1,3 +1,4 @@
+import {crm,crmReady} from './crm.js';
 import {analytics} from './analytics.js';
 import {payables} from './payables.js';
 import {finance} from './finance.js';
@@ -21,6 +22,7 @@ export async function business(req,env,u){
  const job=key=>query('SELECT * FROM vs_jobs WHERE tenant_id=? AND id=?',t,key).first();
  const project=key=>query('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,key).first();
  let x={};if(method!=='GET'){try{x=await req.json();if(!x||Array.isArray(x)||typeof x!=='object')return error('Dati non validi')}catch{return error('Dati non validi')}}
+ if(path.startsWith('crm/'))return crm(db,u,path,method,x);
  if(path==='analytics'&&method==='GET')return analytics(req,db,t,async key=>{
   const result=await business(new Request(new URL('/api/business/'+key,req.url),{method:'GET'}),env,u);
   if(!result.ok)throw Error('Analytics source unavailable: '+key);
@@ -36,7 +38,7 @@ export async function business(req,env,u){
   const q=decode(p.quote),net=cents(q?.net),gross=cents(q?.total);if(net===null||gross===null||gross<net)return error('Importi preventivo non validi');
   const key=id();
   await db.batch([query("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,title,quote_revision,quote_snapshot,net_cents,gross_cents) SELECT ?,tenant_id,client_id,id,title,revision,?,?,? FROM projects WHERE tenant_id=? AND id=? AND revision=? ON CONFLICT(tenant_id,quote_id) DO NOTHING",key,JSON.stringify({model:decode(p.model),quote:q}),net,gross,t,p.id,p.revision),query("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND quote_id=?)",t,p.id,t,p.id)]);
-  const saved=await query('SELECT id FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,p.id).first();return saved?response({ok:true,id:saved.id}):error('Preventivo modificato: riprova',409);
+  const saved=await query('SELECT id,status FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,p.id).first();if(saved&&saved.status!=='annullata'){await crmReady(db);await query("UPDATE vs_crm_deals SET stage='vinta',probability=100,estimated_cents=?,loss_reason='',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND quote_id=?",net,t,p.id).run()}return saved?response({ok:true,id:saved.id}):error('Preventivo modificato: riprova',409);
  }
  const jm=path.match(/^jobs\/([\w-]+)$/);
  if(jm){const j=await job(jm[1]);if(!j)return error('Commessa non trovata',404);
