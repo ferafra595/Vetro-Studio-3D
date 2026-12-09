@@ -14,7 +14,7 @@ jobs:
           node-version: '22'
       - name: Controllo sintassi
         run: |
-          for f in worker.js business.js inventory.js finance.js payables.js analytics.js staff.js entitlements.js fatturapa.js public/app.js public/business.js public/inventory.js public/finance.js public/payables.js public/control.js public/fatturapa.js; do
+          for f in crm.js public/crm.js backup.js worker.js business.js inventory.js finance.js payables.js analytics.js staff.js entitlements.js fatturapa.js public/app.js public/business.js public/inventory.js public/finance.js public/payables.js public/control.js public/fatturapa.js; do
             node --check "$f"
           done
       - name: Test regressione gestionale
