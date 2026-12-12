@@ -31,6 +31,37 @@ export async function finance(db,t,path,method,x){
  }
  if(method==='POST'&&jm[2]){const p=await get('vs_job_payments',jm[2]),d=await get('vs_documents',x.document_id),amount=money(x.amount);if(!p||p.job_id!==j.id||!d||d.job_id!==j.id||!amount)return bad('Pagamento, documento o importo non valido');const prev=await q('SELECT amount_cents FROM vs_payment_allocations WHERE tenant_id=? AND payment_id=? AND document_id=?',t,p.id,d.id).first();if(prev)return prev.amount_cents===amount?out({ok:true}):bad('Pagamento già associato a questo documento',409);await q('INSERT INTO vs_payment_allocations(payment_id,tenant_id,document_id,amount_cents) VALUES(?,?,?,?)',p.id,t,d.id,amount).run();return out({ok:true});}
  }
+ const final=path.match(/^job-payments\/([\w-]+)\/invoice$/);
+ if(final&&method==='POST'){
+ const j=await get('vs_jobs',final[1]);if(!j||j.status==='annullata')return bad('Commessa non disponibile',404);
+ const cash=await rows("SELECT * FROM vs_job_cash WHERE tenant_id=? AND job_id=?",t,j.id);
+ const paid=cash.reduce((a,p)=>a+(p.kind==='nota_credito'?-1:1)*p.amount_cents,0);
+ if(paid!==j.gross_cents||paid<=0)return bad('La commessa deve essere interamente saldata',409);
+ const ds=await rows(docs+" AND d.job_id=? AND d.kind IN ('acconto','saldo','fattura','nota_credito') AND d.status!='annullato' ORDER BY d.issued_on,d.id",t,j.id);
+ if(ds.some(d=>d.kind==='nota_credito'))return bad('Sono presenti note di credito: verifica i documenti in amministrazione',409);
+ if(ds.some(d=>d.status==='bozza'))return bad('Esiste una bozza contabile: registrala o annullala prima di proseguire',409);
+ const net=j.net_cents-ds.reduce((a,d)=>a+d.net_cents,0),vat=j.gross_cents-j.net_cents-ds.reduce((a,d)=>a+d.vat_cents,0);
+ if(net<0||vat<0)return bad('Importi fiscali da verificare',409);
+ if(net+vat===0)return out({id:ds.at(-1)?.id,existing:true});
+ const customer=await get('clients',j.client_id),company=await q('SELECT name,vat,address,email,phone FROM tenants WHERE id=?',t).first();
+ if(!customer||!company)return bad('Anagrafiche mancanti');
+ const tax=decode((await q('SELECT data FROM vs_client_tax WHERE tenant_id=? AND client_id=?',t,j.client_id).first())?.data);
+ const prefs=decode((await q('SELECT data FROM tenant_preferences WHERE tenant_id=?',t).first())?.data);
+ const date=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),year=Number(date.slice(0,4)),key=uid(),kind=ds.length?'saldo':'fattura';
+ const snap={customer:{...customer,tax},company,preferences:prefs,job:{id:j.id,title:j.title,quote_revision:j.quote_revision},transport:null};
+ const allocations=await rows("SELECT a.* FROM vs_payment_allocations a JOIN vs_job_payments p ON p.tenant_id=a.tenant_id AND p.id=a.payment_id WHERE a.tenant_id=? AND p.job_id=?",t,j.id);
+ const available=cash.filter(p=>p.kind==='incasso').map(p=>({...p,left:p.amount_cents-allocations.filter(a=>a.payment_id===p.id).reduce((n,a)=>n+a.amount_cents,0)}));
+ const statements=[q("INSERT INTO vs_documents(id,tenant_id,job_id,client_id,kind,year,issued_on,due_on,description,net_cents,vat_cents,gross_cents,snapshot) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT COALESCE(SUM(CASE WHEN kind='nota_credito' THEN -amount_cents ELSE amount_cents END),0) FROM vs_job_cash WHERE tenant_id=? AND job_id=?)=? AND (SELECT COALESCE(SUM(gross_cents),0) FROM vs_documents WHERE tenant_id=? AND job_id=? AND kind IN ('acconto','saldo','fattura') AND status='registrato')=? AND NOT EXISTS(SELECT 1 FROM vs_documents WHERE tenant_id=? AND job_id=? AND kind IN ('acconto','saldo','fattura','nota_credito') AND status='bozza')",key,t,j.id,j.client_id,kind,year,date,date,(kind==='saldo'?'Saldo – ':'')+j.title,net,vat,net+vat,JSON.stringify(snap),t,j.id,j.gross_cents,t,j.id,j.gross_cents-net-vat,t,j.id),q("UPDATE vs_documents SET status='registrato',number=(SELECT COALESCE(MAX(number),0)+1 FROM vs_documents WHERE tenant_id=? AND year=? AND kind=?) WHERE tenant_id=? AND id=? AND status='bozza'",t,year,kind,t,key)];
+ for(const d of [...ds,{id:key,gross_cents:net+vat,paid_cents:0}]){
+ let left=d.gross_cents-(d.paid_cents||0);
+ for(const p of available){const n=Math.min(left,p.left);if(n<=0)continue;const existing=allocations.find(a=>a.payment_id===p.id&&a.document_id===d.id);if(existing)continue;
+ statements.push(q("INSERT INTO vs_payment_allocations(payment_id,tenant_id,document_id,amount_cents) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM vs_documents WHERE tenant_id=? AND id=?)",p.id,t,d.id,n,t,key));p.left-=n;left-=n;}
+ if(left>0)return bad('Associa gli incassi esistenti ai documenti precedenti prima di creare la fattura',409);
+ }
+ if(statements.length>90)return bad('Troppi movimenti da associare in una sola operazione: usa amministrazione',409);
+ const result=await db.batch(statements);if(!result[0].meta.changes)return bad('Dati modificati nel frattempo: aggiorna la commessa',409);
+ return out({id:key});
+ }
  if(path==='fiscal-profile'){
   if(method==='GET'){const row=await q('SELECT data FROM vs_fiscal_profiles WHERE tenant_id=?',t).first();return out({data:decode(row?.data)})}
   if(method==='PATCH'){const data=Object.fromEntries(['name','vat','street','zip','city','province','country','regime'].map(k=>[k,txt(x[k],200)]));await q('INSERT INTO vs_fiscal_profiles(tenant_id,data) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET data=excluded.data',t,JSON.stringify(data)).run();return out({ok:true})}
