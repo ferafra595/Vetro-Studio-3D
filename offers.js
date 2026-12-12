@@ -12,12 +12,12 @@ const hex=a=>Array.from(new Uint8Array(a),v=>v.toString(16).padStart(2,'0')).joi
 const hash=async s=>hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
 const cents=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100000000?Math.round(x*100):null;
 export function offerSnapshot(project,customer,company,terms,deposit){
- const m=decode(project.model),q=decode(project.quote),items=m?.quoteData?.items;
- const net=cents(q?.net),vat=cents(q?.vat),gross=cents(q?.total);
- if(m?.type!=='glass_quote'||!Array.isArray(items)||!items.length||items.length>1000||net===null||vat===null||gross===null||net+vat!==gross||gross<=0||!Number.isSafeInteger(deposit)||deposit<0||deposit>gross)throw Error('Preventivo o acconto non valido');
+ const m=decode(project.model),q=decode(project.quote),isQuote=m?.type==='glass_quote',items=isQuote?m?.quoteData?.items:(m?.objects||[]).filter(o=>['glass','mirror'].includes(o.kind)).map(o=>({description:o.name||'Lastra',system:o.kind,glass:o.glass||o.material||m.glass,finish:o.finish,width:o.w,height:o.h,thickness:o.thickness||o.t||m.thickness,qty:1,panels:1}));
+ const net=cents(q?.net),gross=cents(q?.total),vat=isQuote?cents(q?.vat):gross!==null&&net!==null?gross-net:null;
+ if(!m||!Array.isArray(items)||!items.length||items.length>1000||net===null||vat===null||gross===null||vat<0||net+vat!==gross||gross<=0||!Number.isSafeInteger(deposit)||deposit<0||deposit>gross)throw Error('Preventivo o acconto non valido');
  const number=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
  const publicItems=items.map(i=>{const width=number(i.width,1,100000),height=number(i.height,1,100000),qty=number(i.qty,1,100000);if(width===null||height===null||qty===null||!Number.isInteger(qty))throw Error('Dimensioni o quantità non valide');return {description:txt(i.description,1000),system:txt(i.system),glass:txt(i.glass),finish:txt(i.finish),thickness:number(i.thickness,0,1000),width,height,cornerWidthB:i.system==='angolare'?number(i.cornerWidthB,1,100000):null,qty,panels:number(i.panels,1,10000),structure:txt(i.structure),seal:txt(i.seal),handles:txt(i.handles),direction:txt(i.direction),opening:txt(i.opening),layout:txt(i.layout),doorEnabled:txt(i.doorEnabled),doorSide:txt(i.doorSide),cornerModeA:txt(i.cornerModeA),cornerModeB:txt(i.cornerModeB),cornerDirectionA:txt(i.cornerDirectionA),cornerDirectionB:txt(i.cornerDirectionB),cornerDoor:txt(i.cornerDoor),edge:number(i.edge,0,100000),holes:number(i.holes,0,100000),cut:number(i.cut,0,100000),notes:txt(i.notes,1000)}});
- return {title:txt(project.title),revision:project.revision,customer:txt(customer.name),company:{name:txt(company.name),address:txt(company.address,400),email:txt(company.email),phone:txt(company.phone),vat:txt(company.vat)},items:publicItems,net_cents:net,vat_cents:vat,gross_cents:gross,deposit_cents:deposit,terms:txt(terms,8000),notes:txt(m.quoteData.notes,4000)};
+ return {title:txt(project.title),revision:project.revision,customer:txt(customer.name),company:{name:txt(company.name),address:txt(company.address,400),email:txt(company.email),phone:txt(company.phone),vat:txt(company.vat)},items:publicItems,net_cents:net,vat_cents:vat,gross_cents:gross,deposit_cents:deposit,terms:txt(terms,8000),notes:txt(isQuote?m.quoteData?.notes:m.notes,4000),source:isQuote?'preventivo':'progetto3d'};
 }
 export function offerState(o,date){if(o.status!=='inviata')return o.status;if(o.job_exists)return 'superata';if(o.current_revision!==o.revision)return 'superata';if(o.expires_on<date)return 'scaduta';return 'inviata'}
 export async function offers(db,u,path,method,x){
@@ -28,7 +28,7 @@ export async function offers(db,u,path,method,x){
  }
  if(path==='offers'&&method==='POST'){
  const p=await q('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,x.quote_id).first();
- if(!p||!p.client_id||decode(p.model)?.type!=='glass_quote')return bad('Preventivo con cliente obbligatorio');
+ if(!p||!p.client_id||!decode(p.model))return bad('Preventivo con cliente obbligatorio');
  if(await q('SELECT id FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,p.id).first())return bad('Preventivo già convertito in commessa',409);
  const customer=await q('SELECT * FROM clients WHERE tenant_id=? AND id=?',t,p.client_id).first(),company=await q('SELECT name,address,email,phone,vat FROM tenants WHERE id=?',t).first();
  if(!customer||!company||!day(x.expires_on)||x.expires_on<today()||!txt(x.terms,8000))return bad('Cliente, scadenza futura e condizioni obbligatori');
@@ -42,7 +42,7 @@ export async function offers(db,u,path,method,x){
  const detail=path.match(/^offers\/([\w-]+)$/);
  if(detail&&method==='GET'){const row=await q('SELECT id,quote_id,revision,public_snapshot,expires_on,status,deposit_cents,created_at,responded_at,responded_name,decline_reason,job_id FROM vs_offers WHERE tenant_id=? AND id=?',t,detail[1]).first();if(!row)return bad('Offerta non trovata',404);const {public_snapshot,...item}=row;return out({item:{...item,snapshot:decode(public_snapshot)}})}
  const revisions=path.match(/^offers\/revisions\/([\w-]+)$/);
- if(revisions&&method==='GET'){const p=await q('SELECT id,title,status,revision,model,quote,updated_at FROM projects WHERE tenant_id=? AND id=?',t,revisions[1]).first();if(!p||decode(p.model)?.type!=='glass_quote')return bad('Preventivo non trovato',404);const old=await rows('SELECT revision,model,quote,created_at FROM project_revisions WHERE tenant_id=? AND project_id=? ORDER BY revision DESC',t,p.id);return out({items:[{revision:p.revision,model:decode(p.model),quote:decode(p.quote),date:p.updated_at,current:true},...old.map(r=>({revision:r.revision,model:decode(r.model),quote:decode(r.quote),date:r.created_at,current:false}))].map(r=>({revision:r.revision,date:r.date,current:r.current,title:txt(r.model?.quoteData?.title||p.title),items:r.model?.quoteData?.items?.length||0,total:r.quote?.total||0}))})}
+ if(revisions&&method==='GET'){const p=await q('SELECT id,title,status,revision,model,quote,updated_at FROM projects WHERE tenant_id=? AND id=?',t,revisions[1]).first();if(!p||!decode(p.model))return bad('Documento non trovato',404);const old=await rows('SELECT revision,model,quote,created_at FROM project_revisions WHERE tenant_id=? AND project_id=? ORDER BY revision DESC',t,p.id);return out({items:[{revision:p.revision,model:decode(p.model),quote:decode(p.quote),date:p.updated_at,current:true},...old.map(r=>({revision:r.revision,model:decode(r.model),quote:decode(r.quote),date:r.created_at,current:false}))].map(r=>({revision:r.revision,date:r.date,current:r.current,title:txt(r.model?.quoteData?.title||p.title),items:r.model?.quoteData?.items?.length||r.model?.objects?.filter(o=>['glass','mirror'].includes(o.kind)).length||0,total:r.quote?.total||0}))})}
  const revoke=path.match(/^offers\/([\w-]+)\/revoke$/);
  if(revoke&&method==='POST'){const r=await q("UPDATE vs_offers SET status='revocata' WHERE tenant_id=? AND id=? AND status='inviata'",t,revoke[1]).run();return r.meta.changes?out({ok:true}):bad('Offerta non revocabile',409)}
  if(path==='offers/duplicate'&&method==='POST'){
@@ -61,20 +61,20 @@ export async function publicOffer(req,env,initBusiness,initCrm){
  const o=await q("SELECT o.*,p.revision current_revision,t.status tenant_status,t.ends_at,t.plan_id,pl.features,pl.enabled,EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=o.tenant_id AND j.quote_id=o.quote_id) job_exists FROM vs_offers o JOIN tenants t ON t.id=o.tenant_id LEFT JOIN projects p ON p.tenant_id=o.tenant_id AND p.id=o.quote_id LEFT JOIN plans pl ON pl.id=t.plan_id WHERE o.token_hash=?",await hash(x.token)).first();
  if(!o||o.tenant_status==='blocked')return bad('Offerta non disponibile',404);
  const state=offerState(o,today()),snap=decode(o.public_snapshot);if(!snap)return bad('Offerta non disponibile',404);
- const active=o.tenant_status==='active'&&(!o.ends_at||o.ends_at.slice(0,10)>=today())&&(o.plan_id==='enterprise'||decode(o.features)?.enterprise===true)&&o.enabled!==0;
+ const active=o.tenant_status==='active'&&(!o.ends_at||o.ends_at.slice(0,10)>=today())&&(o.plan_id==='professional'||o.plan_id==='enterprise'||decode(o.features)?.enterprise===true)&&o.enabled!==0;
  if(['revocata','superata'].includes(state))return bad('Link revocato o sostituito: chiedi una nuova offerta alla vetreria',410);
  if(x.action==='view')return out({state,snapshot:snap,expires_on:o.expires_on,canRespond:state==='inviata'&&active});
  if(!active||state!=='inviata')return bad('Offerta non più accettabile o rifiutabile',409);
  const name=txt(x.name,160);if(!name||x.confirm!==true)return bad('Nome e conferma obbligatori');
  const date=today(),id=crypto.randomUUID();
  // Repeat all conditions inside the transaction, including tenant/plan status and quote revision.
- const eligible="o.id=? AND o.status='inviata' AND o.expires_on>=? AND p.revision=o.revision AND t.status='active' AND (t.ends_at IS NULL OR substr(t.ends_at,1,10)>=?) AND (t.plan_id='enterprise' OR CASE WHEN json_valid(pl.features) THEN json_extract(pl.features,'$.enterprise')=1 ELSE 0 END) AND COALESCE(pl.enabled,1)=1 AND NOT EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=o.tenant_id AND j.quote_id=o.quote_id)";
+ const eligible="o.id=? AND o.status='inviata' AND o.expires_on>=? AND p.revision=o.revision AND t.status='active' AND (t.ends_at IS NULL OR substr(t.ends_at,1,10)>=?) AND (t.plan_id IN ('professional','enterprise') OR CASE WHEN json_valid(pl.features) THEN json_extract(pl.features,'$.enterprise')=1 ELSE 0 END) AND COALESCE(pl.enabled,1)=1 AND NOT EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=o.tenant_id AND j.quote_id=o.quote_id)";
  const joins=" FROM vs_offers o JOIN projects p ON p.tenant_id=o.tenant_id AND p.id=o.quote_id JOIN tenants t ON t.id=o.tenant_id LEFT JOIN plans pl ON pl.id=t.plan_id WHERE "+eligible;
  if(x.action==='decline'){
  const r=await q("UPDATE vs_offers SET status='rifiutata',responded_name=?,responded_at=CURRENT_TIMESTAMP,decline_reason=? WHERE id IN (SELECT o.id"+joins+")",name,txt(x.reason,1000),o.id,date,date).run();return r.meta.changes?out({state:'rifiutata'}):bad('Offerta non più valida',409)
  }
  const r=await db.batch([
- q("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,title,quote_revision,quote_snapshot,net_cents,gross_cents) SELECT ?,o.tenant_id,o.client_id,o.quote_id,p.title,o.revision,json_object('model',json(p.model),'quote',json(p.quote)),?,?"+joins+" ON CONFLICT(tenant_id,quote_id) DO NOTHING",id,snap.net_cents,snap.gross_cents,o.id,date,date),
+ q("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,project_id,title,quote_revision,quote_snapshot,net_cents,gross_cents,status) SELECT ?,o.tenant_id,o.client_id,o.quote_id,CASE WHEN json_extract(p.model,'$.type')='glass_quote' THEN NULL ELSE p.id END,p.title,o.revision,json_object('model',json(p.model),'quote',json(p.quote)),?,?,'produzione'"+joins+" ON CONFLICT(tenant_id,quote_id) DO NOTHING",id,snap.net_cents,snap.gross_cents,o.id,date,date),
  q("UPDATE vs_offers SET status='accettata',responded_name=?,responded_at=CURRENT_TIMESTAMP,job_id=? WHERE id=? AND status='inviata' AND EXISTS(SELECT 1 FROM vs_jobs j WHERE j.id=? AND j.tenant_id=vs_offers.tenant_id AND j.quote_id=vs_offers.quote_id)",name,id,o.id,id),
  q("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM vs_offers WHERE id=? AND status='accettata' AND job_id=?)",o.tenant_id,o.quote_id,o.id,id),
  q("UPDATE vs_crm_deals SET stage='vinta',probability=100,estimated_cents=?,loss_reason='',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND quote_id=? AND EXISTS(SELECT 1 FROM vs_offers WHERE id=? AND status='accettata' AND job_id=?)",snap.net_cents,o.tenant_id,o.quote_id,o.id,id)
