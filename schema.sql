@@ -27,3 +27,5 @@ INSERT OR IGNORE INTO catalogue (id,tenant_id,kind,name,unit,cost,price,metadata
 ('service-transport',NULL,'servizio','Trasporto','viaggio',15,35,'{}');
 CREATE TABLE IF NOT EXISTS signup_requests (id TEXT PRIMARY KEY, company TEXT NOT NULL, email TEXT NOT NULL, vat TEXT DEFAULT '', phone TEXT DEFAULT '', note TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS signup_status_idx ON signup_requests(status);
+
+INSERT OR IGNORE INTO plans (id,name,monthly,yearly,features) VALUES ('enterprise','Enterprise',149,1788,'{"enterprise":true,"designer":true,"quotes":true,"support":true}');
