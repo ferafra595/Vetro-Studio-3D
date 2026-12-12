@@ -1,3 +1,6 @@
+import {publicOffer} from './offers.js';
+import {ensure as ensureOfferBusiness} from './business.js';
+import {crmReady as ensureOfferCrm} from './crm.js';
 import {backupFiles,technicalKey,inspectBackup} from './backup.js';
 import {planPolicy,planAllows,subscriptionReadOnly} from './entitlements.js';
 import {allowed,staffRole,staffAPI} from './staff.js';
@@ -49,6 +52,7 @@ if(p==='/api/login'&&method==='POST'){
  if(!t||t.status==='blocked')return fail(403,'Account sospeso: contatta il supporto');
  return await begin(req,env,row);
 }
+if(p==='/api/public/offer')return publicOffer(req,env,ensureOfferBusiness,ensureOfferCrm);
 const u=await auth(req,env);if(!u)return fail(401,'Sessione non valida. Effettua l’accesso.');
 if(u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}))&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Account in sola lettura: abbonamento sospeso');
 if(u.role==='tenant'){
@@ -261,6 +265,7 @@ if(table==='projects'){
 }else await update.run();
 await audit(env,u,table+'.update',id);return json({ok:true,...(table==='projects'?{revision}:{})})}
 if(method==='DELETE'&&id){if(u.role!=='tenant')return fail(403,'Non autorizzato');if(table==='clients'){const linked=await env.DB.prepare('SELECT COUNT(*) AS n FROM projects WHERE tenant_id=? AND client_id=?').bind(u.tenant_id,id).first();if(linked.n)return fail(409,'Questo cliente ha progetti o preventivi: non può essere eliminato.');}if(['clients','projects'].includes(table)){
+ const offersExist=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='vs_offers'").first();if(offersExist){const linked=await env.DB.prepare('SELECT COUNT(*) n FROM vs_offers WHERE tenant_id=? AND '+(table==='clients'?'client_id':'quote_id')+'=?').bind(u.tenant_id,id).first();if(linked.n)return fail(409,'Record collegato a offerte digitali: conserva lo storico');}
  const crmExists=await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='vs_crm_deals'").first();
  if(crmExists){const sql=table==='clients'?"SELECT (SELECT COUNT(*) FROM vs_crm_deals WHERE tenant_id=? AND client_id=?)+(SELECT COUNT(*) FROM vs_crm_tasks WHERE tenant_id=? AND client_id=?)+(SELECT COUNT(*) FROM vs_crm_contacts WHERE tenant_id=? AND client_id=?)+(SELECT COUNT(*) FROM vs_crm_profiles WHERE tenant_id=? AND client_id=?) n":"SELECT COUNT(*) n FROM vs_crm_deals WHERE tenant_id=? AND quote_id=?";const args=table==='clients'?[u.tenant_id,id,u.tenant_id,id,u.tenant_id,id,u.tenant_id,id]:[u.tenant_id,id];if((await env.DB.prepare(sql).bind(...args).first()).n)return fail(409,'Record collegato al CRM: archivia invece di eliminare');}
  
@@ -285,10 +290,10 @@ if(p.startsWith('/api/backup/')&&u.role==='tenant'){
 }
 if(p==='/api/export'&&u.role==='tenant'){
  if(u.staff_role!=='titolare')return fail(403,'Solo il titolare può esportare i dati');
- const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','vs_crm_profiles','vs_crm_contacts','vs_crm_deals','vs_crm_tasks','audit'];
+ const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','vs_crm_profiles','vs_crm_contacts','vs_crm_deals','vs_crm_tasks','vs_offers','audit'];
  const available=new Set((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(r=>r.name));
  const selected=tables.filter(t=>available.has(t));
- const results=await env.DB.batch(selected.map(t=>env.DB.prepare('SELECT * FROM '+t+' WHERE tenant_id=?').bind(u.tenant_id)));
+ const results=await env.DB.batch(selected.map(t=>env.DB.prepare(t==='vs_offers'?"SELECT id,tenant_id,quote_id,client_id,revision,public_snapshot,expires_on,deposit_cents,terms,status,created_by,created_at,responded_at,responded_name,job_id,decline_reason FROM vs_offers WHERE tenant_id=?":'SELECT * FROM '+t+' WHERE tenant_id=?').bind(u.tenant_id)));
  const data=Object.fromEntries(selected.map((t,i)=>[t,results[i].results]));
  const company=await env.DB.prepare('SELECT * FROM tenants WHERE id=?').bind(u.tenant_id).first();
  const staff=available.has('vs_staff')?(await env.DB.prepare('SELECT s.user_id,s.name,s.role,u.email,u.active FROM vs_staff s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=?').bind(u.tenant_id).all()).results:[];
