@@ -16,6 +16,18 @@ export async function finance(db,t,path,method,x){
  const get=(table,key)=>q('SELECT * FROM '+table+' WHERE tenant_id=? AND id=?',t,key).first();
  const docs="SELECT d.*,c.name client_name,j.title job_title,COALESCE((SELECT SUM(r.amount_cents) FROM vs_document_cash r WHERE r.tenant_id=d.tenant_id AND r.document_id=d.id),0) paid_cents,COALESCE((SELECT SUM(n.gross_cents) FROM vs_documents n WHERE n.tenant_id=d.tenant_id AND n.reference_id=d.id AND n.kind='nota_credito' AND n.status='registrato'),0) credited_cents FROM vs_documents d JOIN clients c ON c.id=d.client_id AND c.tenant_id=d.tenant_id JOIN vs_jobs j ON j.id=d.job_id AND j.tenant_id=d.tenant_id WHERE d.tenant_id=?";
  try{
+ if(path==='job-payments/group'&&method==='POST'){
+ const key=txt(x.request_id,64),client=txt(x.client_id,128),parts=x.parts;
+ if(!/^[a-f0-9-]{36}$/.test(key)||!Array.isArray(parts)||parts.length<2||parts.length>30||!day(x.paid_on)||x.paid_on>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})||!['bonifico','contanti','carta','assegno','altro'].includes(x.method))return bad('Dati pagamento cumulativo non validi');
+ if(!await get('clients',client))return bad('Cliente non trovato',404);
+ const ids=new Set(),entries=[];
+ for(const p of parts){const id=txt(p?.job_id,128),amount=money(p?.amount);if(!amount||ids.has(id))return bad('Ripartizione non valida');ids.add(id);const j=await get('vs_jobs',id);if(!j||j.client_id!==client||j.status==='annullata')return bad('Commessa non disponibile per questo cliente',409);entries.push({id,amount})}
+ entries.sort((a,b)=>a.id.localeCompare(b.id));
+ const existing=await rows("SELECT * FROM vs_job_payments WHERE tenant_id=? AND substr(id,1,37)=? ORDER BY job_id",t,key+'-');
+ if(existing.length){if(existing.length===entries.length&&entries.every((p,i)=>existing[i].job_id===p.id&&existing[i].amount_cents===p.amount&&existing[i].paid_on===x.paid_on&&existing[i].method===x.method))return out({ok:true,id:key,existing:true});return bad('Identificativo pagamento già utilizzato',409)}
+ await db.batch(entries.map((p,i)=>q('INSERT INTO vs_job_payments(id,tenant_id,job_id,amount_cents,paid_on,method,notes) VALUES(?,?,?,?,?,?,?)',key+'-'+i,t,p.id,p.amount,x.paid_on,x.method,txt(x.notes,900))));
+ return out({ok:true,id:key,total_cents:entries.reduce((n,p)=>n+p.amount,0)});
+ }
  const jm=path.match(/^job-payments\/([\w-]+)(?:\/([\w-]+)\/allocate)?$/);
  if(jm){const j=await get('vs_jobs',jm[1]);if(!j)return bad('Commessa non trovata',404);
  if(method==='GET'&&!jm[2]){
