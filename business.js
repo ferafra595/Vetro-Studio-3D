@@ -1,3 +1,4 @@
+import {offers,offersReady} from './offers.js';
 import {crm,crmReady} from './crm.js';
 import {analytics} from './analytics.js';
 import {payables} from './payables.js';
@@ -6,7 +7,7 @@ import {inventory} from './inventory.js';
 // VetroStudio operations API. All records are scoped to the authenticated tenant.
 const schema=["CREATE TABLE IF NOT EXISTS vs_jobs (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, client_id TEXT NOT NULL, quote_id TEXT NOT NULL, project_id TEXT, title TEXT NOT NULL, quote_revision INTEGER NOT NULL, quote_snapshot TEXT NOT NULL, net_cents INTEGER NOT NULL CHECK(net_cents>=0), gross_cents INTEGER NOT NULL CHECK(gross_cents>=0), status TEXT NOT NULL DEFAULT 'confermata' CHECK(status IN ('confermata','progettazione','produzione','pronta','montaggio','completata','annullata')), due_date TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,quote_id))","CREATE INDEX IF NOT EXISTS vs_jobs_tenant ON vs_jobs(tenant_id,status)","CREATE TABLE IF NOT EXISTS vs_job_operations (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, panel_id TEXT NOT NULL, panel_label TEXT NOT NULL, revision INTEGER NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'da_fare' CHECK(status IN ('da_fare','in_corso','completata','bloccata')), notes TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,job_id,panel_id,revision,operation))","CREATE INDEX IF NOT EXISTS vs_ops_job ON vs_job_operations(tenant_id,job_id)","CREATE TABLE IF NOT EXISTS vs_agenda (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT, title TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('sopralluogo','appuntamento','produzione','consegna','montaggio')), starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'programmato' CHECK(status IN ('programmato','completato','annullato')), notes TEXT NOT NULL DEFAULT '')","CREATE INDEX IF NOT EXISTS vs_agenda_tenant ON vs_agenda(tenant_id,starts_at)","CREATE TABLE IF NOT EXISTS vs_job_costs (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, kind TEXT NOT NULL, description TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0), incurred_on TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)","CREATE INDEX IF NOT EXISTS vs_costs_job ON vs_job_costs(tenant_id,job_id)"];
 let initialized=new WeakMap();
-async function ensure(db){if(!initialized.has(db)){const p=db.batch(schema.map(s=>db.prepare(s))).catch(e=>{initialized.delete(db);throw e});initialized.set(db,p)}await initialized.get(db)}
+export async function ensure(db){if(!initialized.has(db)){const p=db.batch(schema.map(s=>db.prepare(s))).catch(e=>{initialized.delete(db);throw e});initialized.set(db,p)}await initialized.get(db)}
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store'}});
 const error=(msg,status=400)=>response({error:msg},status);
 const id=()=>crypto.randomUUID();
@@ -22,6 +23,7 @@ export async function business(req,env,u){
  const job=key=>query('SELECT * FROM vs_jobs WHERE tenant_id=? AND id=?',t,key).first();
  const project=key=>query('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,key).first();
  let x={};if(method!=='GET'){try{x=await req.json();if(!x||Array.isArray(x)||typeof x!=='object')return error('Dati non validi')}catch{return error('Dati non validi')}}
+ if(/^offers(?:\/|$)/.test(path))return offers(db,u,path,method,x);
  if(path.startsWith('crm/'))return crm(db,u,path,method,x);
  if(path==='analytics'&&method==='GET')return analytics(req,db,t,async key=>{
   const result=await business(new Request(new URL('/api/business/'+key,req.url),{method:'GET'}),env,u);
@@ -36,8 +38,11 @@ export async function business(req,env,u){
   const p=await project(txt(x.quote_id));if(!p||decode(p.model)?.type!=='glass_quote'||!p.client_id)return error('Preventivo valido con cliente obbligatorio');
   const customer=await query('SELECT id FROM clients WHERE tenant_id=? AND id=?',t,p.client_id).first();if(!customer)return error('Cliente non trovato');
   const q=decode(p.quote),net=cents(q?.net),gross=cents(q?.total);if(net===null||gross===null||gross<net)return error('Importi preventivo non validi');
+  await offersReady(db);
+  const existingOffer=await query("SELECT id FROM vs_offers WHERE tenant_id=? AND quote_id=? AND revision=? AND status='inviata' AND expires_on>=?",t,p.id,p.revision,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})).first();
+  if(existingOffer)return error('Esiste un’offerta digitale attiva: attendi il cliente o revoca il link prima della conferma manuale',409);
   const key=id();
-  await db.batch([query("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,title,quote_revision,quote_snapshot,net_cents,gross_cents) SELECT ?,tenant_id,client_id,id,title,revision,?,?,? FROM projects WHERE tenant_id=? AND id=? AND revision=? ON CONFLICT(tenant_id,quote_id) DO NOTHING",key,JSON.stringify({model:decode(p.model),quote:q}),net,gross,t,p.id,p.revision),query("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND quote_id=?)",t,p.id,t,p.id)]);
+  await db.batch([query("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,title,quote_revision,quote_snapshot,net_cents,gross_cents) SELECT ?,tenant_id,client_id,id,title,revision,?,?,? FROM projects WHERE tenant_id=? AND id=? AND revision=? AND NOT EXISTS(SELECT 1 FROM vs_offers o WHERE o.tenant_id=projects.tenant_id AND o.quote_id=projects.id AND o.revision=projects.revision AND o.status='inviata' AND o.expires_on>=?) ON CONFLICT(tenant_id,quote_id) DO NOTHING",key,JSON.stringify({model:decode(p.model),quote:q}),net,gross,t,p.id,p.revision,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})),query("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND quote_id=?)",t,p.id,t,p.id)]);
   const saved=await query('SELECT id,status FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,p.id).first();if(saved&&saved.status!=='annullata'){await crmReady(db);await query("UPDATE vs_crm_deals SET stage='vinta',probability=100,estimated_cents=?,loss_reason='',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND quote_id=?",net,t,p.id).run()}return saved?response({ok:true,id:saved.id}):error('Preventivo modificato: riprova',409);
  }
  const jm=path.match(/^jobs\/([\w-]+)$/);
