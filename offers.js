@@ -39,7 +39,7 @@ export async function offers(db,u,path,method,x){
  if(!p||!p.client_id||!decode(p.model))return bad('Preventivo con cliente obbligatorio');
  if(await q('SELECT id FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,p.id).first())return bad('Preventivo già convertito in commessa',409);
  const customer=await q('SELECT * FROM clients WHERE tenant_id=? AND id=?',t,p.client_id).first(),company=await q('SELECT name,address,email,phone,vat FROM tenants WHERE id=?',t).first();
- if(!customer||!company||!day(x.expires_on)||x.expires_on<today()||!txt(x.terms,8000))return bad('Cliente, scadenza futura e condizioni obbligatori');
+ if(!customer||!company||!day(x.expires_on)||x.expires_on<today())return bad('Cliente e scadenza valida obbligatori');
  const deposit=cents(x.deposit);if(deposit===null)return bad('Acconto non valido');
  let snapshot;try{snapshot=offerSnapshot(p,customer,company,x.terms,deposit)}catch(e){return bad(e.message)}
  const token=hex(crypto.getRandomValues(new Uint8Array(32))),id=crypto.randomUUID();
