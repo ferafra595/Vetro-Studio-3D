@@ -295,7 +295,7 @@ if(p.startsWith('/api/backup/')&&u.role==='tenant'){
 }
 if(p==='/api/export'&&u.role==='tenant'){
  if(u.staff_role!=='titolare')return fail(403,'Solo il titolare può esportare i dati');
- const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','vs_crm_profiles','vs_crm_contacts','vs_crm_deals','vs_crm_tasks','vs_offers','audit'];
+ const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_documents','vs_receipts','vs_job_payments','vs_payment_allocations','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','vs_crm_profiles','vs_crm_contacts','vs_crm_deals','vs_crm_tasks','vs_offers','audit'];
  const available=new Set((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(r=>r.name));
  const selected=tables.filter(t=>available.has(t));
  const results=await env.DB.batch(selected.map(t=>env.DB.prepare(t==='vs_offers'?"SELECT id,tenant_id,quote_id,client_id,revision,public_snapshot,expires_on,deposit_cents,terms,status,created_by,created_at,responded_at,responded_name,job_id,decline_reason FROM vs_offers WHERE tenant_id=?":'SELECT * FROM '+t+' WHERE tenant_id=?').bind(u.tenant_id)));
