@@ -47,7 +47,7 @@ export async function business(req,env,u){
  }
  const jm=path.match(/^jobs\/([\w-]+)$/);
  if(jm){const j=await job(jm[1]);if(!j)return error('Commessa non trovata',404);
-  if(method==='GET')return response({item:j,operations:await rows('SELECT * FROM vs_job_operations WHERE tenant_id=? AND job_id=? ORDER BY panel_label,operation',t,j.id),costs:await rows('SELECT * FROM vs_job_costs WHERE tenant_id=? AND job_id=? ORDER BY incurred_on DESC',t,j.id)});
+  if(method==='GET'){await offersReady(db);const offer=await query("SELECT id,deposit_cents,responded_name,responded_at,revision FROM vs_offers WHERE tenant_id=? AND job_id=? AND status='accettata'",t,j.id).first();return response({item:j,offer,operations:await rows('SELECT * FROM vs_job_operations WHERE tenant_id=? AND job_id=? ORDER BY panel_label,operation',t,j.id),costs:await rows('SELECT * FROM vs_job_costs WHERE tenant_id=? AND job_id=? ORDER BY incurred_on DESC',t,j.id)});}
   if(method==='PATCH'){
    const status=x.status??j.status,allowed=['confermata','progettazione','produzione','pronta','montaggio','completata','annullata'];if(!allowed.includes(status))return error('Stato non valido');
    const due=x.due_date===undefined?j.due_date:x.due_date||null;if(due&&!day(due))return error('Data non valida');
