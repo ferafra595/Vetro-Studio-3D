@@ -26,6 +26,14 @@ export async function offers(db,u,path,method,x){
  const items=await rows("SELECT o.id,o.quote_id,o.revision,o.expires_on,o.deposit_cents,o.status,o.created_at,o.responded_at,o.responded_name,o.job_id,o.decline_reason,p.revision current_revision,EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=o.tenant_id AND j.quote_id=o.quote_id) job_exists FROM vs_offers o LEFT JOIN projects p ON p.tenant_id=o.tenant_id AND p.id=o.quote_id WHERE o.tenant_id=? ORDER BY o.created_at DESC",t);
  return out({items:items.map(o=>({...o,state:offerState(o,today())}))});
  }
+ const preview=path.match(/^offers\/preview\/([\w-]+)$/);
+ if(preview&&method==='GET'){
+ const p=await q('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,preview[1]).first();if(!p)return bad('Documento non trovato',404);
+ const customer=p.client_id?await q('SELECT * FROM clients WHERE tenant_id=? AND id=?',t,p.client_id).first():{name:'Non assegnato'};
+ const company=await q('SELECT name,address,email,phone,vat FROM tenants WHERE id=?',t).first();
+ if(!customer||!company)return bad('Anagrafica non disponibile');
+ try{return out({snapshot:offerSnapshot(p,customer,company,'',0)})}catch(e){return bad(e.message)}
+ }
  if(path==='offers'&&method==='POST'){
  const p=await q('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,x.quote_id).first();
  if(!p||!p.client_id||!decode(p.model))return bad('Preventivo con cliente obbligatorio');
@@ -37,7 +45,7 @@ export async function offers(db,u,path,method,x){
  const token=hex(crypto.getRandomValues(new Uint8Array(32))),id=crypto.randomUUID();
  const statements=[q("UPDATE vs_offers SET status='revocata' WHERE tenant_id=? AND quote_id=? AND status='inviata' AND EXISTS(SELECT 1 FROM projects p WHERE p.tenant_id=? AND p.id=? AND p.revision=?) AND NOT EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=? AND j.quote_id=?)",t,p.id,t,p.id,p.revision,t,p.id),q("INSERT INTO vs_offers(id,tenant_id,quote_id,client_id,revision,token_hash,public_snapshot,expires_on,deposit_cents,terms,created_by) SELECT ?,tenant_id,id,client_id,revision,?,?,?,?,?,? FROM projects WHERE tenant_id=? AND id=? AND revision=? AND NOT EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=? AND j.quote_id=?)",id,await hash(token),JSON.stringify(snapshot),x.expires_on,deposit,snapshot.terms,u.id,t,p.id,p.revision,t,p.id)];
  const result=await db.batch(statements);if(!result[1].meta.changes)return bad('Preventivo modificato o già accettato: ricarica',409);
- return out({id,token,expires_on:x.expires_on});
+ return out({id,token,expires_on:x.expires_on,customer_phone:customer.phone||'',customer_email:customer.email||''});
  }
  const detail=path.match(/^offers\/([\w-]+)$/);
  if(detail&&method==='GET'){const row=await q('SELECT id,quote_id,revision,public_snapshot,expires_on,status,deposit_cents,created_at,responded_at,responded_name,decline_reason,job_id FROM vs_offers WHERE tenant_id=? AND id=?',t,detail[1]).first();if(!row)return bad('Offerta non trovata',404);const {public_snapshot,...item}=row;return out({item:{...item,snapshot:decode(public_snapshot)}})}
