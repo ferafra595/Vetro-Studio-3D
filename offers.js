@@ -1,5 +1,6 @@
 // Immutable customer-facing offer versions. Tokens are random bearer credentials, stored only as SHA-256 hashes.
 const schema=["CREATE TABLE IF NOT EXISTS vs_offers(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,quote_id TEXT NOT NULL,client_id TEXT NOT NULL,revision INTEGER NOT NULL,token_hash TEXT NOT NULL UNIQUE,public_snapshot TEXT NOT NULL,expires_on TEXT NOT NULL,deposit_cents INTEGER NOT NULL CHECK(deposit_cents>=0),terms TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'inviata' CHECK(status IN ('inviata','revocata','accettata','rifiutata')),created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,responded_at TEXT,responded_name TEXT,job_id TEXT,decline_reason TEXT)","CREATE INDEX IF NOT EXISTS vs_offers_quote ON vs_offers(tenant_id,quote_id,created_at)","CREATE UNIQUE INDEX IF NOT EXISTS vs_offers_active ON vs_offers(tenant_id,quote_id) WHERE status='inviata'"];
+schema.push(...["CREATE TABLE IF NOT EXISTS vs_offer_groups(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,client_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,title TEXT NOT NULL,snapshot TEXT NOT NULL,expires_on TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'inviata' CHECK(status IN ('inviata','accettata','rifiutata','revocata')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,responded_name TEXT,responded_at TEXT)","CREATE TABLE IF NOT EXISTS vs_offer_group_items(group_id TEXT NOT NULL,tenant_id TEXT NOT NULL,project_id TEXT NOT NULL,revision INTEGER NOT NULL,net_cents INTEGER NOT NULL,gross_cents INTEGER NOT NULL,job_id TEXT NOT NULL UNIQUE,PRIMARY KEY(group_id,project_id))","CREATE INDEX IF NOT EXISTS vs_offer_group_project ON vs_offer_group_items(tenant_id,project_id)"]);
 const ready=new WeakMap();
 export async function offersReady(db){if(!ready.has(db))ready.set(db,db.batch(schema.map(s=>db.prepare(s))).catch(e=>{ready.delete(db);throw e}));await ready.get(db)}
 const out=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
@@ -22,6 +23,19 @@ export function offerSnapshot(project,customer,company,terms,deposit){
 export function offerState(o,date){if(o.status!=='inviata')return o.status;if(o.job_exists)return 'superata';if(o.current_revision!==o.revision)return 'superata';if(o.expires_on<date)return 'scaduta';return 'inviata'}
 export async function offers(db,u,path,method,x){
  await offersReady(db);const t=u.tenant_id,q=(s,...a)=>db.prepare(s).bind(...a),rows=async(s,...a)=>(await q(s,...a).all()).results;
+ if(path==='offers/group'&&method==='POST'){
+ const ids=x.project_ids;if(!Array.isArray(ids)||ids.length<2||ids.length>12||new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&/^[\w-]+$/.test(id))||!day(x.expires_on)||x.expires_on<today())return bad('Selezione o scadenza non valida');
+ const customer=await q('SELECT * FROM clients WHERE tenant_id=? AND id=?',t,x.client_id).first(),company=await q('SELECT name,address,email,phone,vat FROM tenants WHERE id=?',t).first();if(!customer||!company)return bad('Cliente non disponibile',404);
+ const projects=[],snapshots=[];for(const id of ids){const p=await q('SELECT * FROM projects WHERE tenant_id=? AND id=? AND client_id=?',t,id,customer.id).first();if(!p||await q('SELECT id FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,id).first())return bad('Seleziona solo lavori non ancora accettati dello stesso cliente',409);try{snapshots.push(offerSnapshot(p,customer,company,'',0))}catch(e){return bad(e.message)}projects.push(p)}
+ const total=snapshots.reduce((a,s)=>a+s.gross_cents,0),deposit=cents(x.deposit);if(deposit===null||deposit>total)return bad('Acconto non valido');
+ const snapshot={title:txt(x.title||'Preventivo cumulativo'),customer:customer.name,company:snapshots[0].company,revision:1,items:[],groups:snapshots,net_cents:snapshots.reduce((a,s)=>a+s.net_cents,0),vat_cents:snapshots.reduce((a,s)=>a+s.vat_cents,0),gross_cents:total,deposit_cents:deposit,terms:txt(x.terms,8000)};
+ const id=crypto.randomUUID(),token=hex(crypto.getRandomValues(new Uint8Array(32)));const checks=projects.map(()=>"(p.id=? AND p.revision=?)").join(' OR '),args=projects.flatMap(p=>[p.id,p.revision]);
+ const stm=[q("INSERT INTO vs_offer_groups(id,tenant_id,client_id,token_hash,title,snapshot,expires_on) SELECT ?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM projects p WHERE p.tenant_id=? AND p.client_id=? AND ("+checks+") AND NOT EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=p.tenant_id AND j.quote_id=p.id))=?",id,t,customer.id,await hash(token),snapshot.title,JSON.stringify(snapshot),x.expires_on,t,customer.id,...args,projects.length)];
+ for(let i=0;i<projects.length;i++){const p=projects[i],s=snapshots[i];stm.push(q("INSERT INTO vs_offer_group_items(group_id,tenant_id,project_id,revision,net_cents,gross_cents,job_id) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM vs_offer_groups WHERE id=?)",id,t,p.id,p.revision,s.net_cents,s.gross_cents,crypto.randomUUID(),id));stm.push(q("UPDATE vs_offers SET status='revocata' WHERE tenant_id=? AND quote_id=? AND status='inviata' AND EXISTS(SELECT 1 FROM vs_offer_groups WHERE id=?)",t,p.id,id));stm.push(q("UPDATE vs_offer_groups SET status='revocata' WHERE tenant_id=? AND id!=? AND status='inviata' AND id IN(SELECT group_id FROM vs_offer_group_items WHERE tenant_id=? AND project_id=?) AND EXISTS(SELECT 1 FROM vs_offer_groups WHERE id=?)",t,id,t,p.id,id))}
+ const res=await db.batch(stm);if(!res[0].meta.changes)return bad('Lavori modificati nel frattempo',409);return out({id,token,customer_phone:customer.phone||'',customer_email:customer.email||''});
+ }
+ if(path==='offers/groups'&&method==='GET')return out({items:await rows("SELECT g.id,g.client_id,g.title,g.status,g.expires_on,g.created_at,g.responded_at,g.responded_name,(SELECT COUNT(*) FROM vs_offer_group_items i WHERE i.group_id=g.id) item_count FROM vs_offer_groups g WHERE tenant_id=? ORDER BY created_at DESC",t)});
+ const gr=path.match(/^offers\/groups\/([\w-]+)\/revoke$/);if(gr&&method==='POST'){const r=await q("UPDATE vs_offer_groups SET status='revocata' WHERE tenant_id=? AND id=? AND status='inviata'",t,gr[1]).run();return r.meta.changes?out({ok:true}):bad('Offerta non revocabile',409)}
  if(path==='offers'&&method==='GET'){
  const items=await rows("SELECT o.id,o.quote_id,o.revision,o.expires_on,o.deposit_cents,o.status,o.created_at,o.responded_at,o.responded_name,o.job_id,o.decline_reason,p.revision current_revision,EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=o.tenant_id AND j.quote_id=o.quote_id) job_exists FROM vs_offers o LEFT JOIN projects p ON p.tenant_id=o.tenant_id AND p.id=o.quote_id WHERE o.tenant_id=? ORDER BY o.created_at DESC",t);
  return out({items:items.map(o=>({...o,state:offerState(o,today())}))});
@@ -67,7 +81,7 @@ export async function publicOffer(req,env,initBusiness,initCrm){
  await initBusiness(db);await initCrm(db);await offersReady(db);
  const q=(s,...a)=>db.prepare(s).bind(...a);
  const o=await q("SELECT o.*,p.revision current_revision,t.status tenant_status,t.ends_at,t.plan_id,pl.features,pl.enabled,EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=o.tenant_id AND j.quote_id=o.quote_id) job_exists FROM vs_offers o JOIN tenants t ON t.id=o.tenant_id LEFT JOIN projects p ON p.tenant_id=o.tenant_id AND p.id=o.quote_id LEFT JOIN plans pl ON pl.id=t.plan_id WHERE o.token_hash=?",await hash(x.token)).first();
- if(!o||o.tenant_status==='blocked')return bad('Offerta non disponibile',404);
+ if(!o)return publicGroup(db,x);if(o.tenant_status==='blocked')return bad('Offerta non disponibile',404);
  const state=offerState(o,today()),snap=decode(o.public_snapshot);if(!snap)return bad('Offerta non disponibile',404);
  const active=o.tenant_status==='active'&&(!o.ends_at||o.ends_at.slice(0,10)>=today())&&(o.plan_id==='professional'||o.plan_id==='enterprise'||decode(o.features)?.enterprise===true)&&o.enabled!==0;
  if(['revocata','superata'].includes(state))return bad('Link revocato o sostituito: chiedi una nuova offerta alla vetreria',410);
@@ -88,4 +102,25 @@ export async function publicOffer(req,env,initBusiness,initCrm){
  q("UPDATE vs_crm_deals SET stage='vinta',probability=100,estimated_cents=?,loss_reason='',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND quote_id=? AND EXISTS(SELECT 1 FROM vs_offers WHERE id=? AND status='accettata' AND job_id=?)",snap.net_cents,o.tenant_id,o.quote_id,o.id,id)
  ]);
  return r[0].meta.changes&&r[1].meta.changes?out({state:'accettata'}):bad('Offerta non più valida: contatta la vetreria',409);
+}
+
+async function publicGroup(db,x){
+ const q=(s,...a)=>db.prepare(s).bind(...a),g=await q("SELECT g.*,t.status tenant_status,t.ends_at,t.plan_id,pl.enabled,pl.features FROM vs_offer_groups g JOIN tenants t ON t.id=g.tenant_id LEFT JOIN plans pl ON pl.id=t.plan_id WHERE g.token_hash=?",await hash(x.token)).first();
+ if(!g||g.tenant_status==='blocked')return bad('Offerta non disponibile',404);
+ const valid="NOT EXISTS(SELECT 1 FROM vs_offer_group_items i LEFT JOIN projects p ON p.tenant_id=i.tenant_id AND p.id=i.project_id WHERE i.group_id=g.id AND (p.id IS NULL OR p.revision!=i.revision OR p.client_id!=g.client_id OR EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=i.tenant_id AND j.quote_id=i.project_id)))";
+ const current=await q("SELECT "+valid+" valid FROM vs_offer_groups g WHERE id=?",g.id).first();
+ const state=g.status!=='inviata'?g.status:!current.valid?'superata':g.expires_on<today()?'scaduta':'inviata';
+ if(['revocata','superata'].includes(state))return bad('Offerta sostituita o revocata',410);
+ const active=g.tenant_status==='active'&&(!g.ends_at||g.ends_at.slice(0,10)>=today())&&g.enabled!==0&&(['professional','enterprise'].includes(g.plan_id)||decode(g.features)?.enterprise===true);
+ if(x.action==='view')return out({state,snapshot:decode(g.snapshot),expires_on:g.expires_on,canRespond:active&&state==='inviata'});
+ if(!active||state!=='inviata'||!txt(x.name,160)||x.confirm!==true)return bad('Offerta non accettabile o conferma mancante',409);
+ const name=txt(x.name,160),status=x.action==='accept'?'accettata':'rifiutata',date=today();
+ const guard="id=? AND status='inviata' AND expires_on>=? AND "+valid+" AND EXISTS(SELECT 1 FROM tenants t LEFT JOIN plans pl ON pl.id=t.plan_id WHERE t.id=g.tenant_id AND t.status='active' AND (t.ends_at IS NULL OR substr(t.ends_at,1,10)>=?) AND COALESCE(pl.enabled,1)=1 AND (t.plan_id IN ('professional','enterprise') OR CASE WHEN json_valid(pl.features) THEN json_extract(pl.features,'$.enterprise')=1 ELSE 0 END))";
+ const stm=[q("UPDATE vs_offer_groups AS g SET status=?,responded_name=?,responded_at=CURRENT_TIMESTAMP WHERE "+guard,status,name,g.id,date,date)];
+ if(status==='accettata'){
+ stm.push(q("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,project_id,title,quote_revision,quote_snapshot,net_cents,gross_cents,status) SELECT i.job_id,i.tenant_id,g.client_id,i.project_id,CASE WHEN json_extract(p.model,'$.type')='glass_quote' THEN NULL ELSE p.id END,p.title,i.revision,json_object('model',json(p.model),'quote',json(p.quote)),i.net_cents,i.gross_cents,'produzione' FROM vs_offer_group_items i JOIN vs_offer_groups g ON g.id=i.group_id JOIN projects p ON p.tenant_id=i.tenant_id AND p.id=i.project_id WHERE g.id=? AND g.status='accettata' AND NOT EXISTS(SELECT 1 FROM vs_jobs j WHERE j.id=i.job_id)",g.id));
+ stm.push(q("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id IN(SELECT i.project_id FROM vs_offer_group_items i JOIN vs_offer_groups g ON g.id=i.group_id WHERE g.id=? AND g.status='accettata')",g.tenant_id,g.id));
+ stm.push(q("UPDATE vs_crm_deals SET stage='vinta',probability=100,estimated_cents=(SELECT i.net_cents FROM vs_offer_group_items i WHERE i.group_id=? AND i.project_id=vs_crm_deals.quote_id),loss_reason='',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND quote_id IN(SELECT i.project_id FROM vs_offer_group_items i JOIN vs_offer_groups g ON g.id=i.group_id WHERE g.id=? AND g.status='accettata')",g.id,g.tenant_id,g.id));
+ }
+ const result=await db.batch(stm);return result[0].meta.changes?out({state:status}):bad('Offerta non più valida',409)
 }
