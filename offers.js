@@ -16,7 +16,7 @@ export function offerSnapshot(project,customer,company,terms,deposit){
  const net=cents(q?.net),vat=cents(q?.vat),gross=cents(q?.total);
  if(m?.type!=='glass_quote'||!Array.isArray(items)||!items.length||items.length>1000||net===null||vat===null||gross===null||net+vat!==gross||gross<=0||!Number.isSafeInteger(deposit)||deposit<0||deposit>gross)throw Error('Preventivo o acconto non valido');
  const number=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
- const publicItems=items.map(i=>{const width=number(i.width,1,100000),height=number(i.height,1,100000),qty=number(i.qty,1,100000);if(width===null||height===null||qty===null||!Number.isInteger(qty))throw Error('Dimensioni o quantità non valide');return {description:txt(i.description,1000),system:txt(i.system),glass:txt(i.glass),finish:txt(i.finish),thickness:number(i.thickness,0,1000),width,height,cornerWidthB:i.system==='angolare'?number(i.cornerWidthB,1,100000):null,qty,panels:number(i.panels,1,10000),structure:txt(i.structure),seal:txt(i.seal),handles:txt(i.handles),notes:txt(i.notes,1000)}});
+ const publicItems=items.map(i=>{const width=number(i.width,1,100000),height=number(i.height,1,100000),qty=number(i.qty,1,100000);if(width===null||height===null||qty===null||!Number.isInteger(qty))throw Error('Dimensioni o quantità non valide');return {description:txt(i.description,1000),system:txt(i.system),glass:txt(i.glass),finish:txt(i.finish),thickness:number(i.thickness,0,1000),width,height,cornerWidthB:i.system==='angolare'?number(i.cornerWidthB,1,100000):null,qty,panels:number(i.panels,1,10000),structure:txt(i.structure),seal:txt(i.seal),handles:txt(i.handles),direction:txt(i.direction),opening:txt(i.opening),layout:txt(i.layout),doorEnabled:txt(i.doorEnabled),doorSide:txt(i.doorSide),cornerModeA:txt(i.cornerModeA),cornerModeB:txt(i.cornerModeB),cornerDirectionA:txt(i.cornerDirectionA),cornerDirectionB:txt(i.cornerDirectionB),cornerDoor:txt(i.cornerDoor),edge:number(i.edge,0,100000),holes:number(i.holes,0,100000),cut:number(i.cut,0,100000),notes:txt(i.notes,1000)}});
  return {title:txt(project.title),revision:project.revision,customer:txt(customer.name),company:{name:txt(company.name),address:txt(company.address,400),email:txt(company.email),phone:txt(company.phone),vat:txt(company.vat)},items:publicItems,net_cents:net,vat_cents:vat,gross_cents:gross,deposit_cents:deposit,terms:txt(terms,8000),notes:txt(m.quoteData.notes,4000)};
 }
 export function offerState(o,date){if(o.status!=='inviata')return o.status;if(o.job_exists)return 'superata';if(o.current_revision!==o.revision)return 'superata';if(o.expires_on<date)return 'scaduta';return 'inviata'}
@@ -39,6 +39,10 @@ export async function offers(db,u,path,method,x){
  const result=await db.batch(statements);if(!result[1].meta.changes)return bad('Preventivo modificato o già accettato: ricarica',409);
  return out({id,token,expires_on:x.expires_on});
  }
+ const detail=path.match(/^offers\/([\w-]+)$/);
+ if(detail&&method==='GET'){const row=await q('SELECT id,quote_id,revision,public_snapshot,expires_on,status,deposit_cents,created_at,responded_at,responded_name,decline_reason,job_id FROM vs_offers WHERE tenant_id=? AND id=?',t,detail[1]).first();if(!row)return bad('Offerta non trovata',404);const {public_snapshot,...item}=row;return out({item:{...item,snapshot:decode(public_snapshot)}})}
+ const revisions=path.match(/^offers\/revisions\/([\w-]+)$/);
+ if(revisions&&method==='GET'){const p=await q('SELECT id,title,status,revision,model,quote,updated_at FROM projects WHERE tenant_id=? AND id=?',t,revisions[1]).first();if(!p||decode(p.model)?.type!=='glass_quote')return bad('Preventivo non trovato',404);const old=await rows('SELECT revision,model,quote,created_at FROM project_revisions WHERE tenant_id=? AND project_id=? ORDER BY revision DESC',t,p.id);return out({items:[{revision:p.revision,model:decode(p.model),quote:decode(p.quote),date:p.updated_at,current:true},...old.map(r=>({revision:r.revision,model:decode(r.model),quote:decode(r.quote),date:r.created_at,current:false}))].map(r=>({revision:r.revision,date:r.date,current:r.current,title:txt(r.model?.quoteData?.title||p.title),items:r.model?.quoteData?.items?.length||0,total:r.quote?.total||0}))})}
  const revoke=path.match(/^offers\/([\w-]+)\/revoke$/);
  if(revoke&&method==='POST'){const r=await q("UPDATE vs_offers SET status='revocata' WHERE tenant_id=? AND id=? AND status='inviata'",t,revoke[1]).run();return r.meta.changes?out({ok:true}):bad('Offerta non revocabile',409)}
  if(path==='offers/duplicate'&&method==='POST'){
@@ -58,6 +62,7 @@ export async function publicOffer(req,env,initBusiness,initCrm){
  if(!o||o.tenant_status==='blocked')return bad('Offerta non disponibile',404);
  const state=offerState(o,today()),snap=decode(o.public_snapshot);if(!snap)return bad('Offerta non disponibile',404);
  const active=o.tenant_status==='active'&&(!o.ends_at||o.ends_at.slice(0,10)>=today())&&(o.plan_id==='enterprise'||decode(o.features)?.enterprise===true)&&o.enabled!==0;
+ if(['revocata','superata'].includes(state))return bad('Link revocato o sostituito: chiedi una nuova offerta alla vetreria',410);
  if(x.action==='view')return out({state,snapshot:snap,expires_on:o.expires_on,canRespond:state==='inviata'&&active});
  if(!active||state!=='inviata')return bad('Offerta non più accettabile o rifiutabile',409);
  const name=txt(x.name,160);if(!name||x.confirm!==true)return bad('Nome e conferma obbligatori');
