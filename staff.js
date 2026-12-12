@@ -11,7 +11,7 @@ export function allowed(role,path,method){
  if(role==='tecnico')return /^(projects|technical-accessories|catalogue)(\/|$)/.test(p)&&method!=='DELETE'&&(!p.startsWith('catalogue')||read(method))||p==='clients'&&read(method)||/^business\/(operations|agenda)(\/|$)/.test(p)&&read(method);
  if(role==='produzione')return /^business\/operations(?:\/[\w-]+)?$/.test(p)&&['GET','PATCH'].includes(method)||p==='business/agenda'&&read(method);
  if(role==='magazzino')return /^business\/(stock|suppliers|purchases)(\/|$)/.test(p)||p==='business/jobs'&&read(method)||p==='projects'&&read(method);
- if(role==='amministrazione')return /^business\/(documents|receipts|supplier-bills|supplier-payments|client-tax|fiscal-profile|analytics)(\/|$)/.test(p)||/^business\/(jobs|suppliers|purchases)(\/|$)/.test(p)&&read(method)||p==='clients'&&read(method)||p==='projects'&&read(method);
+ if(role==='amministrazione')return /^business\/(documents|receipts|job-payments|supplier-bills|supplier-payments|client-tax|fiscal-profile|analytics)(\/|$)/.test(p)||/^business\/(jobs|suppliers|purchases)(\/|$)/.test(p)&&read(method)||p==='clients'&&read(method)||p==='projects'&&read(method);
  return false;
 }
 const schema=["CREATE TABLE IF NOT EXISTS vs_staff(user_id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('commerciale','tecnico','produzione','magazzino','amministrazione')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)","CREATE INDEX IF NOT EXISTS vs_staff_tenant ON vs_staff(tenant_id)"];
