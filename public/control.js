@@ -1,7 +1,7 @@
 /* Phase 4: actual company dashboard, staff and activity. */
 const A4={from:'',to:'',data:null,staff:[],busy:false};
 const a4Roles=['commerciale','tecnico','produzione','magazzino','amministrazione'];
-const a4Views={commerciale:['home','agenda','clients','clientDetail','crmPipeline','crmTasks','quotesArchive','glassQuote','jobs'],tecnico:['home','designer','cad','projects','technical'],produzione:['home','production','agenda'],magazzino:['home','stock','stockMoves','stockReservations','suppliers','purchases'],amministrazione:['home','statistics','documents','fiscalProfile','due','receipts','supplierBills','supplierPayments']};
+const a4Views={commerciale:['home','agenda','clients','clientDetail','quotesArchive','glassQuote','jobs'],tecnico:['home','designer','cad','projects','technical'],produzione:['home','production','agenda'],magazzino:['home','stock','stockMoves','stockReservations','suppliers','purchases'],amministrazione:['home','statistics','documents','fiscalProfile','due','receipts','supplierBills','supplierPayments']};
 function a4Can(v){if(S.me.role==='superadmin')return true;const r=S.me.staffRole;const roleOk=r==='titolare'||(a4Views[r]||[]).includes(v)||v==='myAccount';if(!roleOk)return false;if(S.me.capabilities?.enterprise===false&&['cad','technical','staff'].includes(v))return false;return true}
 const a4Money=x=>bMoney(x||0);
 const a4Pct=x=>x===null?'—':Number(x||0).toLocaleString('it-IT',{maximumFractionDigits:1})+'%';
