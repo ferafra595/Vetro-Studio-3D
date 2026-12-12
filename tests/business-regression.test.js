@@ -17,7 +17,7 @@ test('employee permissions deny sensitive endpoints',()=>{
 });
 test('subscription expiration and downgrade',()=>{
  const p=planPolicy('professional'),e=planPolicy('enterprise');
- for(const route of ['jobs','stock/moves','documents','staff','costs']){
+ for(const route of ['stock/moves','documents','staff','costs']){
   assert.equal(planAllows(p,'/api/business/'+route,'POST'),false);
   assert.equal(planAllows(e,'/api/business/'+route,'POST'),true);
   assert.equal(planAllows(p,'/api/business/'+route,'GET'),true);
@@ -45,3 +45,5 @@ test('ordinary invoice XML escapes text and rejects mismatched VAT',()=>{
 import {dealSummary} from '../crm.js';
 test('CRM weighted forecast excludes won and lost opportunities',()=>{const d=dealSummary([{stage:'richiesta',estimated_cents:10000,probability:20},{stage:'trattativa',estimated_cents:20000,probability:50},{stage:'vinta',estimated_cents:50000,probability:100},{stage:'persa',estimated_cents:100000,probability:0}]);assert.deepEqual(d,{open:2,value:30000,weighted:12000,won:1,lost:1});});
 test('CRM roles deny production and allow commercial staff',()=>{assert.equal(allowed('commerciale','/api/business/crm/deals','POST'),true);assert.equal(allowed('produzione','/api/business/crm/deals','GET'),false);assert.equal(allowed('magazzino','/api/business/crm/clients/x','GET'),false);});
+
+test('basic commercial lifecycle is enabled on Professional',()=>{const p=planPolicy('professional');assert.equal(planAllows(p,'/api/business/offers','POST'),true);assert.equal(planAllows(p,'/api/business/jobs','POST'),true);assert.equal(planAllows(p,'/api/business/jobs/x','PATCH'),true);assert.equal(planAllows(p,'/api/business/operations','POST'),false)});
