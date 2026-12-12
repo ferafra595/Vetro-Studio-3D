@@ -79,11 +79,11 @@ test('revision changes, replacement, revocation, expiry and decline block stale 
   assert.equal((await pub('f'.repeat(64),'view')).status,404);
  }finally{db.sqlite.close()}
 });
-test('public acceptance honors tenant subscription changes',async()=>{
+test('public acceptance honors suspended accounts and both commercial plans',async()=>{
  const {db,call,publish,pub}=await fixture();
  try{const a=await publish();assert.equal(a.status,200);
  await db.prepare("UPDATE tenants SET status='paused' WHERE id='ta'").run();assert.equal((await pub(a.data.token,'view')).data.canRespond,false);assert.equal((await pub(a.data.token,'accept',{name:'A',confirm:true})).status,409);
- await db.prepare("UPDATE tenants SET status='active',plan_id='professional' WHERE id='ta'").run();assert.equal((await pub(a.data.token,'accept',{name:'A',confirm:true})).status,409);assert.equal((await publish()).status,403);
+ await db.prepare("UPDATE tenants SET status='active',plan_id='professional' WHERE id='ta'").run();assert.equal((await pub(a.data.token,'view')).data.canRespond,true);
  assert.equal((await call('/api/business/offers/duplicate','POST',{quote_id:'qa'})).status,200);
  await db.prepare("UPDATE tenants SET plan_id='enterprise' WHERE id='ta'").run();assert.equal((await call('/api/business/offers/'+a.data.id+'/revoke','POST',{})).status,200);
  const manual=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(manual.status,200,JSON.stringify(manual.data));assert.equal((await db.prepare('SELECT COUNT(*) n FROM vs_jobs').first()).n,1);
@@ -95,3 +95,5 @@ test('offer snapshot refuses inconsistent totals and deposits',()=>{
  assert.throws(()=>offerSnapshot({...p,quote:JSON.stringify({net:1000,vat:220,total:1230})},c,company,'Termini',0));
  assert.equal(offerState({status:'inviata',current_revision:2,revision:1,expires_on:today(20)},today()),'superata');
 });
+
+test('saved 3D project can be previewed, shared and converted to a linked production job',async()=>{const {db,call,publish,pub}=await fixture();try{await db.prepare("UPDATE tenants SET plan_id='professional' WHERE id='ta'").run();await db.prepare("UPDATE projects SET model=?,quote=? WHERE id='qa'").bind(JSON.stringify({type:'doccia',objects:[{id:'p1',kind:'glass',name:'Walk-in',w:900,h:2000,d:10}],glass:'clear',thickness:10}),JSON.stringify({net:500.01,tax:110.0022,total:610.0122,commercialPreview:'data:image/jpeg;base64,AAAA'})).run();const preview=await call('/api/business/offers/preview/qa');assert.equal(preview.status,200,JSON.stringify(preview.data));assert.equal(preview.data.snapshot.source,'progetto3d');assert.equal(preview.data.snapshot.gross_cents,61001);const a=await publish();assert.equal(a.status,200,JSON.stringify(a.data));assert.equal((await pub(a.data.token,'accept',{name:'Cliente A',confirm:true})).status,200);const j=await db.prepare("SELECT * FROM vs_jobs WHERE quote_id='qa'").first();assert.equal(j.project_id,'qa');assert.equal(j.status,'produzione');assert.equal((await call('/api/business/jobs/'+j.id,'PATCH',{status:'pronta'})).status,200);assert.equal((await call('/api/business/jobs/'+j.id,'PATCH',{status:'completata'})).status,200);}finally{db.sqlite.close()}});
