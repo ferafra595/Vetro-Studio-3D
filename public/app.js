@@ -56,11 +56,11 @@ async function saveCurrent(){
  savesInProgress.add(p);
  try{
   if(!p.title?.trim())throw Error('Inserisci nome progetto');
-  const body={title:p.title,client_id:p.client_id||null,status:p.status,model:p.model,quote:calc()};
+  const pricing=calc();const preview=S.view==='designer'?window.VS?.commercialPreview?.():null;const body={title:p.title,client_id:p.client_id||null,status:p.status,model:p.model,quote:{...pricing,...(preview?{commercialPreview:preview}:{})}};
   const signature=JSON.stringify([p.title,p.client_id,p.status,p.model]);
   window.VS?.saveState('saving');
   const r=p.id?await api('/projects/'+p.id,'PATCH',body):await api('/projects','POST',body);
-  p.id=r.id||p.id;
+  p.id=r.id||p.id;p.quote=body.quote;
   p.revision=Number.isInteger(r.revision)?r.revision:(p.revision||0)+1;
   if(S.current===p)window.VS?.saveState('saved',signature);
   toast('Progetto salvato nel database');
