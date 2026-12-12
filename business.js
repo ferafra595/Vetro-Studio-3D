@@ -35,14 +35,14 @@ export async function business(req,env,u){
  if(/^(documents|receipts|fiscal-profile)(\/|$)/.test(path))return finance(db,t,path,method,x);
  if(path==='jobs'&&method==='GET')return response({items:await rows('SELECT j.*,c.name client_name,COALESCE((SELECT SUM(k.amount_cents) FROM vs_job_costs k WHERE k.tenant_id=j.tenant_id AND k.job_id=j.id),0) cost_cents FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY j.created_at DESC',t)});
  if(path==='jobs'&&method==='POST'){
-  const p=await project(txt(x.quote_id));if(!p||decode(p.model)?.type!=='glass_quote'||!p.client_id)return error('Preventivo valido con cliente obbligatorio');
+  const p=await project(txt(x.quote_id));if(!p||!decode(p.model)||!p.client_id)return error('Preventivo valido con cliente obbligatorio');
   const customer=await query('SELECT id FROM clients WHERE tenant_id=? AND id=?',t,p.client_id).first();if(!customer)return error('Cliente non trovato');
   const q=decode(p.quote),net=cents(q?.net),gross=cents(q?.total);if(net===null||gross===null||gross<net)return error('Importi preventivo non validi');
   await offersReady(db);
   const existingOffer=await query("SELECT id FROM vs_offers WHERE tenant_id=? AND quote_id=? AND revision=? AND status='inviata' AND expires_on>=?",t,p.id,p.revision,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})).first();
   if(existingOffer)return error('Esiste un’offerta digitale attiva: attendi il cliente o revoca il link prima della conferma manuale',409);
   const key=id();
-  await db.batch([query("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,title,quote_revision,quote_snapshot,net_cents,gross_cents) SELECT ?,tenant_id,client_id,id,title,revision,?,?,? FROM projects WHERE tenant_id=? AND id=? AND revision=? AND NOT EXISTS(SELECT 1 FROM vs_offers o WHERE o.tenant_id=projects.tenant_id AND o.quote_id=projects.id AND o.revision=projects.revision AND o.status='inviata' AND o.expires_on>=?) ON CONFLICT(tenant_id,quote_id) DO NOTHING",key,JSON.stringify({model:decode(p.model),quote:q}),net,gross,t,p.id,p.revision,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})),query("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND quote_id=?)",t,p.id,t,p.id)]);
+  await db.batch([query("INSERT INTO vs_jobs(id,tenant_id,client_id,quote_id,project_id,title,quote_revision,quote_snapshot,net_cents,gross_cents,status) SELECT ?,tenant_id,client_id,id,CASE WHEN json_extract(model,'$.type')='glass_quote' THEN NULL ELSE id END,title,revision,?,?,?,'produzione' FROM projects WHERE tenant_id=? AND id=? AND revision=? AND NOT EXISTS(SELECT 1 FROM vs_offers o WHERE o.tenant_id=projects.tenant_id AND o.quote_id=projects.id AND o.revision=projects.revision AND o.status='inviata' AND o.expires_on>=?) ON CONFLICT(tenant_id,quote_id) DO NOTHING",key,JSON.stringify({model:decode(p.model),quote:q}),net,gross,t,p.id,p.revision,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})),query("UPDATE projects SET status='accettato' WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND quote_id=?)",t,p.id,t,p.id)]);
   const saved=await query('SELECT id,status FROM vs_jobs WHERE tenant_id=? AND quote_id=?',t,p.id).first();if(saved&&saved.status!=='annullata'){await crmReady(db);await query("UPDATE vs_crm_deals SET stage='vinta',probability=100,estimated_cents=?,loss_reason='',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND quote_id=?",net,t,p.id).run()}return saved?response({ok:true,id:saved.id}):error('Preventivo modificato: riprova',409);
  }
  const jm=path.match(/^jobs\/([\w-]+)$/);
@@ -52,7 +52,7 @@ export async function business(req,env,u){
    const status=x.status??j.status,allowed=['confermata','progettazione','produzione','pronta','montaggio','completata','annullata'];if(!allowed.includes(status))return error('Stato non valido');
    const due=x.due_date===undefined?j.due_date:x.due_date||null;if(due&&!day(due))return error('Data non valida');
    const pid=x.project_id===undefined?j.project_id:x.project_id||null; if(pid){const p=await project(pid);if(!p||p.client_id!==j.client_id||decode(p.model)?.type==='glass_quote')return error('Seleziona un progetto tecnico dello stesso cliente')}
-   if(['pronta','montaggio','completata'].includes(status)){
+   if(['pronta','montaggio','completata'].includes(status)&&u.capabilities?.enterprise!==false&&pid){
     const p=pid&&await project(pid);if(!p)return error('Progetto tecnico obbligatorio');
     const panels=decode(p.model)?.objects?.filter(o=>['glass','mirror'].includes(o.kind))||[];
     const ops=await rows('SELECT panel_id,status,operation FROM vs_job_operations WHERE tenant_id=? AND job_id=? AND revision=?',t,j.id,p.revision);
