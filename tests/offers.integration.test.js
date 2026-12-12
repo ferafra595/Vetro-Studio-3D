@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import worker from '../worker.js';
+import {offerSnapshot,offerState} from '../offers.js';
+import {ensure} from '../business.js';
+import {crmReady} from '../crm.js';
+
+// SQLite-backed D1 contract adapter. No network, credentials or production writes.
+class D1 {
+ constructor(){this.sqlite=new DatabaseSync(':memory:')}
+ prepare(sql){const db=this;return new Statement(db,sql)}
+ async batch(list){this.sqlite.exec('BEGIN');try{const results=list.map(s=>s.execute());this.sqlite.exec('COMMIT');return results}catch(e){this.sqlite.exec('ROLLBACK');throw e}}
+}
+class Statement{
+ constructor(db,sql,args=[]){this.db=db;this.sql=sql;this.args=args}
+ bind(...args){return new Statement(this.db,this.sql,args)}
+ async first(){return this.db.sqlite.prepare(this.sql).get(...this.args)||null}
+ async all(){return {results:this.db.sqlite.prepare(this.sql).all(...this.args)}}
+ async run(){return this.execute()}
+ execute(){const s=this.db.sqlite.prepare(this.sql);if(/^\s*(SELECT|PRAGMA|WITH)\b/i.test(this.sql)||/\bRETURNING\b/i.test(this.sql)){const results=s.all(...this.args);return {results,meta:{changes:results.length}}}const r=s.run(...this.args);return {results:[],meta:{changes:Number(r.changes)}}}
+}
+const today=(offset=0)=>new Date(Date.now()+offset*86400000).toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'});
+const hash=async s=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).toString('hex');
+const model=JSON.stringify({type:'glass_quote',quoteData:{title:'Vetrata',status:'bozza',notes:'Condizioni commerciali di prova',items:[{description:'Vetro su misura',system:'lastra',glass:'temperato',finish:'trasparente',width:1000,height:2000,thickness:10,qty:2,panels:1,priceSnapshot:{secret:'private-cost'},manual:500}]}});
+const quote=JSON.stringify({net:1000,vat:220,total:1220,markup:123,goods:800});
+async function fixture(){
+ const db=new D1();db.sqlite.exec(readFileSync(new URL('../schema.sql',import.meta.url),'utf8'));
+ db.sqlite.exec("INSERT INTO plans(id,name,monthly,enabled,features) VALUES('enterprise','Enterprise',149,1,'{}'); INSERT INTO tenants(id,name,status,plan_id) VALUES('ta','Vetreria A','active','enterprise'),('tb','Vetreria B','active','enterprise'); INSERT INTO users(id,tenant_id,email,password_salt,password_hash,role) VALUES('ua','ta','a@example.test','s','h','tenant'),('ub','tb','b@example.test','s','h','tenant'); INSERT INTO clients(id,tenant_id,name) VALUES('ca','ta','Cliente A'),('cb','tb','Cliente B');");
+ for(const [id,t,c] of [['qa','ta','ca'],['qb','tb','cb']])await db.prepare("INSERT INTO projects(id,tenant_id,client_id,title,status,model,quote) VALUES(?,?,?,'Vetrata','bozza',?,?)").bind(id,t,c,model,quote).run();
+ for(const [id,token] of [['ua','session-a'],['ub','session-b']])await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash(token),id,new Date(Date.now()+86400000).toISOString()).run();
+ await ensure(db);await crmReady(db);
+ const env={DB:db};
+ const call=async(path,method='GET',body,token='session-a')=>{const headers={'content-type':'application/json'};if(token)headers.cookie='vs_session='+token;const res=await worker.fetch(new Request('https://vetrostudio.test'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),env);return {status:res.status,data:await res.json()}};
+ const publish=(extras={},token='session-a')=>call('/api/business/offers','POST',{quote_id:'qa',expires_on:today(30),deposit:300,terms:'Acconto prima della produzione; saldo alla consegna.',...extras},token);
+ const pub=(token,action,extra={})=>call('/api/public/offer','POST',{token,action,...extra},null);
+ return {db,call,publish,pub};
+}
+test('offer lifecycle: hashed link, sanitized snapshot, tenant isolation, acceptance creates one job and wins CRM deal',async()=>{
+ const {db,call,publish,pub}=await fixture();
+ try{
+  const deal=await call('/api/business/crm/deals','POST',{client_id:'ca',title:'Vetrata',stage:'trattativa',estimated_cents:100000,probability:70,quote_id:'qa'});assert.equal(deal.status,200,JSON.stringify(deal.data));
+  const offer=await publish();assert.equal(offer.status,200,JSON.stringify(offer.data));const {id,token}=offer.data;
+  assert.match(token,/^[a-f0-9]{64}$/);const saved=await db.prepare('SELECT * FROM vs_offers WHERE id=?').bind(id).first();assert.equal(saved.token_hash,await hash(token));assert.notEqual(saved.token_hash,token);
+  const list=await call('/api/business/offers');assert.equal(list.status,200);assert.equal(list.data.items.length,1);assert.equal(list.data.items[0].state,'inviata');assert.equal(JSON.stringify(list.data).includes(token),false);
+  assert.equal((await call('/api/business/offers/'+id,'GET',undefined,'session-b')).status,404);
+  assert.equal((await publish({},'session-b')).status,400);
+  const view=await pub(token,'view');assert.equal(view.status,200,JSON.stringify(view.data));assert.equal(view.data.snapshot.gross_cents,122000);assert.equal(view.data.snapshot.deposit_cents,30000);assert.equal(view.data.canRespond,true);assert.equal(JSON.stringify(view.data).includes('private-cost'),false);assert.equal(JSON.stringify(view.data).includes('markup'),false);
+  assert.equal((await call('/api/business/jobs','POST',{quote_id:'qa'})).status,409);
+  assert.equal((await pub(token,'accept',{name:'Cliente A',confirm:false})).status,400);
+  const attempts=await Promise.all([pub(token,'accept',{name:'Cliente A',confirm:true}),pub(token,'accept',{name:'Cliente A',confirm:true})]);
+  assert.equal(attempts.filter(a=>a.status===200).length,1,JSON.stringify(attempts));assert.equal(attempts.filter(a=>a.status===409).length,1);
+  const job=await db.prepare('SELECT * FROM vs_jobs WHERE tenant_id=? AND quote_id=?').bind('ta','qa').first();assert.ok(job);assert.equal(job.gross_cents,122000);assert.equal(job.quote_revision,1);
+  assert.equal((await db.prepare('SELECT stage FROM vs_crm_deals WHERE id=?').bind(deal.data.id).first()).stage,'vinta');
+  assert.equal((await db.prepare('SELECT status FROM projects WHERE id=?').bind('qa').first()).status,'accettato');
+  assert.equal((await pub(token,'view')).data.state,'accettata');
+  const detail=await call('/api/business/jobs/'+job.id);assert.equal(detail.status,200);assert.equal(detail.data.offer.deposit_cents,30000);
+  assert.equal((await call('/api/projects/qa','PATCH',{title:'Modifica non consentita',expected_revision:1})).status,409);
+  const again=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(again.status,200);assert.equal(again.data.id,job.id);
+  const duplicate=await call('/api/business/offers/duplicate','POST',{quote_id:'qa',title:'Variante'});assert.equal(duplicate.status,200);assert.notEqual(duplicate.data.id,'qa');assert.equal((await db.prepare('SELECT status FROM projects WHERE id=?').bind(duplicate.data.id).first()).status,'bozza');
+  const exportResult=await call('/api/export');assert.equal(exportResult.status,200,JSON.stringify(exportResult.data));assert.equal(exportResult.data.data.vs_offers[0].id,id);assert.equal('token_hash' in exportResult.data.data.vs_offers[0],false);
+ }finally{db.sqlite.close()}
+});
+test('revision changes, replacement, revocation, expiry and decline block stale acceptance',async()=>{
+ const {db,call,publish,pub}=await fixture();
+ try{
+  assert.equal((await publish({deposit:2000})).status,400);
+  const a=await publish();assert.equal(a.status,200,JSON.stringify(a.data));
+  const update=await call('/api/projects/qa','PATCH',{title:'Revisione 2',expected_revision:1});assert.equal(update.status,200,JSON.stringify(update.data));assert.equal(update.data.revision,2);
+  assert.equal((await call('/api/projects/qa','PATCH',{title:'Revisione obsoleta',expected_revision:1})).status,409);
+  assert.equal((await pub(a.data.token,'view')).status,410);
+  const revisions=await call('/api/business/offers/revisions/qa');assert.equal(revisions.status,200);assert.deepEqual(revisions.data.items.map(x=>x.revision),[2,1]);
+  const b=await publish();assert.equal(b.status,200,JSON.stringify(b.data));assert.equal((await pub(a.data.token,'accept',{name:'A',confirm:true})).status,410);
+  assert.equal((await call('/api/business/offers/'+b.data.id+'/revoke','POST',{})).status,200);
+  assert.equal((await pub(b.data.token,'view')).status,410);
+  const c=await publish();assert.equal(c.status,200);await db.prepare('UPDATE vs_offers SET expires_on=? WHERE id=?').bind(today(-1),c.data.id).run();const v=await pub(c.data.token,'view');assert.equal(v.data.state,'scaduta');assert.equal(v.data.canRespond,false);assert.equal((await pub(c.data.token,'accept',{name:'A',confirm:true})).status,409);
+  const d=await publish();assert.equal(d.status,200);assert.equal((await pub(d.data.token,'decline',{name:'A',confirm:true,reason:'Non interessato'})).status,200);assert.equal((await pub(d.data.token,'accept',{name:'A',confirm:true})).status,409);assert.equal((await db.prepare('SELECT COUNT(*) n FROM vs_jobs').first()).n,0);
+  assert.equal((await pub('f'.repeat(64),'view')).status,404);
+ }finally{db.sqlite.close()}
+});
+test('public acceptance honors tenant subscription changes',async()=>{
+ const {db,call,publish,pub}=await fixture();
+ try{const a=await publish();assert.equal(a.status,200);
+ await db.prepare("UPDATE tenants SET status='paused' WHERE id='ta'").run();assert.equal((await pub(a.data.token,'view')).data.canRespond,false);assert.equal((await pub(a.data.token,'accept',{name:'A',confirm:true})).status,409);
+ await db.prepare("UPDATE tenants SET status='active',plan_id='professional' WHERE id='ta'").run();assert.equal((await pub(a.data.token,'accept',{name:'A',confirm:true})).status,409);assert.equal((await publish()).status,403);
+ assert.equal((await call('/api/business/offers/duplicate','POST',{quote_id:'qa'})).status,200);
+ await db.prepare("UPDATE tenants SET plan_id='enterprise' WHERE id='ta'").run();assert.equal((await call('/api/business/offers/'+a.data.id+'/revoke','POST',{})).status,200);
+ const manual=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(manual.status,200,JSON.stringify(manual.data));assert.equal((await db.prepare('SELECT COUNT(*) n FROM vs_jobs').first()).n,1);
+ }finally{db.sqlite.close()}
+});
+test('offer snapshot refuses inconsistent totals and deposits',()=>{
+ const p={model,quote,revision:1,title:'Vetrata'};const c={name:'Cliente'},company={name:'Vetreria'};
+ assert.throws(()=>offerSnapshot(p,c,company,'Termini',122001));
+ assert.throws(()=>offerSnapshot({...p,quote:JSON.stringify({net:1000,vat:220,total:1230})},c,company,'Termini',0));
+ assert.equal(offerState({status:'inviata',current_revision:2,revision:1,expires_on:today(20)},today()),'superata');
+});
