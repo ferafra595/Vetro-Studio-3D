@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS vs_offers(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,quote_id TEXT NOT NULL,client_id TEXT NOT NULL,revision INTEGER NOT NULL,token_hash TEXT NOT NULL UNIQUE,public_snapshot TEXT NOT NULL,expires_on TEXT NOT NULL,deposit_cents INTEGER NOT NULL CHECK(deposit_cents>=0),terms TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'inviata' CHECK(status IN ('inviata','revocata','accettata','rifiutata')),created_by TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,responded_at TEXT,responded_name TEXT,job_id TEXT,decline_reason TEXT);
+CREATE INDEX IF NOT EXISTS vs_offers_quote ON vs_offers(tenant_id,quote_id,created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS vs_offers_active ON vs_offers(tenant_id,quote_id) WHERE status='inviata';
