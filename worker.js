@@ -56,9 +56,9 @@ if(p==='/api/public/offer')return publicOffer(req,env,ensureOfferBusiness,ensure
 const u=await auth(req,env);if(!u)return fail(401,'Sessione non valida. Effettua l’accesso.');
 if(u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}))&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Account in sola lettura: abbonamento sospeso');
 if(u.role==='tenant'){
- const plan=await env.DB.prepare('SELECT features,enabled FROM plans WHERE id=?').bind(u.plan_id||'professional').first();
+ const plan=await env.DB.prepare('SELECT name,features,enabled FROM plans WHERE id=?').bind(u.plan_id||'professional').first();
  let features={};try{features=JSON.parse(plan?.features||'{}')}catch{}
- u.capabilities=planPolicy(u.plan_id,features);
+ u.capabilities=planPolicy(u.plan_id,features);u.plan_name=plan?.name||null;
  if(!planAllows(u.capabilities,p,method))return fail(403,'Funzionalità riservata al piano Enterprise');
  if(plan&& !plan.enabled && !['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Piano disabilitato: accesso in sola lettura');
  u.staff_role=await staffRole(env.DB,u);
@@ -182,7 +182,7 @@ if(p.startsWith('/api/technical-accessories')){
  }
  return fail(405,'Metodo non supportato');
 }
-if(p==='/api/me')return json({id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,capabilities:u.capabilities||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,tenantStatus:u.tenant_status,endsAt:u.ends_at});
+if(p==='/api/me')return json({id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,capabilities:u.capabilities||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,planName:u.plan_name||null,tenantStatus:u.tenant_status,endsAt:u.ends_at});
 if(p==='/api/logout'&&method==='POST'){const token=req.headers.get('cookie')?.match(/vs_session=([^;]+)/)?.[1];if(token)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(token)).run();return json({ok:true},200,{'set-cookie':'vs_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'})}
 if(p==='/api/account/password'&&method==='POST'){if(u.role==='superadmin')return fail(403,'Modifica le credenziali SUPER ADMIN dai segreti Cloudflare');const x=await parse(req);if(typeof x.current!=='string'||typeof x.next!=='string'||x.next.length<12||x.next.length>128)return fail(400,'Password nuova di 12–128 caratteri obbligatoria');const row=await env.DB.prepare('SELECT password_salt,password_hash FROM users WHERE id=?').bind(u.id).first();if(!await safeEqual(await passhash(x.current,row.password_salt),row.password_hash))return fail(403,'Password attuale errata');const [salt,hash]=await setPass(x.next);await env.DB.batch([env.DB.prepare('UPDATE users SET password_salt=?,password_hash=? WHERE id=?').bind(salt,hash,u.id),env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(u.id,await sha(req.headers.get('cookie')?.match(/(?:^|;\s*)vs_session=([^;]+)/)?.[1]||''))]);await audit(env,u,'password.changed');return json({ok:true})}
 if(p==='/api/signup-requests'&&u.role==='superadmin'&&method==='GET')return json({items:(await env.DB.prepare('SELECT * FROM signup_requests ORDER BY created_at DESC LIMIT 300').all()).results});
