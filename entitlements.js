@@ -5,7 +5,9 @@ export function planPolicy(planId,features={}){
 }
 export function planAllows(policy,path,method){
  if(policy.enterprise)return true;
- if(path==='/api/business/offers/duplicate'&&method==='POST')return true;
+ if(/^\/api\/business\/offers(?:\/|$)/.test(path)&&method==='POST')return true;
+ if(path==='/api/business/jobs'&&method==='POST')return true;
+ if(/^\/api\/business\/jobs\/[\w-]+$/.test(path)&&method==='PATCH')return true;
  const read=method==='GET'||method==='HEAD';
  if(read)return true;
  if(/^\/api\/(export-dwg|technical-accessories)(\/|$)/.test(path))return false;
