@@ -42,7 +42,7 @@ export async function finance(db,t,path,method,x){
  const prev=await get('vs_job_payments',key);if(prev)return prev.job_id===j.id&&prev.amount_cents===amount&&prev.paid_on===x.paid_on&&prev.method===x.method?out({ok:true,id:key}):bad('Operazione già utilizzata',409);
  await q('INSERT INTO vs_job_payments(id,tenant_id,job_id,amount_cents,paid_on,method,notes) VALUES(?,?,?,?,?,?,?)',key,t,j.id,amount,x.paid_on,x.method,txt(x.notes,1000)).run();return out({ok:true,id:key});
  }
- if(method==='POST'&&jm[2]){const p=await get('vs_job_payments',jm[2]),d=await get('vs_documents',x.document_id),amount=money(x.amount);if(!p||p.job_id!==j.id||!d||d.job_id!==j.id||!amount)return bad('Pagamento, documento o importo non valido');const prev=await q('SELECT amount_cents FROM vs_payment_allocations WHERE tenant_id=? AND payment_id=? AND document_id=?',t,p.id,d.id).first();if(prev)return prev.amount_cents===amount?out({ok:true}):bad('Pagamento già associato a questo documento',409);await q('INSERT INTO vs_payment_allocations(payment_id,tenant_id,document_id,amount_cents) VALUES(?,?,?,?)',p.id,t,d.id,amount).run();return out({ok:true});}
+ if(method==='POST'&&jm[2]){const p=await get('vs_job_payments',jm[2]);if(p&&await q('SELECT 1 FROM vs_document_jobs WHERE tenant_id=? AND job_id=?',t,p.job_id).first())return bad('Pagamento già attribuito a fattura cumulativa',409);const d=await get('vs_documents',x.document_id),amount=money(x.amount);if(!p||p.job_id!==j.id||!d||d.job_id!==j.id||!amount)return bad('Pagamento, documento o importo non valido');const prev=await q('SELECT amount_cents FROM vs_payment_allocations WHERE tenant_id=? AND payment_id=? AND document_id=?',t,p.id,d.id).first();if(prev)return prev.amount_cents===amount?out({ok:true}):bad('Pagamento già associato a questo documento',409);await q('INSERT INTO vs_payment_allocations(payment_id,tenant_id,document_id,amount_cents) VALUES(?,?,?,?)',p.id,t,d.id,amount).run();return out({ok:true});}
  }
  if(path==='job-payments/group-invoice'&&method==='POST'){
  const ids=x.job_ids,client=txt(x.client_id,128);if(!Array.isArray(ids)||ids.length<2||ids.length>12||new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&/^[\w-]+$/.test(id)))return bad('Seleziona da 2 a 12 commesse');
@@ -119,7 +119,7 @@ export async function finance(db,t,path,method,x){
  try{await q('INSERT INTO vs_fiscal_xml(tenant_id,document_id,year,number,progressive,filename,xml) VALUES(?,?,?,?,?,?,?)',t,d.id,d.year,number,progressive,filename,xml).run()}catch(e){if(/UNIQUE/.test(e.message))return bad('Numero fiscale o progressivo file già utilizzato. Riapri il documento o scegli un identificativo libero.',409);throw e}
  return out({filename,xml,number});
  }
- if(path==='documents'&&method==='GET')return out({items:await rows(docs+' ORDER BY d.issued_on DESC,d.created_at DESC',t)});
+ if(path==='documents'&&method==='GET'){const items=await rows(docs+' ORDER BY d.issued_on DESC,d.created_at DESC',t),links=await rows('SELECT document_id,job_id,gross_cents FROM vs_document_jobs WHERE tenant_id=?',t);return out({items:items.map(d=>({...d,job_links:links.filter(l=>l.document_id===d.id)}))})}
  if(path==='documents'&&method==='POST'){
   const j=await get('vs_jobs',x.job_id),kind=x.kind,description=txt(x.description,4000),issued=x.issued_on,due=x.due_on||null;
   if(!j||!kinds.includes(kind)||!description||!day(issued)||due&&(!day(due)||due<issued))return bad('Commessa, tipo, descrizione e date valide obbligatori');
