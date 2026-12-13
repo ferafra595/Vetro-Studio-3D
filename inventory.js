@@ -67,6 +67,12 @@ export async function inventory(db,t,path,method,x){
  }
  }
  if(path==='purchases/requests'&&method==='GET')return res({items:await rows("SELECT r.*,j.title job_title,c.name client_name FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id JOIN clients c ON c.tenant_id=j.tenant_id AND c.id=j.client_id WHERE r.tenant_id=? AND j.status!='annullata' ORDER BY r.order_on,r.description",t)});
+ if(path==='purchases/requests/bulk'&&method==='PATCH'){
+ if(x.status!=='ordinato'||!Array.isArray(x.ids)||!x.ids.length||x.ids.length>500||new Set(x.ids).size!==x.ids.length||x.ids.some(v=>typeof v!=='string'||!/^[-\w]+$/.test(v)))return bad('Selezione non valida');
+ const ids=JSON.stringify(x.ids);
+ const result=await q("WITH eligible AS MATERIALIZED (SELECT r.id FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE r.tenant_id=? AND r.id IN (SELECT value FROM json_each(?)) AND r.status='da_ordinare' AND j.status NOT IN ('completata','annullata')) UPDATE vs_material_requests SET status='ordinato' WHERE tenant_id=? AND id IN (SELECT id FROM eligible) AND (SELECT COUNT(*) FROM eligible)=? RETURNING id",t,ids,t,x.ids.length).run();
+ return (result.results?.length||result.meta.changes)===x.ids.length?res({ok:true}):bad('Selezione modificata: aggiorna la lista',409);
+ }
  const rm=path.match(/^purchases\/requests\/([\w-]+)$/);
  if(rm&&method==='PATCH'){
  const r=await get('vs_material_requests',rm[1]);if(!r)return bad('Richiesta non trovata',404);
