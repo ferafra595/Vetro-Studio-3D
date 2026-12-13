@@ -9,6 +9,7 @@ const qSEALS=[['Standard','Standard'],['Con pinna','Con pinna'],['Magnetica','Ma
 const qHANDLES=[['Inox satinato','Inox satinato'],['Nero opaco','Nero opaco'],['Cromo lucido','Cromo lucido'],['Bianco opaco','Bianco opaco'],['Grigio antracite','Grigio antracite'],['Bronzo satinato','Bronzo satinato'],['Alluminio naturale','Alluminio naturale'],['Altro / su richiesta','Altro / su richiesta']];
 const qSYSTEMS=[['materiale','Materiale / accessorio'],['lastra','Lastra su misura'],['scorrevole','Vetrata panoramica scorrevole'],['impacchettabile','Vetrata panoramica impacchettabile'],['fisso','Vetrata fissa'],['battente','Vetrata a battente'],['pieghevole','Vetrata pieghevole / a libro'],['angolare','Vetrata panoramica ad angolo']];
 const qDefaults=()=>({glass:Object.fromEntries(qGLASS.map(([k])=>[k,0])),systems:Object.fromEntries(qSYSTEMS.map(([k])=>[k,0])),finishes:Object.fromEntries(qFIN.map(([k])=>[k,0])),edge:0,hole:0,cut:0,hardware:0,labour:0,installation:0,transport:0,markup:0,discount:0,vat:22,minArea:0,energy:0});
+let qStockCatalogue=[];
 const QP={id:null,data:qDefaults(),loaded:false};
 const Q={id:null,locked:false,revision:null,savedCosts:null,client:'',clientMode:'archive',clientFree:'',clientPhone:'',clientEmail:'',title:'Nuovo preventivo vetro',reference:'',status:'bozza',items:[],labour:0,installation:0,transport:0,markup:0,discount:0,vat:22,energy:0,notes:'',current:0,edit:null};
 const qN=x=>Math.max(0,Number(String(x??'').replace(',','.'))||0),qR=x=>Math.round((x+Number.EPSILON)*100)/100;
@@ -17,7 +18,7 @@ const qE= x=>esc(String(x??''));
 const qField=(label,id,value,step='any')=>`<label class="qfield"><span>${label}</span><input id="${id}" type="number" min="0" step="${step}" value="${Number(value)||0}"></label>`;
 const qText=(label,id,value)=>`<label class="qfield"><span>${label}</span><input id="${id}" value="${qE(value)}"></label>`;
 const qSel=(label,id,value,opts)=>`<label class="qfield"><span>${label}</span><select id="${id}">${(opts.some(([k])=>String(k)===String(value))?opts:[...opts,[value,String(value)]]).map(([k,n])=>`<option value="${qE(k)}" ${String(k)===String(value)?'selected':''}>${qE(n)}</option>`).join('')}</select></label>`;
-function qNew(){return {id:crypto.randomUUID(),system:'lastra',materialCode:'',unitPrice:0,description:'Vetro su misura',width:1000,height:2000,qty:1,panels:1,direction:'destra',doorEnabled:'auto',doorSide:'auto',opening:'esterno',layout:'lineare',cornerSplit:2,cornerWidthB:1500,cornerModeA:'scorrevole',cornerModeB:'fisso',cornerDirectionA:'destra',cornerDirectionB:'destra',cornerDoor:'nessuna',glass:'temperato',thickness:10,finish:'trasparente',structure:'Nero opaco',seal:'Standard',handles:'Inox satinato',edge:0,holes:0,cut:0,hardware:0,extra:0,billable:0,manual:0,notes:''}}
+function qNew(){return {id:crypto.randomUUID(),system:'lastra',materialCode:'',stockId:'',stockKind:'',stockWidth:0,stockHeight:0,stockThickness:0,unitPrice:0,description:'Vetro su misura',width:1000,height:2000,qty:1,panels:1,direction:'destra',doorEnabled:'auto',doorSide:'auto',opening:'esterno',layout:'lineare',cornerSplit:2,cornerWidthB:1500,cornerModeA:'scorrevole',cornerModeB:'fisso',cornerDirectionA:'destra',cornerDirectionB:'destra',cornerDoor:'nessuna',glass:'temperato',thickness:10,finish:'trasparente',structure:'Nero opaco',seal:'Standard',handles:'Inox satinato',edge:0,holes:0,cut:0,hardware:0,extra:0,billable:0,manual:0,notes:''}}
 function qReset(){Object.assign(Q,{id:null,client:'',clientMode:'archive',clientFree:'',clientPhone:'',clientEmail:'',title:'Nuovo preventivo vetro',reference:'',status:'bozza',items:[],labour:QP.data.labour,installation:QP.data.installation,transport:QP.data.transport,markup:0,discount:QP.data.discount,vat:QP.data.vat,energy:QP.data.energy,notes:'',current:0,edit:null})}
 qReset();
 function qInitial(){if(!Q.items.length)Q.edit=qNew()}
@@ -45,9 +46,9 @@ function qCosts(){
 
 function qSelected(){return Q.edit||Q.items[Q.current]||qNew()}
 async function qLoadPrices(){if(QP.loaded)return;let res=await api('/catalogue');let entry=res.items.find(x=>x.kind==='__vetrostudio_quote_prices'&&x.tenant_id);if(entry){QP.id=entry.id;let m=parsed(entry.metadata,{});QP.data={...qDefaults(),...m,glass:{...qDefaults().glass,...m.glass},systems:{...qDefaults().systems,...m.systems},finishes:{...qDefaults().finishes,...m.finishes}}}QP.loaded=true}
-async function glassQuote(){await qLoadPrices();let c=await api('/clients');S.clients=c.items;qInitial();return `<div class="qscreen"><div class="qhead"><div><h2>Preventivo Vetro</h2><p class="muted">Configura le lavorazioni, visualizza prospetto e pianta e prepara il documento.</p></div><div class="actions"><button class="btn" onclick="qStartNew()">Nuovo</button><button class="btn" onclick="qOpenList()">Apri</button><button class="btn" onclick="navigate('quotePrices')">⚙ Listino prezzi</button><button class="btn primary" onclick="qSave()">Salva</button><button class="btn" onclick="qPrint()">Stampa / PDF</button></div></div><div id="qWorkspace"></div></div>`}
+async function glassQuote(){await qLoadPrices();qStockCatalogue=[];try{qStockCatalogue=(await api('/business/stock/quote-catalogue')).items||[]}catch(e){console.warn('Catalogo magazzino non disponibile',e)}let c=await api('/clients');S.clients=c.items;qInitial();return `<div class="qscreen"><div class="qhead"><div><h2>Preventivo Vetro</h2><p class="muted">Configura le lavorazioni, visualizza prospetto e pianta e prepara il documento.</p></div><div class="actions"><button class="btn" onclick="qStartNew()">Nuovo</button><button class="btn" onclick="qOpenList()">Apri</button><button class="btn" onclick="navigate('quotePrices')">⚙ Listino prezzi</button><button class="btn primary" onclick="qSave()">Salva</button><button class="btn" onclick="qPrint()">Stampa / PDF</button></div></div><div id="qWorkspace"></div></div>`}
 function qItemFields(i){
- if(i.system==='materiale')return `<div class="qgrid2">${qSel('Tipo voce','qi_system',i.system,qSYSTEMS)}${qText('Descrizione materiale','qi_description',i.description)}${qText('Codice articolo (facoltativo)','qi_materialCode',i.materialCode||'')}${qField('Quantità (pezzi)','qi_qty',i.qty,1)}${qField('Prezzo unitario netto (€)','qi_unitPrice',i.unitPrice)}${qText('Note / finitura','qi_notes',i.notes)}</div>`;
+ if(i.system==='materiale')return `<div class="qgrid2">${qSel('Tipo voce','qi_system',i.system,qSYSTEMS)}${qText('Descrizione materiale','qi_description',i.description)}${qText('Codice articolo (facoltativo)','qi_materialCode',i.materialCode||'')}${qField('Quantità (pezzi)','qi_qty',i.qty,1)}${qField('Prezzo unitario netto (€)','qi_unitPrice',i.unitPrice)}${qText('Note / finitura','qi_notes',i.notes)}<div id="qStockMatches" style="grid-column:1/-1" hidden></div><div id="qStockInfo" style="grid-column:1/-1" class="small"></div></div>`;
  const isCorner=i.system==='angolare';
  const modeOptions=[['fisso','Solo vetro fisso'],['scorrevole','Scorrevole'],['battente','Battente'],['fisso_battente','Fisso + porta battente'],['fisso_scorrevole','Fisso + porta scorrevole'],['impacchettabile','Impacchettabile']];
  const modesA=i.cornerModeA||'scorrevole',modesB=i.cornerModeB||'fisso';
@@ -93,6 +94,7 @@ function qCapture(){
  for(const k of ['title','client','clientFree','clientPhone','clientEmail','reference','labour','installation','transport','markup','discount','vat','notes','status']){const e=$('q_'+k);if(e)Q[k]=e.type==='number'?qN(e.value):(k==='clientFree'&&Q.client?(S.clients.find(c=>c.id===Q.client)?.name||e.value):e.value)}
 }
 function qBind(){
+ if(qSelected().system==='materiale')qBindStock();
  document.querySelectorAll('#qWorkspace input,#qWorkspace select').forEach(el=>{
   if(el.id==='q_clientFree'){
    el.addEventListener('input',()=>{
@@ -102,7 +104,7 @@ function qBind(){
     }else{const wasSelected=!!Q.client;Q.client='';Q.clientFree=el.value;const tel=$('q_clientPhone'),mail=$('q_clientEmail');if(wasSelected){Q.clientPhone='';Q.clientEmail='';if(tel)tel.value='';if(mail)mail.value=''}if(tel)tel.readOnly=false;if(mail)mail.readOnly=false;}
    });return;
   }
-  const fn=()=>{qCapture();if(['qi_system','qi_cornerModeA','qi_cornerModeB'].includes(el.id)){qRender();return;}qDraw();qSummary();qUpdateGlassLabel()};
+  const fn=()=>{if(qSelected().system==='materiale'&&['qi_description','qi_materialCode'].includes(el.id))return;qCapture();if(['qi_system','qi_cornerModeA','qi_cornerModeB'].includes(el.id)){qRender();return;}qDraw();qSummary();qUpdateGlassLabel()};
   el.addEventListener('input',fn);el.addEventListener('change',fn);
  });
 }
@@ -404,4 +406,23 @@ function qPrint(){
  ${Q.notes?.trim()?`<section class="notes"><h3>Note e condizioni</h3><p>${qE(Q.notes)}</p></section>`:''}
  <footer class="footer"><span>Documento commerciale indicativo. Verificare misure, materiali e condizioni prima della conferma.</span><span>${qE(businessName)}</span></footer></div></body></html>`;
  const win=window.open('','_blank');if(!win)return toast('Consenti i popup per visualizzare il preventivo');win.document.write(doc);win.document.close();
+}
+
+function qBindStock(){
+ const i=qSelected(),code=$('qi_materialCode'),name=$('qi_description'),host=$('qStockMatches'),info=$('qStockInfo');if(!code||!name||!host)return;
+ const norm=v=>String(v||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ const selected=()=>qStockCatalogue.find(s=>s.id===i.stockId);
+ const showInfo=()=>{const s=selected();info.textContent=s?('Articolo collegato · '+s.kind+' · Disponibili: '+s.available+' pz · '+(s.sale_cents==null?'Prezzo vendita non impostato: inseriscilo manualmente':'Prezzo di vendita proposto, modificabile')):'Cerca per nome o codice, anche parziale, oppure inserisci un materiale libero.'};
+ const clearLink=()=>{i.stockId='';i.stockKind='';i.stockWidth=0;i.stockHeight=0;i.stockThickness=0};
+ const show=(field)=>{
+ const previous=selected();if(previous&&(norm(code.value)!==norm(previous.sku)||norm(name.value)!==norm(previous.name)))clearLink();
+ qCapture();const term=norm(field.value);if(!term){host.hidden=true;showInfo();return}
+ const results=qStockCatalogue.filter(s=>norm(s.sku).includes(term)||norm(s.name).includes(term)).sort((a,b)=>{const rank=s=>norm(s.sku)===term||norm(s.name)===term?0:norm(s.sku).startsWith(term)||norm(s.name).startsWith(term)?1:2;return rank(a)-rank(b)||String(a.name).localeCompare(String(b.name),'it')}).slice(0,12);
+ host.replaceChildren();host.hidden=false;host.className='qstock-matches';
+ if(!results.length){const p=document.createElement('p');p.className='small';p.textContent='Nessun articolo corrispondente. Puoi continuare con un materiale libero.';host.append(p);showInfo();qDraw();return}
+ for(const s of results){const b=document.createElement('button');b.type='button';b.className='qstock-option';const title=document.createElement('strong');title.textContent=s.sku+' · '+s.name;const meta=document.createElement('span');meta.textContent=[s.material,s.width_mm&&s.height_mm?[s.width_mm,s.height_mm,s.thickness_mm].join(' × ')+' mm':'','Disponibili: '+s.available+' pz',s.sale_cents==null?'Prezzo da definire':qEuro(s.sale_cents/100)+' cad.'].filter(Boolean).join(' · ');b.append(title,meta);b.addEventListener('click',()=>{qCapture();Object.assign(i,{description:s.name,materialCode:s.sku,stockId:s.id,stockKind:s.kind,stockWidth:s.width_mm||0,stockHeight:s.height_mm||0,stockThickness:s.thickness_mm||0,notes:[s.material,s.width_mm&&s.height_mm?[s.width_mm,s.height_mm,s.thickness_mm].join(' × ')+' mm':''].filter(Boolean).join(' · '),unitPrice:s.sale_cents==null?0:s.sale_cents/100});qRender()});host.append(b)}
+ showInfo();qDraw();
+ };
+ for(const el of [name,code]){el.addEventListener('input',()=>show(el));el.addEventListener('focus',()=>show(el));el.addEventListener('keydown',e=>{if(e.key==='Escape'){host.hidden=true}if(e.key==='Enter'&&!host.hidden&&host.querySelector('button')){e.preventDefault();host.querySelector('button').click()}})}
+ showInfo();
 }
