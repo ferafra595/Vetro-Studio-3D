@@ -122,15 +122,33 @@ export async function finance(db,t,path,method,x){
  if(items[0]&&date<items[0].event_on)return bad('Data precedente alla trasmissione',409);
  const key=uid();const result=await q("INSERT INTO vs_fiscal_events(id,tenant_id,document_id,state,reference,event_on,notes) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM vs_fiscal_events WHERE tenant_id=? AND document_id=? AND state!='trasmessa') AND NOT EXISTS(SELECT 1 FROM vs_fiscal_events WHERE tenant_id=? AND document_id=? AND state=? AND reference=?)",key,t,d.id,state,ref,date,txt(x.notes,1000),t,d.id,t,d.id,state,ref).run();return result.meta.changes?out({id:key}):bad('Evento già presente o esito definitivo registrato',409);
  }}
+ const pre=path.match(/^documents\/([\w-]+)\/fiscal-check$/);
+ if(pre&&method==='GET'){
+ const d=await get('vs_documents',pre[1]);if(!d)return bad('Documento non trovato',404);
+ const seller=decode((await q('SELECT data FROM vs_fiscal_profiles WHERE tenant_id=?',t).first())?.data)||{};
+ const buyer=decode((await q('SELECT data FROM vs_client_tax WHERE tenant_id=? AND client_id=?',t,d.client_id).first())?.data)||{};
+ buyer.name=decode(d.snapshot)?.customer?.name||'';
+ const saved=await q('SELECT filename,number FROM vs_fiscal_xml WHERE tenant_id=? AND document_id=?',t,d.id).first();
+ const numbers=await rows('SELECT number FROM vs_fiscal_xml WHERE tenant_id=? AND year=?',t,d.year);
+ const used=new Set(numbers.map(n=>n.number));let seq=1;for(const n of used){const m=n.match(/^([0-9]+)\/([0-9]{4})$/);if(m&&Number(m[2])===d.year&&Number(m[1])<999999999)seq=Math.max(seq,Number(m[1])+1)}
+ while(used.has(seq+'/'+d.year))seq++;
+ const number=seq+'/'+d.year;
+ const vat=String(seller.vat||'').trim().replace(/^IT/i,'');let progressive='';
+ for(let i=0;i<8;i++){const candidate=Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'[n%36]).join('');if(!await q('SELECT 1 FROM vs_fiscal_xml WHERE filename=?','IT'+vat+'_'+candidate+'.xml').first()){progressive=candidate;break}}
+ const rate=[4,5,10,22].find(r=>Math.round(d.net_cents*r/100)===d.vat_cents);
+ let reference=null;if(d.kind==='nota_credito'){const parent=await get('vs_documents',d.reference_id),ref=await q('SELECT number FROM vs_fiscal_xml WHERE tenant_id=? AND document_id=?',t,d.reference_id).first();if(parent&&ref)reference={number:ref.number,date:parent.issued_on}}
+ let error=null;try{buildInvoice({document:d,seller,buyer,number,progressive,rate,reference})}catch(e){error=e.message}
+ return out({number,progressive,rate:rate??null,ready:!error,error,archived:saved||null,validation:'internal',client_id:d.client_id});
+ }
  const xm=path.match(/^documents\/([\w-]+)\/xml$/);
  if(xm){const d=await get('vs_documents',xm[1]);if(!d)return bad('Documento non trovato',404);
  const existing=await q('SELECT filename,xml,number FROM vs_fiscal_xml WHERE tenant_id=? AND document_id=?',t,d.id).first();
  if(existing)return out(existing);
  if(method==='GET')return bad('XML non ancora generato',404);
  if(method!=='POST')return bad('Operazione non consentita',405);
- const s=decode((await q('SELECT data FROM vs_fiscal_profiles WHERE tenant_id=?',t).first())?.data);
- const b=decode((await q('SELECT data FROM vs_client_tax WHERE tenant_id=? AND client_id=?',t,d.client_id).first())?.data);
- b.name=decode(d.snapshot).customer?.name;
+ const s=decode((await q('SELECT data FROM vs_fiscal_profiles WHERE tenant_id=?',t).first())?.data)||{};
+ const b=decode((await q('SELECT data FROM vs_client_tax WHERE tenant_id=? AND client_id=?',t,d.client_id).first())?.data)||{};
+ b.name=decode(d.snapshot)?.customer?.name||'';
  let reference=null;
  if(d.kind==='nota_credito'){const parent=await get('vs_documents',d.reference_id);const ref=await q('SELECT number FROM vs_fiscal_xml WHERE tenant_id=? AND document_id=?',t,d.reference_id).first();if(!parent||!ref)return bad('Genera prima XML del documento originale e verifica che sia stato emesso');reference={number:ref.number,date:parent.issued_on}}
  if(typeof x.number!=='string'||x.number.trim().length>20||typeof x.progressive!=='string'||x.progressive.trim().length>5)return bad('Numero o progressivo troppo lungo');
