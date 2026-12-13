@@ -77,6 +77,13 @@ export async function inventory(db,t,path,method,x){
  if(rm&&method==='PATCH'){
  const r=await get('vs_material_requests',rm[1]);if(!r)return bad('Richiesta non trovata',404);
  const status=x.status;if(!((r.status==='da_ordinare'&&['ordinato','annullato'].includes(status))||(r.status==='ordinato'&&['ricevuto','da_ordinare','annullato'].includes(status))))return bad('Transizione non consentita');
+ if(status==='ricevuto'&&x.receive_stock===true){
+ const s=r.stock_id&&await stock(r.stock_id),cost=money(x.unit_cost);
+ if(!s||s.kind==='rimanenza'||cost===null)return bad('Articolo codificato e costo effettivo obbligatori');
+ const key='req-receive-'+r.id;
+ const result=await db.batch([q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) SELECT ?,tenant_id,stock_id,job_id,'carico',qty,?,? FROM vs_material_requests WHERE tenant_id=? AND id=? AND status='ordinato'",key,cost,'Ricezione richiesta '+r.description,t,r.id),q("UPDATE vs_material_requests SET status='ricevuto' WHERE tenant_id=? AND id=? AND status='ordinato' AND EXISTS(SELECT 1 FROM vs_stock_moves WHERE tenant_id=? AND id=?)",t,r.id,t,key)]);
+ return result[1].meta.changes?res({ok:true}):bad('Ricezione già registrata o richiesta modificata',409);
+ }
  const result=await q('UPDATE vs_material_requests SET status=? WHERE tenant_id=? AND id=? AND status=?',status,t,r.id,r.status).run();return result.meta.changes?res({ok:true}):bad('Richiesta modificata',409);
  }
  if(path==='stock'&&method==='GET')return res({items:await rows(balances,t)});
@@ -93,6 +100,16 @@ export async function inventory(db,t,path,method,x){
  }
  if(path==='stock/moves'&&method==='GET')return res({items:await rows('SELECT m.*,s.name stock_name,j.title job_title FROM vs_stock_moves m JOIN vs_stock s ON s.id=m.stock_id AND s.tenant_id=m.tenant_id LEFT JOIN vs_jobs j ON j.id=m.job_id AND j.tenant_id=m.tenant_id WHERE m.tenant_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 500',t)});
  if(path==='stock/reservations'&&method==='GET')return res({items:await rows("SELECT m.stock_id,m.job_id,s.name stock_name,j.title job_title,SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END) qty FROM vs_stock_moves m JOIN vs_stock s ON s.id=m.stock_id AND s.tenant_id=m.tenant_id JOIN vs_jobs j ON j.id=m.job_id AND j.tenant_id=m.tenant_id WHERE m.tenant_id=? GROUP BY m.stock_id,m.job_id HAVING qty>0",t)});
+ const consume=path.match(/^stock\/materials\/([\w-]+)\/consume$/);
+ if(consume&&method==='POST'){
+ const j=await job(consume[1]);if(!j||['completata','annullata'].includes(j.status))return bad('Commessa non disponibile',409);
+ const s=await stock(x.stock_id),key=text(x.request_id,80);
+ if(!s||!qty(x.qty)||!key||!/^[\w-]+$/.test(key)||x.confirmed!==true)return bad('Conferma materiale e consumo effettivo');
+ const existing=await get('vs_stock_moves',key);if(existing)return existing.job_id===j.id&&existing.stock_id===s.id&&existing.kind==='consumo'&&existing.qty===x.qty?res({ok:true,already:true}):bad('Identificativo già utilizzato',409);
+ const cost=s.unit_cost_cents*x.qty;if(!Number.isSafeInteger(cost))return bad('Costo non valido');
+ await db.batch([q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'consumo',?,?,?)",key,t,s.id,j.id,x.qty,s.unit_cost_cents,'Consumo effettivo da commessa'),...(cost>0?[q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",key,t,j.id,s.name+' × '+x.qty,cost)]:[])]);
+ return res({ok:true,cost_cents:cost});
+ }
  if(path==='stock/moves'&&method==='POST'){
   const s=await stock(x.stock_id),kind=x.kind,jid=x.job_id||null,key=text(x.request_id,80);
   if(!s||!qty(x.qty)||!key||!/^[\w-]+$/.test(key)||!['carico','scarico','riserva','rilascio','consumo'].includes(kind))return bad('Movimento non valido');
