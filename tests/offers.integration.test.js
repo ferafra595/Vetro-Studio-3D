@@ -109,3 +109,18 @@ test('group payment validates customer, rolls back overpayment and is idempotent
  assert.equal((await call('/api/business/job-payments/'+a.data.id)).data.paid_cents,20000);assert.equal((await call('/api/business/job-payments/'+b.data.id)).data.paid_cents,30000);
  assert.equal((await call(path,'POST',payload,'session-b')).status,404);
  }finally{db.sqlite.close()}});
+
+test('group offer accepts two independent jobs only once',async()=>{const {db,call,pub}=await fixture();try{
+ await db.prepare("INSERT INTO projects(id,tenant_id,client_id,title,status,model,quote) VALUES('qa2','ta','ca','Secondo lavoro','bozza',?,?)").bind(model,quote).run();
+ const r=await call('/api/business/offers/group','POST',{client_id:'ca',project_ids:['qa','qa2'],expires_on:today(30),deposit:0});assert.equal(r.status,200,JSON.stringify(r.data));
+ const v=await pub(r.data.token,'view');assert.equal(v.data.snapshot.groups.length,2);assert.equal(v.data.snapshot.gross_cents,244000);
+ assert.equal((await pub(r.data.token,'accept',{name:'Cliente A',confirm:true})).status,200);assert.equal((await pub(r.data.token,'accept',{name:'Cliente A',confirm:true})).status,409);
+ assert.equal((await db.prepare("SELECT COUNT(*) n FROM vs_jobs WHERE tenant_id='ta'").first()).n,2);
+ }finally{db.sqlite.close()}});
+test('group invoice links each paid job and does not duplicate cash',async()=>{const {db,call}=await fixture();try{
+ await db.prepare("INSERT INTO projects(id,tenant_id,client_id,title,status,model,quote) VALUES('qa2','ta','ca','Secondo lavoro','bozza',?,?)").bind(model,quote).run();
+ const a=await call('/api/business/jobs','POST',{quote_id:'qa'}),b=await call('/api/business/jobs','POST',{quote_id:'qa2'});assert.equal(a.status,200);assert.equal(b.status,200);
+ const ids=[a.data.id,b.data.id];for(const id of ids){const p=await call('/api/business/job-payments/'+id,'POST',{request_id:crypto.randomUUID(),amount:1220,paid_on:today(),method:'bonifico'});assert.equal(p.status,200,JSON.stringify(p.data))}
+ const payload={client_id:'ca',job_ids:ids};const f=await call('/api/business/job-payments/group-invoice','POST',payload);assert.equal(f.status,200,JSON.stringify(f.data));const list=await call('/api/business/documents');const d=list.data.items.find(d=>d.id===f.data.id);assert.equal(d.gross_cents,244000);assert.equal(d.job_links.length,2);assert.equal(d.paid_cents,244000);
+ assert.equal((await call('/api/business/job-payments/group-invoice','POST',payload)).status,409);assert.equal((await call('/api/business/job-payments/'+ids[1]+'/invoice','POST',{})).data.id,f.data.id);assert.equal((await call('/api/business/receipts')).data.items.reduce((a,p)=>a+p.amount_cents,0),244000);
+ }finally{db.sqlite.close()}});
