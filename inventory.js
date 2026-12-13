@@ -11,6 +11,7 @@ function materialNeeds(snapshot){
  if(m?.type==='glass_quote'){
  for(const [i,o] of (m.quoteData?.items||[]).entries()){
  const n=Number(o.qty),w=Number(o.width),h=Number(o.height),d=Number(o.thickness);
+ if(o.system==='materiale'){add('quote-'+i,[o.description,o.notes].filter(Boolean).join(' · '),'ferramenta',n,{code:text(o.materialCode,60)});continue;}
  if(![w,h,d].every(v=>Number.isFinite(v)&&v>0))continue;
  // Complex configurations are commercial assemblies, not a confirmed cutting list.
  const simple=o.system==='lastra'&&Number(o.panels||1)===1;
