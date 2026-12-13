@@ -17,6 +17,7 @@ function productionPanels(model){
  return {id:key,label:txt(o.name)||'Lastra',kind:o.kind,w,h,d,holes,cutouts,shaped:!!o.curve||Array.isArray(o.shape)&&o.shape.length>=3,operations:ops};
  });
 }
+schema.push("CREATE TABLE IF NOT EXISTS vs_production_assignments(tenant_id TEXT NOT NULL,operation_id TEXT NOT NULL,assignee_id TEXT NOT NULL,assignee_name TEXT NOT NULL,assigned_by TEXT NOT NULL,assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,operation_id))");
 let initialized=new WeakMap();
 export async function ensure(db){if(!initialized.has(db)){const p=db.batch(schema.map(s=>db.prepare(s))).catch(e=>{initialized.delete(db);throw e});initialized.set(db,p)}await initialized.get(db)}
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store'}});
@@ -46,12 +47,35 @@ export async function business(req,env,u){
  if(/^(documents|receipts|job-payments|fiscal-profile)(\/|$)/.test(path))return finance(db,t,path,method,x);
  if(path==='production'&&method==='GET'){
  const jobs=await rows("SELECT j.id,j.title,j.status,j.due_date,j.project_id,c.name client_name,p.title project_title,p.revision,p.model FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY COALESCE(j.due_date,'9999-12-31'),j.created_at",t);
- const plans=await rows('SELECT * FROM vs_production_plans WHERE tenant_id=?',t),ops=await rows('SELECT * FROM vs_job_operations WHERE tenant_id=?',t);
- return response({items:jobs.map(({model,...j})=>{let panels=[],issue='';try{panels=productionPanels(decode(model));if(!panels.length)issue=j.project_id?'Nessuna lastra tecnica disponibile':'Progetto tecnico non collegato'}catch(e){issue=e.message}
+ const plans=await rows('SELECT * FROM vs_production_plans WHERE tenant_id=?',t),ops=await rows('SELECT o.*,a.assignee_id,a.assignee_name FROM vs_job_operations o LEFT JOIN vs_production_assignments a ON a.tenant_id=o.tenant_id AND a.operation_id=o.id WHERE o.tenant_id=?',t);
+ const staffTable=await query("SELECT name FROM sqlite_master WHERE type='table' AND name='vs_staff'").first();const operators=staffTable?await rows("SELECT s.user_id id,s.name FROM vs_staff s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=? AND u.active=1 AND s.role='produzione' ORDER BY s.name",t):[];
+ return response({operators,items:jobs.map(({model,...j})=>{let panels=[],issue='';try{panels=productionPanels(decode(model));if(!panels.length)issue=j.project_id?'Nessuna lastra tecnica disponibile':'Progetto tecnico non collegato'}catch(e){issue=e.message}
  const history=plans.filter(p=>p.job_id===j.id),plan=history.find(p=>p.revision===j.revision&&p.project_id===j.project_id),current=ops.filter(o=>o.job_id===j.id&&o.revision===j.revision);
  if(plan)panels=decode(plan.panels)||[];const done=current.filter(o=>o.status==='completata').length,total=current.length,blocked=current.filter(o=>o.status==='bloccata').length;
  return {...j,panels,issue,approved:!!plan,approved_at:plan?.approved_at||null,obsolete:!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&total?Math.round(done/total*100):0};
  })});
+ }
+ const assign=path.match(/^production\/([\w-]+)\/assign$/);
+ if(assign&&method==='PATCH'){
+ if(!['titolare','commerciale'].includes(u.staff_role||'titolare'))return error('Permessi insufficienti',403);
+ const j=await job(assign[1]);if(!j)return error('Commessa non trovata',404);
+ if(!['confermata','progettazione','produzione'].includes(j.status))return error('Commessa non modificabile',409);
+ const p=j.project_id&&await project(j.project_id);
+ if(!p||p.revision!==x.revision)return error('Revisione modificata',409);
+ if(!Array.isArray(x.ids)||!x.ids.length||x.ids.length>560||new Set(x.ids).size!==x.ids.length||x.ids.some(k=>typeof k!=='string'||!/^[-\w]+$/.test(k)))return error('Selezione non valida');
+ const ids=JSON.stringify(x.ids);
+ const selected=await rows('SELECT id,status FROM vs_job_operations WHERE tenant_id=? AND job_id=? AND revision=? AND id IN (SELECT value FROM json_each(?))',t,j.id,p.revision,ids);
+ if(selected.length!==x.ids.length||selected.some(o=>o.status==='completata'))return error('Seleziona soltanto lavorazioni non completate della revisione corrente',409);
+ const assignee=x.assignee_id===null?null:typeof x.assignee_id==='string'?x.assignee_id:undefined;
+ if(assignee===undefined)return error('Operatore non valido');
+ const person=assignee===null?null:await query("SELECT s.user_id id,s.name FROM vs_staff s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=? AND s.user_id=? AND s.role='produzione' AND u.active=1",t,assignee).first();
+ if(assignee!==null&&!person)return error('Operatore non disponibile',404);
+ const guard="EXISTS(SELECT 1 FROM vs_jobs j JOIN projects p ON p.tenant_id=j.tenant_id AND p.id=j.project_id JOIN vs_production_plans a ON a.tenant_id=j.tenant_id AND a.job_id=j.id AND a.project_id=p.id AND a.revision=p.revision WHERE j.tenant_id=? AND j.id=? AND p.revision=? AND j.status IN ('confermata','progettazione','produzione')) AND (SELECT COUNT(*) FROM vs_job_operations WHERE tenant_id=? AND job_id=? AND revision=? AND id IN (SELECT value FROM json_each(?)) AND status!='completata')=?";
+ const params=[t,j.id,p.revision,t,j.id,p.revision,ids,x.ids.length];
+ const result=person?await query("INSERT INTO vs_production_assignments(tenant_id,operation_id,assignee_id,assignee_name,assigned_by) SELECT o.tenant_id,o.id,?,?,? FROM vs_job_operations o WHERE o.tenant_id=? AND o.job_id=? AND o.revision=? AND o.id IN (SELECT value FROM json_each(?)) AND "+guard+" AND EXISTS(SELECT 1 FROM vs_staff s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=? AND s.user_id=? AND s.role='produzione' AND u.active=1) ON CONFLICT(tenant_id,operation_id) DO UPDATE SET assignee_id=excluded.assignee_id,assignee_name=excluded.assignee_name,assigned_by=excluded.assigned_by,assigned_at=CURRENT_TIMESTAMP",person.id,person.name,String(u.id||''),t,j.id,p.revision,ids,...params,t,person.id).run():await query("DELETE FROM vs_production_assignments WHERE tenant_id=? AND operation_id IN (SELECT value FROM json_each(?)) AND "+guard,t,ids,...params).run();
+ if(person&&result.meta.changes!==x.ids.length)return error('Assegnazione non effettuata: aggiorna la scheda',409);
+ if(!person){const remaining=await query('SELECT COUNT(*) n FROM vs_production_assignments WHERE tenant_id=? AND operation_id IN (SELECT value FROM json_each(?))',t,ids).first();if(remaining.n)return error('Rimozione non effettuata: aggiorna la scheda',409)}
+ return response({ok:true});
  }
  const tech=path.match(/^production\/([\w-]+)\/technical$/);
  if(tech&&method==='GET'){
