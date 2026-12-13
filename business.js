@@ -8,13 +8,29 @@ import {inventory} from './inventory.js';
 const schema=["CREATE TABLE IF NOT EXISTS vs_jobs (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, client_id TEXT NOT NULL, quote_id TEXT NOT NULL, project_id TEXT, title TEXT NOT NULL, quote_revision INTEGER NOT NULL, quote_snapshot TEXT NOT NULL, net_cents INTEGER NOT NULL CHECK(net_cents>=0), gross_cents INTEGER NOT NULL CHECK(gross_cents>=0), status TEXT NOT NULL DEFAULT 'confermata' CHECK(status IN ('confermata','progettazione','produzione','pronta','montaggio','completata','annullata')), due_date TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,quote_id))","CREATE INDEX IF NOT EXISTS vs_jobs_tenant ON vs_jobs(tenant_id,status)","CREATE TABLE IF NOT EXISTS vs_job_operations (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, panel_id TEXT NOT NULL, panel_label TEXT NOT NULL, revision INTEGER NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'da_fare' CHECK(status IN ('da_fare','in_corso','completata','bloccata')), notes TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,job_id,panel_id,revision,operation))","CREATE INDEX IF NOT EXISTS vs_ops_job ON vs_job_operations(tenant_id,job_id)","CREATE TABLE IF NOT EXISTS vs_agenda (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT, title TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('sopralluogo','appuntamento','produzione','consegna','montaggio')), starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'programmato' CHECK(status IN ('programmato','completato','annullato')), notes TEXT NOT NULL DEFAULT '')","CREATE INDEX IF NOT EXISTS vs_agenda_tenant ON vs_agenda(tenant_id,starts_at)","CREATE TABLE IF NOT EXISTS vs_job_costs (\n id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, kind TEXT NOT NULL, description TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0), incurred_on TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)","CREATE INDEX IF NOT EXISTS vs_costs_job ON vs_job_costs(tenant_id,job_id)"];
 schema.push("CREATE TABLE IF NOT EXISTS vs_production_plans(tenant_id TEXT NOT NULL,job_id TEXT NOT NULL,project_id TEXT NOT NULL,revision INTEGER NOT NULL,panels TEXT NOT NULL,approved_by TEXT NOT NULL,approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,job_id,revision))");
 const productionOps=['taglio','molatura','foratura','scassi','tempra','controllo','imballaggio'];
+function technicalQuoteModel(model){
+ if(model?.type!=='glass_quote')return model;
+ const items=Array.isArray(model.quoteData?.items)?model.quoteData.items:[],glass=items.filter(o=>o.system!=='materiale');
+ if(!glass.length)return {objects:[]};
+ if(glass.some(o=>o.system!=='lastra'||Number(o.panels||1)!==1))throw Error('Configurazione multipla: collega un progetto tecnico esecutivo');
+ const objects=[];
+ for(const [i,o] of items.entries()){
+ if(o.system==='materiale')continue;
+ const n=Number(o.qty),w=Number(o.width),h=Number(o.height),d=Number(o.thickness);
+ if(!Number.isSafeInteger(n)||n<1||n>80||![w,h,d].every(v=>Number.isFinite(v)&&v>0))throw Error('Quantità o misure della lastra non valide');
+ for(let k=0;k<n;k++)objects.push({id:'quote-'+i+'-'+k,kind:o.glass==='specchio'?'mirror':'glass',name:(txt(o.description)||'Lastra')+(n>1?' '+(k+1)+'/'+n:''),w,h,d,finish:o.finish,glass:o.glass,quoteOnly:true,quoteEdge:Number(o.edge)||0,quoteHoles:Number(o.holes)||0,quoteCuts:Number(o.cut)||0});
+ }
+ if(objects.length>80)throw Error('Massimo 80 lastre per commessa');
+ return {objects};
+}
 function productionPanels(model){
+ model=technicalQuoteModel(model);
  const objects=Array.isArray(model?.objects)?model.objects:[],ids=new Set();
  return objects.filter(o=>['glass','mirror'].includes(o.kind)).map(o=>{
  const key=String(o.id||''),w=Number(o.w),h=Number(o.h),d=Number(o.d);if(!key||ids.has(key)||![w,h,d].every(n=>Number.isFinite(n)&&n>0))throw Error('Lastra con identificativo o dimensioni non validi');ids.add(key);
- const attached=objects.filter(a=>a.kind==='accessory'&&a.attachTo===o.id),holes=(Array.isArray(o.holes)?o.holes.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a.technicalSpec?.holes)?a.technicalSpec.holes.length:0),0),cutouts=(Array.isArray(o.cutouts)?o.cutouts.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a.technicalSpec?.cutouts)?a.technicalSpec.cutouts.length:0),0);
+ const attached=objects.filter(a=>a.kind==='accessory'&&a.attachTo===o.id),holes=(o.quoteHoles||0)+(Array.isArray(o.holes)?o.holes.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a.technicalSpec?.holes)?a.technicalSpec.holes.length:0),0),cutouts=(o.quoteCuts||0)+(Array.isArray(o.cutouts)?o.cutouts.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a.technicalSpec?.cutouts)?a.technicalSpec.cutouts.length:0),0);
  const ops=['taglio','molatura',...(holes?['foratura']:[]),...(cutouts?['scassi']:[]),'controllo','imballaggio'];
- return {id:key,label:txt(o.name)||'Lastra',kind:o.kind,w,h,d,holes,cutouts,shaped:!!o.curve||Array.isArray(o.shape)&&o.shape.length>=3,operations:ops};
+ return {id:key,label:txt(o.name)||'Lastra',kind:o.kind,w,h,d,holes,cutouts,quote_only:!!o.quoteOnly,technical_pending:!!o.quoteOnly&&!!(holes||cutouts),shaped:!!o.curve||Array.isArray(o.shape)&&o.shape.length>=3,operations:ops};
  });
 }
 schema.push("CREATE TABLE IF NOT EXISTS vs_production_assignments(tenant_id TEXT NOT NULL,operation_id TEXT NOT NULL,assignee_id TEXT NOT NULL,assignee_name TEXT NOT NULL,assigned_by TEXT NOT NULL,assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,operation_id))");
@@ -45,15 +61,17 @@ export async function business(req,env,u){
  if(/^(supplier-bills|supplier-payments|client-tax)(\/|$)/.test(path)){if(path.startsWith('supplier-'))await inventory(db,t,'suppliers','GET',{});return payables(db,t,path,method,x);}
  if(/^(stock|suppliers|purchases)(\/|$)/.test(path))return inventory(db,t,path,method,x);
  if(/^(documents|receipts|job-payments|fiscal-profile)(\/|$)/.test(path))return finance(db,t,path,method,x);
+ // Link accepted simple glass quotes to their own immutable source; no extra CAD project is necessary.
  if(path==='production'&&method==='GET'){
- const jobs=await rows("SELECT j.id,j.title,j.status,j.due_date,j.project_id,c.name client_name,p.title project_title,p.revision,p.model FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY COALESCE(j.due_date,'9999-12-31'),j.created_at",t);
+ await query("UPDATE vs_jobs SET project_id=quote_id WHERE tenant_id=? AND project_id IS NULL AND status IN ('confermata','progettazione','produzione') AND NOT EXISTS(SELECT 1 FROM vs_job_operations o WHERE o.tenant_id=vs_jobs.tenant_id AND o.job_id=vs_jobs.id) AND EXISTS(SELECT 1 FROM projects p WHERE p.tenant_id=vs_jobs.tenant_id AND p.id=vs_jobs.quote_id AND p.revision=vs_jobs.quote_revision AND json_extract(p.model,'$.type')='glass_quote' AND EXISTS(SELECT 1 FROM json_each(p.model,'$.quoteData.items') v WHERE json_extract(v.value,'$.system')='lastra') AND NOT EXISTS(SELECT 1 FROM json_each(p.model,'$.quoteData.items') v WHERE COALESCE(json_extract(v.value,'$.system'),'') NOT IN ('lastra','materiale') OR (json_extract(v.value,'$.system')='lastra' AND COALESCE(json_extract(v.value,'$.panels'),1)<>1)))",t).run();
+ const jobs=await rows("SELECT j.id,j.title,j.status,j.due_date,j.project_id,c.name client_name,p.title project_title,p.revision,p.model,j.quote_snapshot FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY COALESCE(j.due_date,'9999-12-31'),j.created_at",t);
  const plans=await rows('SELECT * FROM vs_production_plans WHERE tenant_id=?',t),ops=await rows('SELECT o.*,a.assignee_id,a.assignee_name FROM vs_job_operations o LEFT JOIN vs_production_assignments a ON a.tenant_id=o.tenant_id AND a.operation_id=o.id WHERE o.tenant_id=?',t);
  const staffTable=await query("SELECT name FROM sqlite_master WHERE type='table' AND name='vs_staff'").first();const operators=staffTable?await rows("SELECT s.user_id id,s.name FROM vs_staff s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=? AND u.active=1 AND s.role='produzione' ORDER BY s.name",t):[];
  const delivery=await rows("SELECT id,job_id,kind,starts_at,ends_at,status,notes FROM vs_agenda WHERE tenant_id=? AND kind IN ('consegna','montaggio') AND status!='annullato' ORDER BY starts_at",t);
- return response({operators,items:jobs.map(({model,...j})=>{let panels=[],issue='';try{panels=productionPanels(decode(model));if(!panels.length)issue=j.project_id?'Nessuna lastra tecnica disponibile':'Progetto tecnico non collegato'}catch(e){issue=e.message}
+ return response({operators,items:jobs.map(({model,quote_snapshot,...j})=>{let panels=[],issue='';const source=decode(quote_snapshot)?.model,materialOnly=source?.type==='glass_quote'&&Array.isArray(source.quoteData?.items)&&source.quoteData.items.length>0&&source.quoteData.items.every(o=>o.system==='materiale');try{panels=productionPanels(decode(model));if(!panels.length)issue=materialOnly?'Solo materiali: nessuna lavorazione del vetro':j.project_id?'Nessuna lastra tecnica disponibile':'Progetto tecnico non collegato'}catch(e){issue=e.message}
  const history=plans.filter(p=>p.job_id===j.id),plan=history.find(p=>p.revision===j.revision&&p.project_id===j.project_id),current=ops.filter(o=>o.job_id===j.id&&o.revision===j.revision);
  if(plan)panels=decode(plan.panels)||[];const done=current.filter(o=>o.status==='completata').length,total=current.length,blocked=current.filter(o=>o.status==='bloccata').length;
- return {...j,delivery:delivery.filter(a=>a.job_id===j.id),panels,issue,approved:!!plan,approved_at:plan?.approved_at||null,obsolete:!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&total?Math.round(done/total*100):0};
+ return {...j,material_only:materialOnly,quote_source:decode(model)?.type==='glass_quote',delivery:delivery.filter(a=>a.job_id===j.id),panels,issue,approved:!!plan,approved_at:plan?.approved_at||null,obsolete:!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&total?Math.round(done/total*100):0};
  })});
  }
  const dispatch=path.match(/^production\/([\w-]+)\/dispatch$/);
@@ -122,8 +140,9 @@ export async function business(req,env,u){
  if(!Number.isInteger(revision)||revision!==p.revision)return error('Revisione superata: aggiorna la produzione',409);
  const plan=await query('SELECT panels,approved_at FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=?',t,j.id,p.id,revision).first();
  if(!plan)return error('Revisione tecnica non approvata',409);
- const model=decode(p.model);if(!Array.isArray(model?.objects))return error('Modello tecnico non valido',409);
+ const rawModel=decode(p.model);let model;try{model=technicalQuoteModel(rawModel)}catch(e){return error(e.message,409)}if(!Array.isArray(model?.objects))return error('Modello tecnico non valido',409);
  const panels=decode(plan.panels);if(!Array.isArray(panels)||!panels.length)return error('Scheda tecnica non valida',409);
+ if(rawModel?.type==='glass_quote'&&panels.some(o=>o.technical_pending))return error('Fori o scassi senza coordinate: collega un progetto esecutivo prima di esportare CAD',409);
  const allowed=new Set(panels.map(o=>o.id));
  // Return only approved technical objects; never expose commercial pricing or project notes.
  const objects=model.objects.filter(o=>allowed.has(o.id)||o.kind==='accessory'&&allowed.has(o.attachTo));
@@ -166,10 +185,10 @@ export async function business(req,env,u){
   if(method==='PATCH'){
    const status=x.status??j.status,allowed=['confermata','progettazione','produzione','pronta','montaggio','completata','annullata'];if(!allowed.includes(status))return error('Stato non valido');
    const due=x.due_date===undefined?j.due_date:x.due_date||null;if(due&&!day(due))return error('Data non valida');
-   const pid=x.project_id===undefined?j.project_id:x.project_id||null; if(pid){const p=await project(pid);if(!p||p.client_id!==j.client_id||decode(p.model)?.type==='glass_quote')return error('Seleziona un progetto tecnico dello stesso cliente')}
+   const pid=x.project_id===undefined?j.project_id:x.project_id||null; if(pid){const p=await project(pid);if(!p||p.client_id!==j.client_id||decode(p.model)?.type==='glass_quote'&&(p.id!==j.quote_id||p.revision!==j.quote_revision))return error('Seleziona un progetto tecnico dello stesso cliente')}
    if(['pronta','montaggio','completata'].includes(status)&&u.capabilities?.enterprise!==false&&pid){
     const p=pid&&await project(pid);if(!p)return error('Progetto tecnico obbligatorio');
-    const panels=decode(p.model)?.objects?.filter(o=>['glass','mirror'].includes(o.kind))||[];
+    const panels=productionPanels(decode(p.model));
     const plan=await query('SELECT revision FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=?',t,j.id,p.id,p.revision).first();if(!plan)return error('Approva prima la revisione tecnica nel centro produzione',409);
     const ops=await rows('SELECT panel_id,status,operation FROM vs_job_operations WHERE tenant_id=? AND job_id=? AND revision=?',t,j.id,p.revision);
     if(!panels.length||ops.some(o=>o.status!=='completata')||panels.some(panel=>!ops.some(o=>o.panel_id===panel.id&&o.operation==='controllo'&&o.status==='completata')))return error('Completa le lavorazioni correnti e il controllo di ogni lastra prima di avanzare');
