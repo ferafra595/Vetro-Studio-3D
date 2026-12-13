@@ -136,3 +136,21 @@ test('group invoice deducts paid advance and supports different VAT rates',async
  const f=await call('/api/business/job-payments/group-invoice','POST',{client_id:'ca',job_ids:ids});assert.equal(f.status,200,JSON.stringify(f.data));const d=await call('/api/business/documents/'+f.data.id);assert.equal(d.data.item.gross_cents,219800);assert.equal(d.data.receipts.reduce((n,p)=>n+p.amount_cents,0),219800);assert.deepEqual(JSON.parse(d.data.item.snapshot).lines.map(l=>l.rate),[22,10]);
  assert.equal((await call('/api/business/receipts')).data.items.reduce((n,p)=>n+p.amount_cents,0),232000);
  }finally{db.sqlite.close()}});
+
+test('fiscal preflight, XML archive and manual transmission preserve tenant isolation',async()=>{const {db,call}=await fixture();try{
+ const j=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(j.status,200);
+ await call('/api/business/job-payments/'+j.data.id,'POST',{request_id:crypto.randomUUID(),amount:1220,paid_on:today(),method:'bonifico'});
+ const inv=await call('/api/business/job-payments/'+j.data.id+'/invoice','POST',{});assert.equal(inv.status,200,JSON.stringify(inv.data));
+ const path='/api/business/documents/'+inv.data.id;
+ const missing=await call(path+'/fiscal-check');assert.equal(missing.status,200);assert.equal(missing.data.ready,false);
+ const address={street:'Via Roma 1',zip:'88100',city:'Catanzaro',province:'CZ',country:'IT'};
+ await db.prepare('INSERT INTO vs_fiscal_profiles(tenant_id,data) VALUES(?,?)').bind('ta',JSON.stringify({...address,name:'Vetreria A',vat:'12345678903',regime:'RF01'})).run();
+ await db.prepare('INSERT INTO vs_client_tax(tenant_id,client_id,data) VALUES(?,?,?)').bind('ta','ca',JSON.stringify({...address,vat:'12345678903',sdi:'0000000'})).run();
+ const check=await call(path+'/fiscal-check');assert.equal(check.status,200);assert.equal(check.data.ready,true,JSON.stringify(check.data));
+ const xml=await call(path+'/xml','POST',{number:check.data.number,progressive:check.data.progressive,rate:check.data.rate});assert.equal(xml.status,200,JSON.stringify(xml.data));
+ assert.equal((await call(path+'/transmissions')).data.state,'xml_generato');
+ assert.equal((await call(path+'/xml','GET',undefined,'session-b')).status,404);
+ const ev=await call(path+'/transmissions','POST',{state:'trasmessa',reference:'test-receipt',event_on:today()});assert.equal(ev.status,200,JSON.stringify(ev.data));
+ assert.equal((await call(path+'/transmissions')).data.state,'trasmessa');
+ assert.equal((await call(path+'/transmissions','POST',{state:'trasmessa',reference:'test-receipt',event_on:today()})).status,409);
+ }finally{db.sqlite.close()}});
