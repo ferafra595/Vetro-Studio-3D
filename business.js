@@ -53,6 +53,21 @@ export async function business(req,env,u){
  return {...j,panels,issue,approved:!!plan,approved_at:plan?.approved_at||null,obsolete:!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&total?Math.round(done/total*100):0};
  })});
  }
+ const tech=path.match(/^production\/([\w-]+)\/technical$/);
+ if(tech&&method==='GET'){
+ const j=await job(tech[1]);if(!j)return error('Commessa non trovata',404);
+ const p=j.project_id&&await project(j.project_id);if(!p)return error('Progetto tecnico non collegato',409);
+ const revision=Number(new URL(req.url).searchParams.get('revision'));
+ if(!Number.isInteger(revision)||revision!==p.revision)return error('Revisione superata: aggiorna la produzione',409);
+ const plan=await query('SELECT panels,approved_at FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=?',t,j.id,p.id,revision).first();
+ if(!plan)return error('Revisione tecnica non approvata',409);
+ const model=decode(p.model);if(!Array.isArray(model?.objects))return error('Modello tecnico non valido',409);
+ const panels=decode(plan.panels);if(!Array.isArray(panels)||!panels.length)return error('Scheda tecnica non valida',409);
+ const allowed=new Set(panels.map(o=>o.id));
+ // Return only approved technical objects; never expose commercial pricing or project notes.
+ const objects=model.objects.filter(o=>allowed.has(o.id)||o.kind==='accessory'&&allowed.has(o.attachTo));
+ return response({project:{id:p.id,title:p.title,revision,model:{objects}},job:{id:j.id,title:j.title,due_date:j.due_date},panels,approved_at:plan.approved_at});
+ }
  const pm=path.match(/^production\/([\w-]+)\/approve$/);
  if(pm&&method==='POST'){
  const j=await job(pm[1]),p=j?.project_id&&await project(j.project_id);if(!j)return error('Commessa non trovata',404);if(!p)return error('Collega un progetto tecnico',409);
