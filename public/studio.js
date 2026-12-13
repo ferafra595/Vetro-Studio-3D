@@ -3081,7 +3081,7 @@ function commercialPreview(){try{if(!V?.studio||!V.renderer||!V.scene||!V.camera
 window.VS={commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
-exportDXF=function(panelId,format='dxf'){
+exportDXF=function(panelId,format='dxf',approved=null){
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind));
  if(!panels.length)return toast('Nessuna lastra da esportare');
  if(panelId!==undefined&&!panels.some(o=>o.id===panelId))return toast('Seleziona una lastra da esportare');
@@ -3107,15 +3107,16 @@ exportDXF=function(panelId,format='dxf'){
   contour(profile,layer);
   for(const h of technicalHoles(o)){if(h.type==='slot'&&h.length>2*h.r){const poly=window.VSGeometry.slotOutline(h,32);for(let j=0;j<poly.length;j++)line(poly[j],poly[(j+1)%poly.length],layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x),'20',String(h.y),'30','0','40',String(h.r))}for(const polygon of derived.voids)contour(technicalContourProfile(o,polygon),layer+'_TAGLI')
  }
- rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+deliveryRevision());
- rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+deliveryFilename()+(panelId===undefined?'':'-lastra-'+(panels.findIndex(o=>o.id===panelId)+1));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
+ rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+(approved?'Revisione approvata '+approved.revision:deliveryRevision()));
+ rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+(approved?safeFile(approved.title)+'-r'+approved.revision:deliveryFilename())+(panelId===undefined?'':'-lastra-'+(panels.findIndex(o=>o.id===panelId)+1));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
 let dwgExportPending=false;
 async function convertWorkshopDwg(filename,data){if(S.me?.capabilities?.enterprise===false)return toast('DWG riservato al piano Enterprise');if(dwgExportPending)return toast('Conversione DWG già in corso');dwgExportPending=true;toast('Conversione DWG locale in corso…');try{const {exportDwg}=await import('/dwg-export.js');const blob=await exportDwg(data);const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download=filename+'.dwg';document.body.append(link);link.click();link.remove()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}toast('DWG generato: verifica nel CAD prima della lavorazione')}catch(e){toast(e.message)}finally{dwgExportPending=false}}
-function exportWorkshopSheet(){
+function exportWorkshopSheet(panelId,approved=null,printWindow=null){
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind));
  if(!panels.length)return toast('Nessuna lastra da esportare');
  const sections=[];
  for(const [i,panel] of panels.entries()){
+  if(panelId!==undefined&&panel.id!==panelId)continue;
   if(panel.curve)return toast('Scheda piana non disponibile per la lastra curva '+panel.name);
   let shape;
   try{shape=technicalGlassShape(panel)}catch(error){return toast('Scheda bloccata per '+panel.name+': '+error.message)}
@@ -3137,12 +3138,12 @@ function exportWorkshopSheet(){
    ${holes.length?`<table><thead><tr><th>N.</th><th>X (mm)</th><th>Y (mm)</th><th>Ø (mm)</th><th>Tipo</th></tr></thead><tbody>${holeRows}</tbody></table>`:'<p>Nessuna foratura.</p>'}
    ${fittings?`<h3>Ferramenta tecnica</h3><ul>${fittings}</ul>`:''}</section>`);
  }
- const title=esc(S.current.title);
+ const title=esc(approved?.title||S.current.title);
  const page=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Scheda lavorazioni · ${title}</title>
  <style>body{font:14px system-ui;color:#132835;max-width:780px;margin:30px auto;padding:0 16px}section{border-top:1px solid #b8c6ca;margin-top:20px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccd4d8;padding:6px;text-align:left}svg{display:block}tr{break-inside:avoid}</style>
- <h1>Scheda lavorazioni · ${title}</h1><p>${esc(deliveryRevision())}</p><p>Quote in millimetri, origine in basso a sinistra della vista frontale. Per la geometria degli scassi usa il DXF della lastra e verifica gli elaborati prima della lavorazione.</p>
+ <h1>Scheda lavorazioni · ${title}</h1><p>${esc(approved?'Revisione approvata '+approved.revision:deliveryRevision())}</p>${approved?'<p>Commessa: '+esc(approved.jobTitle)+'</p>':''}<p>Quote in millimetri, origine in basso a sinistra della vista frontale. Per la geometria degli scassi usa il DXF della lastra e verifica gli elaborati prima della lavorazione.</p>
  ${sections.join('')}</html>`;
- download('scheda-lavorazioni-'+deliveryFilename()+'.html',page,'text/html;charset=utf-8');
+ if(printWindow){printWindow.document.open();printWindow.document.write(page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button><style>@media print{.print-action{display:none}section{break-inside:avoid}}</style></html>'));printWindow.document.close();return true}download('scheda-lavorazioni-'+deliveryFilename()+'.html',page,'text/html;charset=utf-8');
 }
 exportCSV=function(){const p=pricingModel(),rows=[['Voce','Valore'],['Superficie vetro m²',p.area.toFixed(2)],['Materiali €',p.material.toFixed(2)],['Accessori €',p.accessories.toFixed(2)],['Imponibile €',p.net.toFixed(2)],['IVA €',p.tax.toFixed(2)],['Totale €',p.total.toFixed(2)]];download('distinta-'+safeFile(S.current.title)+'.csv','\uFEFF'+rows.map(r=>r.map(v=>String(v)).join(';')).join('\r\n'),'text/csv')};
 const style=document.createElement('style');style.textContent=`
@@ -3154,3 +3155,18 @@ style.textContent+=`
 document.head.append(style);
 document.addEventListener('keydown',e=>{if(!document.body.classList.contains('vsActive'))return;if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}else if(e.key==='Delete'&&U.selected){e.preventDefault();remove()}});const oldNavigate=navigate;navigate=function(v){if(v!=='designer'){document.body.classList.remove('vsActive');disposeStudio();}else document.body.classList.add('vsActive');return oldNavigate(v)};
 })();
+
+// Read-only export context: reuse the existing geometry engine synchronously, then restore editor state.
+window.VS.productionExport=function(payload,panelId,format,printWindow=null){
+ const p=payload?.project;if(!p||!Number.isInteger(p.revision)||!Array.isArray(p.model?.objects)||!['pdf','dxf','dwg'].includes(format))throw Error('Revisione tecnica non valida');
+ const previous=S.current;
+ try{
+ S.current={id:p.id,title:p.title,revision:p.revision,model:structuredClone(p.model)};
+ const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind)&&(panelId===undefined||o.id===panelId));
+ if(!panels.length)throw Error('Lastra non disponibile');
+ for(const panel of panels){const issue=panelDeliveryIssue(panel);if(issue)throw Error(panel.name+': '+issue)}
+ const approved={revision:p.revision,title:p.title,jobTitle:payload.job.title};
+ if(format==='pdf')return exportWorkshopSheet(panelId,approved,printWindow);
+ return exportDXF(panelId,format,approved);
+ }finally{S.current=previous}
+};
