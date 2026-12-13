@@ -168,3 +168,14 @@ test('accepted quote material requests: optional stock, unknown code, no duplica
  const key=queue.data.items[0].id;assert.equal((await call('/api/business/purchases/requests/'+key,'PATCH',{status:'ordinato'})).status,200);
  assert.equal((await call(path,'POST',order)).status,409);
  }finally{db.sqlite.close()}});
+
+test('mixed accepted quote: simple sheets appear in production and accessories in material needs',async()=>{const {db,call,publish,pub}=await fixture();try{
+ const m=JSON.parse(model);m.quoteData.items.push({system:'materiale',description:'Maniglia inox',materialCode:'MAN-01',qty:3,unitPrice:25});
+ await db.prepare('UPDATE projects SET model=? WHERE id=?').bind(JSON.stringify(m),'qa').run();
+ const offer=await publish();assert.equal(offer.status,200,JSON.stringify(offer.data));
+ assert.equal((await pub(offer.data.token,'accept',{name:'Cliente A',confirmed:true})).status,200);
+ const prod=await call('/api/business/production');assert.equal(prod.status,200,JSON.stringify(prod.data));
+ const j=prod.data.items[0];assert.equal(j.panels.length,2);assert.equal(j.project_id,'qa');
+ const approved=await call('/api/business/production/'+j.id+'/approve','POST',{revision:j.revision,project_id:j.project_id,panels:j.panels.map(p=>({id:p.id,operations:p.operations}))});assert.equal(approved.status,200,JSON.stringify(approved.data));
+ const needs=await call('/api/business/stock/materials/'+j.id);assert.equal(needs.status,200);assert.equal(needs.data.items.find(n=>n.code==='MAN-01').quantity,3);
+ }finally{db.sqlite.close()}});
