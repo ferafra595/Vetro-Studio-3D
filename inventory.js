@@ -49,7 +49,7 @@ export async function inventory(db,t,path,method,x){
  const norm=v=>String(v||'').trim().toLowerCase();
  const tracked=await rows("SELECT id,stock_id,qty FROM vs_stock_moves WHERE tenant_id=? AND job_id=? AND kind='riserva' AND id LIKE 'mat-%'",t,j.id);
  const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s)),match=!n.review&&n.kind==='ferramenta'&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,available:s.on_hand-s.reserved})),suggested:match?.id||null,reservation:tracked.find(v=>v.id==='mat-'+j.id+'-'+n.key)||null,request:requests.find(r=>r.source_key===n.key)||null}});
- if(method==='GET')return res({items:suggested,reservations,stock:items.map(s=>({id:s.id,sku:s.sku,name:s.name,available:s.on_hand-s.reserved})),closed:['completata','annullata'].includes(j.status)});
+ if(method==='GET')return res({items:suggested,reservations,stock:items.map(s=>({id:s.id,sku:s.sku,name:s.name,unit_cost_cents:s.unit_cost_cents,available:s.on_hand-s.reserved})),closed:['completata','annullata'].includes(j.status)});
  if(method==='POST'){
  if(['completata','annullata'].includes(j.status))return bad('Commessa chiusa',409);
  const n=needs.find(n=>n.key===x.source_key);if(!n||!qty(x.qty)||!['reserve','order'].includes(x.action))return bad('Materiale o quantità non validi');
@@ -106,8 +106,8 @@ export async function inventory(db,t,path,method,x){
  const s=await stock(x.stock_id),key=text(x.request_id,80);
  if(!s||!qty(x.qty)||!key||!/^[\w-]+$/.test(key)||x.confirmed!==true)return bad('Conferma materiale e consumo effettivo');
  const existing=await get('vs_stock_moves',key);if(existing)return existing.job_id===j.id&&existing.stock_id===s.id&&existing.kind==='consumo'&&existing.qty===x.qty?res({ok:true,already:true}):bad('Identificativo già utilizzato',409);
- const cost=s.unit_cost_cents*x.qty;if(!Number.isSafeInteger(cost))return bad('Costo non valido');
- await db.batch([q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'consumo',?,?,?)",key,t,s.id,j.id,x.qty,s.unit_cost_cents,'Consumo effettivo da commessa'),...(cost>0?[q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",key,t,j.id,s.name+' × '+x.qty,cost)]:[])]);
+ const unit=money(x.unit_cost);if(unit===null)return bad('Conferma il costo unitario effettivo');const cost=unit*x.qty;if(!Number.isSafeInteger(cost))return bad('Costo non valido');
+ await db.batch([q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'consumo',?,?,?)",key,t,s.id,j.id,x.qty,unit,'Consumo effettivo da commessa'),...(cost>0?[q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",key,t,j.id,s.name+' × '+x.qty,cost)]:[])]);
  return res({ok:true,cost_cents:cost});
  }
  if(path==='stock/moves'&&method==='POST'){
