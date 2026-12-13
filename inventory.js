@@ -3,6 +3,7 @@ schema.push("CREATE TRIGGER IF NOT EXISTS vs_stock_move_guard_v2 BEFORE INSERT O
 // Never recreate the legacy trigger on a later isolate.
 schema.splice(schema.findIndex(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS vs_stock_move_guard ')),1);
 schema.push("CREATE TABLE IF NOT EXISTS vs_material_requests(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,job_id TEXT NOT NULL,source_key TEXT NOT NULL,description TEXT NOT NULL,sku TEXT NOT NULL DEFAULT '',stock_id TEXT,qty INTEGER NOT NULL CHECK(qty>0),order_on TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'da_ordinare' CHECK(status IN ('da_ordinare','ordinato','ricevuto','annullato')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,job_id,source_key))");
+schema.push("CREATE TABLE IF NOT EXISTS vs_stock_sale_prices(tenant_id TEXT NOT NULL,stock_id TEXT NOT NULL,sale_cents INTEGER NOT NULL CHECK(sale_cents>=0),PRIMARY KEY(tenant_id,stock_id))");
 const ready=new WeakMap();
 function materialNeeds(snapshot){
  let m;try{m=JSON.parse(snapshot).model}catch{return []}
@@ -11,7 +12,7 @@ function materialNeeds(snapshot){
  if(m?.type==='glass_quote'){
  for(const [i,o] of (m.quoteData?.items||[]).entries()){
  const n=Number(o.qty),w=Number(o.width),h=Number(o.height),d=Number(o.thickness);
- if(o.system==='materiale'){add('quote-'+i,[o.description,o.notes].filter(Boolean).join(' · '),'ferramenta',n,{code:text(o.materialCode,60)});continue;}
+ if(o.system==='materiale'){add('quote-'+i,[o.description,o.notes].filter(Boolean).join(' · '),['lastra','consumabile','ferramenta'].includes(o.stockKind)?o.stockKind:'ferramenta',n,{code:text(o.materialCode,60),stockId:text(o.stockId,80),w:Number(o.stockWidth)||0,h:Number(o.stockHeight)||0,d:Number(o.stockThickness)||0});continue;}
  if(![w,h,d].every(v=>Number.isFinite(v)&&v>0))continue;
  // Complex configurations are commercial assemblies, not a confirmed cutting list.
  const simple=o.system==='lastra'&&Number(o.panels||1)===1;
@@ -39,17 +40,17 @@ export async function inventory(db,t,path,method,x){
  const q=(s,...a)=>db.prepare(s).bind(...a), rows=async(s,...a)=>(await q(s,...a).all()).results;
  const get=(table,key)=>q('SELECT * FROM '+table+' WHERE tenant_id=? AND id=?',t,key).first();
  const stock=key=>get('vs_stock',key), job=key=>get('vs_jobs',key);
- const balances="SELECT s.*,COALESCE(SUM(CASE m.kind WHEN 'carico' THEN m.qty WHEN 'scarico' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) on_hand,COALESCE(SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) reserved FROM vs_stock s LEFT JOIN vs_stock_moves m ON m.tenant_id=s.tenant_id AND m.stock_id=s.id WHERE s.tenant_id=? GROUP BY s.id ORDER BY s.name";
+ const balances="SELECT s.*,sp.sale_cents,COALESCE(SUM(CASE m.kind WHEN 'carico' THEN m.qty WHEN 'scarico' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) on_hand,COALESCE(SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) reserved FROM vs_stock s LEFT JOIN vs_stock_sale_prices sp ON sp.tenant_id=s.tenant_id AND sp.stock_id=s.id LEFT JOIN vs_stock_moves m ON m.tenant_id=s.tenant_id AND m.stock_id=s.id WHERE s.tenant_id=? GROUP BY s.id ORDER BY s.name";
  try{
  const mm=path.match(/^stock\/materials\/([\w-]+)$/);
  if(mm){
  const j=await job(mm[1]);if(!j)return bad('Commessa non trovata',404);
  const needs=materialNeeds(j.quote_snapshot),items=await rows(balances,t),requests=await rows('SELECT * FROM vs_material_requests WHERE tenant_id=? AND job_id=?',t,j.id);
  const reservations=await rows("SELECT stock_id,SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END) reserved,SUM(CASE kind WHEN 'consumo' THEN qty ELSE 0 END) consumed FROM vs_stock_moves WHERE tenant_id=? AND job_id=? GROUP BY stock_id",t,j.id);
- const compatible=(n,s)=>n.kind==='lastra'?['lastra','rimanenza'].includes(s.kind)&&s.thickness_mm===n.d&&((s.width_mm>=n.w&&s.height_mm>=n.h)||(s.width_mm>=n.h&&s.height_mm>=n.w)):n.kind==='ferramenta'&&s.kind==='ferramenta';
+ const compatible=(n,s)=>n.kind==='lastra'?['lastra','rimanenza'].includes(s.kind)&&s.thickness_mm===n.d&&((s.width_mm>=n.w&&s.height_mm>=n.h)||(s.width_mm>=n.h&&s.height_mm>=n.w)):n.kind===s.kind;
  const norm=v=>String(v||'').trim().toLowerCase();
  const tracked=await rows("SELECT id,stock_id,qty FROM vs_stock_moves WHERE tenant_id=? AND job_id=? AND kind='riserva' AND id LIKE 'mat-%'",t,j.id);
- const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s)),match=!n.review&&n.kind==='ferramenta'&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,available:s.on_hand-s.reserved})),suggested:match?.id||null,reservation:tracked.find(v=>v.id==='mat-'+j.id+'-'+n.key)||null,request:requests.find(r=>r.source_key===n.key)||null}});
+ const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s)),match=!n.review?(candidates.find(s=>n.stockId&&s.id===n.stockId)||((n.kind!=='lastra'||n.stockId)&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,available:s.on_hand-s.reserved})),suggested:match?.id||null,reservation:tracked.find(v=>v.id==='mat-'+j.id+'-'+n.key)||null,request:requests.find(r=>r.source_key===n.key)||null}});
  if(method==='GET')return res({items:suggested,reservations,stock:items.map(s=>({id:s.id,sku:s.sku,name:s.name,unit_cost_cents:s.unit_cost_cents,available:s.on_hand-s.reserved})),closed:['completata','annullata'].includes(j.status)});
  if(method==='POST'){
  if(['completata','annullata'].includes(j.status))return bad('Commessa chiusa',409);
@@ -87,6 +88,14 @@ export async function inventory(db,t,path,method,x){
  }
  const result=await q('UPDATE vs_material_requests SET status=? WHERE tenant_id=? AND id=? AND status=?',status,t,r.id,r.status).run();return result.meta.changes?res({ok:true}):bad('Richiesta modificata',409);
  }
+ if(path==='stock/quote-catalogue'&&method==='GET')return res({items:(await rows(balances,t)).filter(s=>['ferramenta','consumabile','lastra'].includes(s.kind)).map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,width_mm:s.width_mm,height_mm:s.height_mm,thickness_mm:s.thickness_mm,sale_cents:s.sale_cents,available:s.on_hand-s.reserved}))});
+ const priceRoute=path.match(/^stock\/([\w-]+)\/sale-price$/);
+ if(priceRoute&&method==='PATCH'){
+ const s=await stock(priceRoute[1]);if(!s)return bad('Articolo non trovato',404);
+ if(x.sale_price===null){await q('DELETE FROM vs_stock_sale_prices WHERE tenant_id=? AND stock_id=?',t,s.id).run();return res({ok:true})}
+ const price=money(x.sale_price);if(price===null)return bad('Prezzo di vendita non valido');
+ await q('INSERT INTO vs_stock_sale_prices(tenant_id,stock_id,sale_cents) VALUES(?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET sale_cents=excluded.sale_cents',t,s.id,price).run();return res({ok:true});
+ }
  if(path==='stock'&&method==='GET')return res({items:await rows(balances,t)});
  if(path==='suppliers'&&method==='GET')return res({items:await rows('SELECT * FROM vs_suppliers WHERE tenant_id=? ORDER BY name',t)});
  if(path==='suppliers'&&method==='POST'){if(!text(x.name))return bad('Ragione sociale obbligatoria');const key=id();await q('INSERT INTO vs_suppliers(id,tenant_id,name,vat,email,phone,address,notes) VALUES(?,?,?,?,?,?,?,?)',key,t,text(x.name),text(x.vat,40),text(x.email),text(x.phone,50),text(x.address,400),text(x.notes,2000)).run();return res({id:key})}
@@ -97,7 +106,8 @@ export async function inventory(db,t,path,method,x){
   if(!sku||!name||!['lastra','rimanenza','ferramenta','consumabile'].includes(kind)||cost===null||![w,h,d].every(dim)||!Number.isSafeInteger(min)||min<0)return bad('Dati articolo non validi');
   if(['lastra','rimanenza'].includes(kind)&&(!w||!h||!d||!text(x.material)))return bad('Materiale e misure obbligatori');
   if(kind==='rimanenza')return bad('Registra la rimanenza mediante la lavorazione di una lastra');
-  const key=id();await q('INSERT INTO vs_stock(id,tenant_id,sku,name,kind,material,width_mm,height_mm,thickness_mm,location,unit_cost_cents,min_qty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',key,t,sku,name,kind,text(x.material),w,h,d,text(x.location),cost,min).run();return res({id:key})
+  const sale=x.sale_price==null?null:money(x.sale_price);if(x.sale_price!=null&&sale===null)return bad('Prezzo di vendita non valido');
+ const key=id();await db.batch([q('INSERT INTO vs_stock(id,tenant_id,sku,name,kind,material,width_mm,height_mm,thickness_mm,location,unit_cost_cents,min_qty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',key,t,sku,name,kind,text(x.material),w,h,d,text(x.location),cost,min),...(sale===null?[]:[q('INSERT INTO vs_stock_sale_prices(tenant_id,stock_id,sale_cents) VALUES(?,?,?)',t,key,sale)])]);return res({id:key})
  }
  if(path==='stock/moves'&&method==='GET')return res({items:await rows('SELECT m.*,s.name stock_name,j.title job_title FROM vs_stock_moves m JOIN vs_stock s ON s.id=m.stock_id AND s.tenant_id=m.tenant_id LEFT JOIN vs_jobs j ON j.id=m.job_id AND j.tenant_id=m.tenant_id WHERE m.tenant_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 500',t)});
  if(path==='stock/reservations'&&method==='GET')return res({items:await rows("SELECT m.stock_id,m.job_id,s.name stock_name,j.title job_title,SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END) qty FROM vs_stock_moves m JOIN vs_stock s ON s.id=m.stock_id AND s.tenant_id=m.tenant_id JOIN vs_jobs j ON j.id=m.job_id AND j.tenant_id=m.tenant_id WHERE m.tenant_id=? GROUP BY m.stock_id,m.job_id HAVING qty>0",t)});
