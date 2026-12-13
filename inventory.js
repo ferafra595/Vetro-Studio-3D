@@ -47,7 +47,8 @@ export async function inventory(db,t,path,method,x){
  const reservations=await rows("SELECT stock_id,SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END) reserved,SUM(CASE kind WHEN 'consumo' THEN qty ELSE 0 END) consumed FROM vs_stock_moves WHERE tenant_id=? AND job_id=? GROUP BY stock_id",t,j.id);
  const compatible=(n,s)=>n.kind==='lastra'?['lastra','rimanenza'].includes(s.kind)&&s.thickness_mm===n.d&&((s.width_mm>=n.w&&s.height_mm>=n.h)||(s.width_mm>=n.h&&s.height_mm>=n.w)):n.kind==='ferramenta'&&s.kind==='ferramenta';
  const norm=v=>String(v||'').trim().toLowerCase();
- const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s)),match=!n.review&&n.kind==='ferramenta'&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,available:s.on_hand-s.reserved})),suggested:match?.id||null,request:requests.find(r=>r.source_key===n.key)||null}});
+ const tracked=await rows("SELECT id,stock_id,qty FROM vs_stock_moves WHERE tenant_id=? AND job_id=? AND kind='riserva' AND id LIKE 'mat-%'",t,j.id);
+ const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s)),match=!n.review&&n.kind==='ferramenta'&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,available:s.on_hand-s.reserved})),suggested:match?.id||null,reservation:tracked.find(v=>v.id==='mat-'+j.id+'-'+n.key)||null,request:requests.find(r=>r.source_key===n.key)||null}});
  if(method==='GET')return res({items:suggested,reservations,stock:items.map(s=>({id:s.id,sku:s.sku,name:s.name,available:s.on_hand-s.reserved})),closed:['completata','annullata'].includes(j.status)});
  if(method==='POST'){
  if(['completata','annullata'].includes(j.status))return bad('Commessa chiusa',409);
@@ -55,12 +56,12 @@ export async function inventory(db,t,path,method,x){
  const s=x.stock_id?items.find(s=>s.id===x.stock_id):null;if(x.stock_id&&!s)return bad('Articolo non trovato');
  if(s&&!compatible(n,s))return bad('Articolo non compatibile per categoria o dimensioni');
  if(x.action==='reserve'){
- if(!s||n.review||x.confirmed!==true||x.qty>n.quantity)return bad('Conferma la compatibilità e la quantità del materiale');
+ if(!s||n.review||x.confirmed!==true||x.qty>n.quantity-(requests.find(r=>r.source_key===n.key&&r.status!=='annullato')?.qty||0))return bad('Conferma la compatibilità e la quantità del materiale');
  const key='mat-'+j.id+'-'+n.key;
  const old=await get('vs_stock_moves',key);if(old)return old.stock_id===s.id&&old.qty===x.qty?res({ok:true,already:true}):bad('Riserva già registrata: gestiscila nelle movimentazioni',409);
  await q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'riserva',?,?,?)",key,t,s.id,j.id,x.qty,s.unit_cost_cents,'Distinta '+n.description).run();return res({ok:true});
  }
- if(!date(x.order_on)||!x.order_on||x.qty>n.quantity)return bad('Data o quantità non valide');
+ if(!date(x.order_on)||!x.order_on||x.qty>n.quantity-(tracked.find(v=>v.id==='mat-'+j.id+'-'+n.key)?.qty||0))return bad('Data o quantità non valide');
  const old=requests.find(r=>r.source_key===n.key);if(old&&old.status!=='da_ordinare'&&old.status!=='annullato')return bad('Materiale già ordinato o ricevuto',409);
  await q("INSERT INTO vs_material_requests(id,tenant_id,job_id,source_key,description,sku,stock_id,qty,order_on) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND id=? AND status NOT IN ('completata','annullata')) ON CONFLICT(tenant_id,job_id,source_key) DO UPDATE SET description=excluded.description,sku=excluded.sku,stock_id=excluded.stock_id,qty=excluded.qty,order_on=excluded.order_on,status='da_ordinare' WHERE vs_material_requests.status IN ('da_ordinare','annullato')",id(),t,j.id,n.key,n.description,s?.sku||n.code||'',s?.kind==='rimanenza'?null:s?.id||null,x.qty,x.order_on,t,j.id).run();return res({ok:true});
  }
