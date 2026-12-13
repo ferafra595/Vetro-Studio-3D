@@ -49,11 +49,48 @@ export async function business(req,env,u){
  const jobs=await rows("SELECT j.id,j.title,j.status,j.due_date,j.project_id,c.name client_name,p.title project_title,p.revision,p.model FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY COALESCE(j.due_date,'9999-12-31'),j.created_at",t);
  const plans=await rows('SELECT * FROM vs_production_plans WHERE tenant_id=?',t),ops=await rows('SELECT o.*,a.assignee_id,a.assignee_name FROM vs_job_operations o LEFT JOIN vs_production_assignments a ON a.tenant_id=o.tenant_id AND a.operation_id=o.id WHERE o.tenant_id=?',t);
  const staffTable=await query("SELECT name FROM sqlite_master WHERE type='table' AND name='vs_staff'").first();const operators=staffTable?await rows("SELECT s.user_id id,s.name FROM vs_staff s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=? AND u.active=1 AND s.role='produzione' ORDER BY s.name",t):[];
+ const delivery=await rows("SELECT id,job_id,kind,starts_at,ends_at,status,notes FROM vs_agenda WHERE tenant_id=? AND kind IN ('consegna','montaggio') AND status!='annullato' ORDER BY starts_at",t);
  return response({operators,items:jobs.map(({model,...j})=>{let panels=[],issue='';try{panels=productionPanels(decode(model));if(!panels.length)issue=j.project_id?'Nessuna lastra tecnica disponibile':'Progetto tecnico non collegato'}catch(e){issue=e.message}
  const history=plans.filter(p=>p.job_id===j.id),plan=history.find(p=>p.revision===j.revision&&p.project_id===j.project_id),current=ops.filter(o=>o.job_id===j.id&&o.revision===j.revision);
  if(plan)panels=decode(plan.panels)||[];const done=current.filter(o=>o.status==='completata').length,total=current.length,blocked=current.filter(o=>o.status==='bloccata').length;
- return {...j,panels,issue,approved:!!plan,approved_at:plan?.approved_at||null,obsolete:!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&total?Math.round(done/total*100):0};
+ return {...j,delivery:delivery.filter(a=>a.job_id===j.id),panels,issue,approved:!!plan,approved_at:plan?.approved_at||null,obsolete:!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&total?Math.round(done/total*100):0};
  })});
+ }
+ const dispatch=path.match(/^production\/([\w-]+)\/dispatch$/);
+ if(dispatch&&method==='POST'){
+ const j=await job(dispatch[1]);if(!j)return error('Commessa non trovata',404);
+ const action=x.action;
+ if(!['ready','schedule','finish'].includes(action))return error('Azione non valida');
+ if(!['titolare','commerciale','produzione'].includes(u.staff_role||'titolare')||u.staff_role==='produzione'&&action!=='ready')return error('Permessi insufficienti',403);
+ const p=j.project_id&&await project(j.project_id);
+ if(!p||x.revision!==p.revision)return error('Revisione modificata o progetto assente',409);
+ const plan=await query('SELECT panels FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=?',t,j.id,p.id,p.revision).first();
+ if(!plan)return error('Approva prima la revisione tecnica',409);
+ const panels=decode(plan.panels);if(!Array.isArray(panels)||!panels.length)return error('Scheda tecnica non valida',409);
+ // The guard is evaluated in the write itself; all planned operations and each quality check must exist and be complete.
+ const guard="EXISTS(SELECT 1 FROM projects p JOIN vs_production_plans a ON a.tenant_id=p.tenant_id AND a.project_id=p.id AND a.revision=p.revision WHERE p.tenant_id=vs_jobs.tenant_id AND p.id=vs_jobs.project_id AND p.revision=? AND a.job_id=vs_jobs.id AND json_array_length(a.panels)>0 AND NOT EXISTS(SELECT 1 FROM json_each(a.panels) v JOIN json_each(json_extract(v.value,'$.operations')) k WHERE NOT EXISTS(SELECT 1 FROM vs_job_operations o WHERE o.tenant_id=a.tenant_id AND o.job_id=a.job_id AND o.revision=a.revision AND o.panel_id=json_extract(v.value,'$.id') AND o.operation=k.value AND o.status='completata')) AND NOT EXISTS(SELECT 1 FROM vs_job_operations o WHERE o.tenant_id=a.tenant_id AND o.job_id=a.job_id AND o.revision=a.revision AND o.status!='completata'))";
+ if(action==='ready'){
+ if(j.status==='pronta'||j.status==='montaggio')return response({ok:true});
+ const result=await query("UPDATE vs_jobs SET status='pronta',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? AND status IN ('confermata','progettazione','produzione') AND "+guard,t,j.id,p.revision).run();
+ return result.meta.changes?response({ok:true}):error('Completa tutte le lavorazioni e il controllo qualità',409);
+ }
+ if(!['pronta','montaggio'].includes(j.status))return error('Conferma prima la fine produzione',409);
+ if(action==='schedule'){
+ const start=Date.parse(x.starts_at),end=Date.parse(x.ends_at),kind=x.kind;
+ if(!['consegna','montaggio'].includes(kind)||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return error('Tipo, data e orari validi obbligatori');
+ const key=id(),starts=new Date(start).toISOString(),ends=new Date(end).toISOString(),due=new Date(start).toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'});
+ const existing=await query("SELECT id FROM vs_agenda WHERE tenant_id=? AND job_id=? AND kind IN ('consegna','montaggio') AND status='programmato'",t,j.id).first();
+ const statements=[
+ query("UPDATE vs_jobs SET due_date=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? AND status IN ('pronta','montaggio') AND "+guard,due,t,j.id,p.revision),
+ query("UPDATE vs_agenda SET status='annullato' WHERE tenant_id=? AND job_id=? AND kind IN ('consegna','montaggio') AND status='programmato' AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND id=? AND status IN ('pronta','montaggio') AND "+guard+")",t,j.id,t,j.id,p.revision),
+ query("INSERT INTO vs_agenda(id,tenant_id,job_id,title,kind,starts_at,ends_at,notes) SELECT ?,tenant_id,id,?,?,?,?,? FROM vs_jobs WHERE tenant_id=? AND id=? AND status IN ('pronta','montaggio') AND "+guard,key,(kind==='montaggio'?'Montaggio · ':'Consegna · ')+j.title,kind,starts,ends,txt(x.notes,2000),t,j.id,p.revision)];
+ const result=await db.batch(statements);return result[2].meta.changes?response({ok:true,id:key,replaced:!!existing}):error('Pianificazione non effettuata: aggiorna la commessa',409);
+ }
+ if(x.confirmed!==true)return error('Conferma la consegna o il montaggio effettivo');
+ const stockTable=await query("SELECT name FROM sqlite_master WHERE type='table' AND name='vs_stock_moves'").first();
+ const stockGuard=stockTable?" AND NOT EXISTS(SELECT 1 FROM vs_stock_moves m WHERE m.tenant_id=vs_jobs.tenant_id AND m.job_id=vs_jobs.id GROUP BY m.stock_id HAVING SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END)>0)":"";
+ const result=await db.batch([query("UPDATE vs_jobs SET status='completata',updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=? AND status IN ('pronta','montaggio') AND "+guard+stockGuard,t,j.id,p.revision),query("UPDATE vs_agenda SET status='completato' WHERE tenant_id=? AND job_id=? AND kind IN ('consegna','montaggio') AND status='programmato' AND EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND id=? AND status='completata')",t,j.id,t,j.id)]);
+ return result[0].meta.changes?response({ok:true}):error('Verifica lavorazioni, revisione e materiali ancora riservati prima di chiudere',409);
  }
  const assign=path.match(/^production\/([\w-]+)\/assign$/);
  if(assign&&method==='PATCH'){
