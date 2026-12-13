@@ -154,3 +154,17 @@ test('fiscal preflight, XML archive and manual transmission preserve tenant isol
  assert.equal((await call(path+'/transmissions')).data.state,'trasmessa');
  assert.equal((await call(path+'/transmissions','POST',{state:'trasmessa',reference:'test-receipt',event_on:today()})).status,409);
  }finally{db.sqlite.close()}});
+
+test('accepted quote material requests: optional stock, unknown code, no duplicate queue entries, tenant isolation',async()=>{const {db,call}=await fixture();try{
+ const j=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(j.status,200,JSON.stringify(j.data));
+ const path='/api/business/stock/materials/'+j.data.id;
+ const list=await call(path);assert.equal(list.status,200);assert.equal(list.data.items.length,1);const n=list.data.items[0];assert.equal(n.quantity,2);
+ const order={source_key:n.key,action:'order',stock_id:null,qty:2,order_on:today()};
+ assert.equal((await call(path,'POST',order)).status,200);
+ assert.equal((await call(path,'POST',order)).status,200);
+ const queue=await call('/api/business/purchases/requests');assert.equal(queue.status,200);assert.equal(queue.data.items.length,1);assert.equal(queue.data.items[0].sku,'');assert.equal(queue.data.items[0].qty,2);
+ assert.equal((await call(path,'GET',undefined,'session-b')).status,404);
+ assert.equal((await call('/api/business/purchases/requests','GET',undefined,'session-b')).data.items.length,0);
+ const key=queue.data.items[0].id;assert.equal((await call('/api/business/purchases/requests/'+key,'PATCH',{status:'ordinato'})).status,200);
+ assert.equal((await call(path,'POST',order)).status,409);
+ }finally{db.sqlite.close()}});
