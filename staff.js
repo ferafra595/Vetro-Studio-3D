@@ -12,6 +12,7 @@ export function allowed(role,path,method){
  if(['commerciale','produzione'].includes(role)&&/^business\/production\/[\w-]+\/operations$/.test(p)&&method==='PATCH')return true;
  if(role==='commerciale'&&/^business\/production\/[\w-]+\/assign$/.test(p)&&method==='PATCH')return true;
  if(['commerciale','produzione'].includes(role)&&/^business\/production\/[\w-]+\/dispatch$/.test(p)&&method==='POST')return true;
+ if(role==='commerciale'&&(/^business\/stock\/materials\/[\w-]+$/.test(p)&&['GET','POST'].includes(method)||p==='business/purchases/requests'&&read(method)))return true;
  if(role==='commerciale')return /^business\/offers(?:\/|$)/.test(p)&&['GET','POST'].includes(method)||/^business\/crm\//.test(p)&&['GET','POST','PATCH'].includes(method)||/^(clients|projects|catalogue)(\/|$)/.test(p)&&method!=='DELETE'&&(!p.startsWith('catalogue')||read(method))||/^business\/(jobs|agenda)(\/|$)/.test(p)||/^business\/operations(?:\/[\w-]+)?$/.test(p)&&['GET','POST','PATCH'].includes(method)||p==='business/costs'&&method==='POST';
  if(role==='tecnico')return /^(projects|technical-accessories|catalogue)(\/|$)/.test(p)&&method!=='DELETE'&&(!p.startsWith('catalogue')||read(method))||p==='clients'&&read(method)||/^business\/(operations|agenda)(\/|$)/.test(p)&&read(method);
  if(role==='produzione')return /^business\/operations(?:\/[\w-]+)?$/.test(p)&&['GET','PATCH'].includes(method)||p==='business/agenda'&&read(method);
