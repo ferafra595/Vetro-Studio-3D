@@ -29,21 +29,6 @@ export async function finance(db,t,path,method,x){
  await db.batch(entries.map((p,i)=>q('INSERT INTO vs_job_payments(id,tenant_id,job_id,amount_cents,paid_on,method,notes) VALUES(?,?,?,?,?,?,?)',key+'-'+i,t,p.id,p.amount,x.paid_on,x.method,txt(x.notes,900))));
  return out({ok:true,id:key,total_cents:entries.reduce((n,p)=>n+p.amount,0)});
  }
- const jm=path.match(/^job-payments\/([\w-]+)(?:\/([\w-]+)\/allocate)?$/);
- if(jm){const j=await get('vs_jobs',jm[1]);if(!j)return bad('Commessa non trovata',404);
- if(method==='GET'&&!jm[2]){
- const items=await rows("SELECT c.*,COALESCE((SELECT SUM(a.amount_cents) FROM vs_payment_allocations a WHERE a.tenant_id=c.tenant_id AND a.payment_id=c.id),0) allocated_cents FROM vs_job_cash c WHERE tenant_id=? AND job_id=? ORDER BY paid_on DESC,created_at DESC",t,j.id);
- const paid=items.reduce((a,p)=>a+(p.kind==='nota_credito'?-1:1)*p.amount_cents,0);const allocations=await rows("SELECT a.* FROM vs_payment_allocations a JOIN vs_job_payments p ON p.tenant_id=a.tenant_id AND p.id=a.payment_id WHERE a.tenant_id=? AND p.job_id=?",t,j.id);
- return out({items,allocations,paid_cents:paid,residual_cents:Math.max(0,j.gross_cents-paid),total_cents:j.gross_cents});
- }
- if(method==='POST'&&!jm[2]){
- const amount=money(x.amount),key=txt(x.request_id,80);
- if(!amount||!day(x.paid_on)||x.paid_on>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})||!['bonifico','contanti','carta','assegno','altro'].includes(x.method)||!/^[-\w]+$/.test(key))return bad('Importo, data effettiva e metodo validi obbligatori');
- const prev=await get('vs_job_payments',key);if(prev)return prev.job_id===j.id&&prev.amount_cents===amount&&prev.paid_on===x.paid_on&&prev.method===x.method?out({ok:true,id:key}):bad('Operazione già utilizzata',409);
- await q('INSERT INTO vs_job_payments(id,tenant_id,job_id,amount_cents,paid_on,method,notes) VALUES(?,?,?,?,?,?,?)',key,t,j.id,amount,x.paid_on,x.method,txt(x.notes,1000)).run();return out({ok:true,id:key});
- }
- if(method==='POST'&&jm[2]){const p=await get('vs_job_payments',jm[2]);if(p&&await q('SELECT 1 FROM vs_document_jobs WHERE tenant_id=? AND job_id=?',t,p.job_id).first())return bad('Pagamento già attribuito a fattura cumulativa',409);const d=await get('vs_documents',x.document_id),amount=money(x.amount);if(!p||p.job_id!==j.id||!d||d.job_id!==j.id||!amount)return bad('Pagamento, documento o importo non valido');const prev=await q('SELECT amount_cents FROM vs_payment_allocations WHERE tenant_id=? AND payment_id=? AND document_id=?',t,p.id,d.id).first();if(prev)return prev.amount_cents===amount?out({ok:true}):bad('Pagamento già associato a questo documento',409);await q('INSERT INTO vs_payment_allocations(payment_id,tenant_id,document_id,amount_cents) VALUES(?,?,?,?)',p.id,t,d.id,amount).run();return out({ok:true});}
- }
  if(path==='job-payments/group-invoice'&&method==='POST'){
  const ids=x.job_ids,client=txt(x.client_id,128);if(!Array.isArray(ids)||ids.length<2||ids.length>12||new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&/^[\w-]+$/.test(id)))return bad('Seleziona da 2 a 12 commesse');
  const customer=await get('clients',client),company=await q('SELECT name,vat,address,email,phone FROM tenants WHERE id=?',t).first();if(!customer||!company)return bad('Cliente non disponibile',404);
@@ -65,6 +50,21 @@ export async function finance(db,t,path,method,x){
  // A grouped document is paid by the source cash rows; allocations are represented by the immutable job links, not new receipts.
  const result=await db.batch(stm);if(!result[0].meta.changes)return bad('Dati cambiati nel frattempo: aggiorna la scheda',409);return out({id:key});
  }
+ const jm=path.match(/^job-payments\/([\w-]+)(?:\/([\w-]+)\/allocate)?$/);
+ if(jm){const j=await get('vs_jobs',jm[1]);if(!j)return bad('Commessa non trovata',404);
+ if(method==='GET'&&!jm[2]){
+ const items=await rows("SELECT c.*,COALESCE((SELECT SUM(a.amount_cents) FROM vs_payment_allocations a WHERE a.tenant_id=c.tenant_id AND a.payment_id=c.id),0) allocated_cents FROM vs_job_cash c WHERE tenant_id=? AND job_id=? ORDER BY paid_on DESC,created_at DESC",t,j.id);
+ const paid=items.reduce((a,p)=>a+(p.kind==='nota_credito'?-1:1)*p.amount_cents,0);const allocations=await rows("SELECT a.* FROM vs_payment_allocations a JOIN vs_job_payments p ON p.tenant_id=a.tenant_id AND p.id=a.payment_id WHERE a.tenant_id=? AND p.job_id=?",t,j.id);
+ return out({items,allocations,paid_cents:paid,residual_cents:Math.max(0,j.gross_cents-paid),total_cents:j.gross_cents});
+ }
+ if(method==='POST'&&!jm[2]){
+ const amount=money(x.amount),key=txt(x.request_id,80);
+ if(!amount||!day(x.paid_on)||x.paid_on>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'})||!['bonifico','contanti','carta','assegno','altro'].includes(x.method)||!/^[-\w]+$/.test(key))return bad('Importo, data effettiva e metodo validi obbligatori');
+ const prev=await get('vs_job_payments',key);if(prev)return prev.job_id===j.id&&prev.amount_cents===amount&&prev.paid_on===x.paid_on&&prev.method===x.method?out({ok:true,id:key}):bad('Operazione già utilizzata',409);
+ await q('INSERT INTO vs_job_payments(id,tenant_id,job_id,amount_cents,paid_on,method,notes) VALUES(?,?,?,?,?,?,?)',key,t,j.id,amount,x.paid_on,x.method,txt(x.notes,1000)).run();return out({ok:true,id:key});
+ }
+ if(method==='POST'&&jm[2]){const p=await get('vs_job_payments',jm[2]);if(p&&await q('SELECT 1 FROM vs_document_jobs WHERE tenant_id=? AND job_id=?',t,p.job_id).first())return bad('Pagamento già attribuito a fattura cumulativa',409);const d=await get('vs_documents',x.document_id),amount=money(x.amount);if(!p||p.job_id!==j.id||!d||d.job_id!==j.id||!amount)return bad('Pagamento, documento o importo non valido');const prev=await q('SELECT amount_cents FROM vs_payment_allocations WHERE tenant_id=? AND payment_id=? AND document_id=?',t,p.id,d.id).first();if(prev)return prev.amount_cents===amount?out({ok:true}):bad('Pagamento già associato a questo documento',409);await q('INSERT INTO vs_payment_allocations(payment_id,tenant_id,document_id,amount_cents) VALUES(?,?,?,?)',p.id,t,d.id,amount).run();return out({ok:true});}
+ }
  const final=path.match(/^job-payments\/([\w-]+)\/invoice$/);
  if(final&&method==='POST'){
  const j=await get('vs_jobs',final[1]);if(!j||j.status==='annullata')return bad('Commessa non disponibile',404);
@@ -81,7 +81,7 @@ export async function finance(db,t,path,method,x){
  const customer=await get('clients',j.client_id),company=await q('SELECT name,vat,address,email,phone FROM tenants WHERE id=?',t).first();
  if(!customer||!company)return bad('Anagrafiche mancanti');
  const tax=decode((await q('SELECT data FROM vs_client_tax WHERE tenant_id=? AND client_id=?',t,j.client_id).first())?.data);
- const prefs=decode((await q('SELECT data FROM tenant_preferences WHERE tenant_id=?',t).first())?.data);
+ const prefs=decode((await q("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_preferences'").first())?(await q('SELECT data FROM tenant_preferences WHERE tenant_id=?',t).first())?.data:null);
  const date=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),year=Number(date.slice(0,4)),key=uid(),kind=ds.length?'saldo':'fattura';
  const sellerTax=decode((await q('SELECT data FROM vs_fiscal_profiles WHERE tenant_id=?',t).first())?.data);
  const snap={customer:{...customer,tax},company,sellerTax,preferences:prefs,job:{id:j.id,title:j.title,quote_revision:j.quote_revision},transport:null};
