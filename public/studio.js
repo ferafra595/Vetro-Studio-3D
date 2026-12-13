@@ -3154,7 +3154,6 @@ style.textContent+=`
 `;
 document.head.append(style);
 document.addEventListener('keydown',e=>{if(!document.body.classList.contains('vsActive'))return;if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}else if(e.key==='Delete'&&U.selected){e.preventDefault();remove()}});const oldNavigate=navigate;navigate=function(v){if(v!=='designer'){document.body.classList.remove('vsActive');disposeStudio();}else document.body.classList.add('vsActive');return oldNavigate(v)};
-})();
 
 // Read-only export context: reuse the existing geometry engine synchronously, then restore editor state.
 window.VS.productionExport=function(payload,panelId,format,printWindow=null){
@@ -3170,3 +3169,5 @@ window.VS.productionExport=function(payload,panelId,format,printWindow=null){
  return exportDXF(panelId,format,approved);
  }finally{S.current=previous}
 };
+
+})();
