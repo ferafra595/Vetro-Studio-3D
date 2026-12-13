@@ -6,6 +6,7 @@ import worker from '../worker.js';
 import {offerSnapshot,offerState} from '../offers.js';
 import {ensure} from '../business.js';
 import {crmReady} from '../crm.js';
+import {financeReady} from '../finance.js';
 
 // SQLite-backed D1 contract adapter. No network, credentials or production writes.
 class D1 {
@@ -30,7 +31,7 @@ async function fixture(){
  db.sqlite.exec("INSERT OR IGNORE INTO plans(id,name,monthly,enabled,features) VALUES('enterprise','Enterprise',149,1,'{}'); INSERT INTO tenants(id,name,status,plan_id) VALUES('ta','Vetreria A','active','enterprise'),('tb','Vetreria B','active','enterprise'); INSERT INTO users(id,tenant_id,email,password_salt,password_hash,role) VALUES('ua','ta','a@example.test','s','h','tenant'),('ub','tb','b@example.test','s','h','tenant'); INSERT INTO clients(id,tenant_id,name) VALUES('ca','ta','Cliente A'),('cb','tb','Cliente B');");
  for(const [id,t,c] of [['qa','ta','ca'],['qb','tb','cb']])await db.prepare("INSERT INTO projects(id,tenant_id,client_id,title,status,model,quote) VALUES(?,?,?,'Vetrata','bozza',?,?)").bind(id,t,c,model,quote).run();
  for(const [id,token] of [['ua','session-a'],['ub','session-b']])await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash(token),id,new Date(Date.now()+86400000).toISOString()).run();
- await ensure(db);await crmReady(db);
+ await ensure(db);await crmReady(db);await financeReady(db);
  const env={DB:db};
  const call=async(path,method='GET',body,token='session-a')=>{const headers={'content-type':'application/json'};if(token)headers.cookie='vs_session='+token;const res=await worker.fetch(new Request('https://vetrostudio.test'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),env);return {status:res.status,data:await res.json()}};
  const publish=(extras={},token='session-a')=>call('/api/business/offers','POST',{quote_id:'qa',expires_on:today(30),deposit:300,terms:'Acconto prima della produzione; saldo alla consegna.',...extras},token);
