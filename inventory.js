@@ -2,7 +2,30 @@ const schema=["CREATE TABLE IF NOT EXISTS vs_suppliers(id TEXT PRIMARY KEY,tenan
 schema.push("CREATE TRIGGER IF NOT EXISTS vs_stock_move_guard_v2 BEFORE INSERT ON vs_stock_moves BEGIN\n SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM vs_stock WHERE id=NEW.stock_id AND tenant_id=NEW.tenant_id) THEN RAISE(ABORT,'stock missing') END;\n SELECT CASE WHEN NEW.kind IN ('riserva','rilascio','consumo') AND NOT EXISTS(SELECT 1 FROM vs_jobs WHERE id=NEW.job_id AND tenant_id=NEW.tenant_id AND (NEW.kind='rilascio' OR status NOT IN ('completata','annullata'))) THEN RAISE(ABORT,'job invalid') END;\n SELECT CASE WHEN NEW.kind IN ('scarico','riserva') AND NEW.qty > COALESCE((SELECT SUM(CASE kind WHEN 'carico' THEN qty WHEN 'scarico' THEN -qty WHEN 'riserva' THEN -qty WHEN 'rilascio' THEN qty ELSE 0 END) FROM vs_stock_moves WHERE tenant_id=NEW.tenant_id AND stock_id=NEW.stock_id),0) THEN RAISE(ABORT,'stock insufficient') END;\n SELECT CASE WHEN NEW.kind IN ('rilascio','consumo') AND NEW.qty > COALESCE((SELECT SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END) FROM vs_stock_moves WHERE tenant_id=NEW.tenant_id AND stock_id=NEW.stock_id AND job_id=NEW.job_id),0) THEN RAISE(ABORT,'reservation insufficient') END;\nEND;","DROP TRIGGER IF EXISTS vs_stock_move_guard");
 // Never recreate the legacy trigger on a later isolate.
 schema.splice(schema.findIndex(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS vs_stock_move_guard ')),1);
+schema.push("CREATE TABLE IF NOT EXISTS vs_material_requests(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,job_id TEXT NOT NULL,source_key TEXT NOT NULL,description TEXT NOT NULL,sku TEXT NOT NULL DEFAULT '',stock_id TEXT,qty INTEGER NOT NULL CHECK(qty>0),order_on TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'da_ordinare' CHECK(status IN ('da_ordinare','ordinato','ricevuto','annullato')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,job_id,source_key))");
 const ready=new WeakMap();
+function materialNeeds(snapshot){
+ let m;try{m=JSON.parse(snapshot).model}catch{return []}
+ const needs=[];
+ const add=(key,description,kind,quantity,extra={})=>{if(Number.isSafeInteger(quantity)&&quantity>0&&quantity<=1000000)needs.push({key,description:text(description,300),kind,quantity,...extra})};
+ if(m?.type==='glass_quote'){
+ for(const [i,o] of (m.quoteData?.items||[]).entries()){
+ const n=Number(o.qty),w=Number(o.width),h=Number(o.height),d=Number(o.thickness);
+ if(![w,h,d].every(v=>Number.isFinite(v)&&v>0))continue;
+ // Complex configurations are commercial assemblies, not a confirmed cutting list.
+ const simple=o.system==='lastra'&&Number(o.panels||1)===1;
+ add('quote-'+i,(o.description||'Vetro')+' · '+[o.glass,o.finish].filter(Boolean).join(' ')+' · '+w+' × '+h+' × '+d+' mm',simple?'lastra':'configurazione',n,{w,h,d,material:[o.glass,o.finish].filter(Boolean).join(' '),review:!simple});
+ }
+ }else for(const [i,o] of (m?.objects||[]).entries()){
+ if(o.visualDetail)continue;
+ if(['glass','mirror'].includes(o.kind)){
+ const w=Number(o.w),h=Number(o.h),d=Number(o.d);if(![w,h,d].every(v=>Number.isFinite(v)&&v>0))continue;
+ add('obj-'+i,(o.name||'Lastra')+' · '+w+' × '+h+' × '+d+' mm','lastra',1,{w,h,d,material:o.kind==='mirror'?'specchio':o.finish||'',review:!!o.curve});
+ }else if(['accessory','profile'].includes(o.kind))add('obj-'+i,o.name||'Ferramenta','ferramenta',1,{code:text(o.technicalCode,60),review:o.kind==='profile'});
+ }
+ return needs;
+}
+
 const res=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store'}});
 const bad=(s,status=400)=>res({error:s},status);
 const id=()=>crypto.randomUUID(), text=(v,n=200)=>String(v??'').trim().slice(0,n);
@@ -17,6 +40,38 @@ export async function inventory(db,t,path,method,x){
  const stock=key=>get('vs_stock',key), job=key=>get('vs_jobs',key);
  const balances="SELECT s.*,COALESCE(SUM(CASE m.kind WHEN 'carico' THEN m.qty WHEN 'scarico' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) on_hand,COALESCE(SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) reserved FROM vs_stock s LEFT JOIN vs_stock_moves m ON m.tenant_id=s.tenant_id AND m.stock_id=s.id WHERE s.tenant_id=? GROUP BY s.id ORDER BY s.name";
  try{
+ const mm=path.match(/^stock\/materials\/([\w-]+)$/);
+ if(mm){
+ const j=await job(mm[1]);if(!j)return bad('Commessa non trovata',404);
+ const needs=materialNeeds(j.quote_snapshot),items=await rows(balances,t),requests=await rows('SELECT * FROM vs_material_requests WHERE tenant_id=? AND job_id=?',t,j.id);
+ const reservations=await rows("SELECT stock_id,SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END) reserved,SUM(CASE kind WHEN 'consumo' THEN qty ELSE 0 END) consumed FROM vs_stock_moves WHERE tenant_id=? AND job_id=? GROUP BY stock_id",t,j.id);
+ const compatible=(n,s)=>n.kind==='lastra'?['lastra','rimanenza'].includes(s.kind)&&s.thickness_mm===n.d&&((s.width_mm>=n.w&&s.height_mm>=n.h)||(s.width_mm>=n.h&&s.height_mm>=n.w)):n.kind==='ferramenta'&&s.kind==='ferramenta';
+ const norm=v=>String(v||'').trim().toLowerCase();
+ const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s)),match=!n.review&&n.kind==='ferramenta'&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,available:s.on_hand-s.reserved})),suggested:match?.id||null,request:requests.find(r=>r.source_key===n.key)||null}});
+ if(method==='GET')return res({items:suggested,reservations,stock:items.map(s=>({id:s.id,sku:s.sku,name:s.name,available:s.on_hand-s.reserved})),closed:['completata','annullata'].includes(j.status)});
+ if(method==='POST'){
+ if(['completata','annullata'].includes(j.status))return bad('Commessa chiusa',409);
+ const n=needs.find(n=>n.key===x.source_key);if(!n||!qty(x.qty)||!['reserve','order'].includes(x.action))return bad('Materiale o quantità non validi');
+ const s=x.stock_id?items.find(s=>s.id===x.stock_id):null;if(x.stock_id&&!s)return bad('Articolo non trovato');
+ if(s&&!compatible(n,s))return bad('Articolo non compatibile per categoria o dimensioni');
+ if(x.action==='reserve'){
+ if(!s||n.review||x.confirmed!==true||x.qty>n.quantity)return bad('Conferma la compatibilità e la quantità del materiale');
+ const key='mat-'+j.id+'-'+n.key;
+ const old=await get('vs_stock_moves',key);if(old)return old.stock_id===s.id&&old.qty===x.qty?res({ok:true,already:true}):bad('Riserva già registrata: gestiscila nelle movimentazioni',409);
+ await q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'riserva',?,?,?)",key,t,s.id,j.id,x.qty,s.unit_cost_cents,'Distinta '+n.description).run();return res({ok:true});
+ }
+ if(!date(x.order_on)||!x.order_on||x.qty>n.quantity)return bad('Data o quantità non valide');
+ const old=requests.find(r=>r.source_key===n.key);if(old&&old.status!=='da_ordinare'&&old.status!=='annullato')return bad('Materiale già ordinato o ricevuto',409);
+ await q("INSERT INTO vs_material_requests(id,tenant_id,job_id,source_key,description,sku,stock_id,qty,order_on) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM vs_jobs WHERE tenant_id=? AND id=? AND status NOT IN ('completata','annullata')) ON CONFLICT(tenant_id,job_id,source_key) DO UPDATE SET description=excluded.description,sku=excluded.sku,stock_id=excluded.stock_id,qty=excluded.qty,order_on=excluded.order_on,status='da_ordinare' WHERE vs_material_requests.status IN ('da_ordinare','annullato')",id(),t,j.id,n.key,n.description,s?.sku||n.code||'',s?.kind==='rimanenza'?null:s?.id||null,x.qty,x.order_on,t,j.id).run();return res({ok:true});
+ }
+ }
+ if(path==='purchases/requests'&&method==='GET')return res({items:await rows("SELECT r.*,j.title job_title,c.name client_name FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id JOIN clients c ON c.tenant_id=j.tenant_id AND c.id=j.client_id WHERE r.tenant_id=? AND j.status!='annullata' ORDER BY r.order_on,r.description",t)});
+ const rm=path.match(/^purchases\/requests\/([\w-]+)$/);
+ if(rm&&method==='PATCH'){
+ const r=await get('vs_material_requests',rm[1]);if(!r)return bad('Richiesta non trovata',404);
+ const status=x.status;if(!((r.status==='da_ordinare'&&['ordinato','annullato'].includes(status))||(r.status==='ordinato'&&['ricevuto','da_ordinare','annullato'].includes(status))))return bad('Transizione non consentita');
+ const result=await q('UPDATE vs_material_requests SET status=? WHERE tenant_id=? AND id=? AND status=?',status,t,r.id,r.status).run();return result.meta.changes?res({ok:true}):bad('Richiesta modificata',409);
+ }
  if(path==='stock'&&method==='GET')return res({items:await rows(balances,t)});
  if(path==='suppliers'&&method==='GET')return res({items:await rows('SELECT * FROM vs_suppliers WHERE tenant_id=? ORDER BY name',t)});
  if(path==='suppliers'&&method==='POST'){if(!text(x.name))return bad('Ragione sociale obbligatoria');const key=id();await q('INSERT INTO vs_suppliers(id,tenant_id,name,vat,email,phone,address,notes) VALUES(?,?,?,?,?,?,?,?)',key,t,text(x.name),text(x.vat,40),text(x.email),text(x.phone,50),text(x.address,400),text(x.notes,2000)).run();return res({id:key})}
