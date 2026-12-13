@@ -124,3 +124,14 @@ test('group invoice links each paid job and does not duplicate cash',async()=>{c
  const payload={client_id:'ca',job_ids:ids};const f=await call('/api/business/job-payments/group-invoice','POST',payload);assert.equal(f.status,200,JSON.stringify(f.data));const list=await call('/api/business/documents');const d=list.data.items.find(d=>d.id===f.data.id);assert.equal(d.gross_cents,244000);assert.equal(d.job_links.length,2);assert.equal(d.paid_cents,244000);
  assert.equal((await call('/api/business/job-payments/group-invoice','POST',payload)).status,409);assert.equal((await call('/api/business/job-payments/'+ids[1]+'/invoice','POST',{})).data.id,f.data.id);assert.equal((await call('/api/business/receipts')).data.items.reduce((a,p)=>a+p.amount_cents,0),244000);
  }finally{db.sqlite.close()}});
+
+test('group invoice deducts paid advance and supports different VAT rates',async()=>{const {db,call}=await fixture();try{
+ await db.prepare("INSERT INTO projects(id,tenant_id,client_id,title,status,model,quote) VALUES('qa2','ta','ca','Secondo lavoro','bozza',?,?)").bind(model,JSON.stringify({net:1000,vat:100,total:1100})).run();
+ const a=await call('/api/business/jobs','POST',{quote_id:'qa'}),b=await call('/api/business/jobs','POST',{quote_id:'qa2'});assert.equal(a.status,200);assert.equal(b.status,200);
+ const ids=[a.data.id,b.data.id];
+ await db.prepare("INSERT INTO vs_documents(id,tenant_id,job_id,client_id,kind,number,year,issued_on,description,net_cents,vat_cents,gross_cents,snapshot,status) VALUES('advance','ta',?,'ca','acconto',1,2026,?,'Acconto',10000,2200,12200,'{}','registrato')").bind(ids[0],today()).run();
+ await db.prepare("INSERT INTO vs_receipts(id,tenant_id,document_id,amount_cents,paid_on,method,notes) VALUES('advance-cash','ta','advance',12200,?,'bonifico','')").bind(today()).run();
+ for(const [id,amount] of [[ids[0],1098],[ids[1],1100]]){const p=await call('/api/business/job-payments/'+id,'POST',{request_id:crypto.randomUUID(),amount,paid_on:today(),method:'bonifico'});assert.equal(p.status,200,JSON.stringify(p.data))}
+ const f=await call('/api/business/job-payments/group-invoice','POST',{client_id:'ca',job_ids:ids});assert.equal(f.status,200,JSON.stringify(f.data));const d=await call('/api/business/documents/'+f.data.id);assert.equal(d.data.item.gross_cents,219800);assert.equal(d.data.receipts.reduce((n,p)=>n+p.amount_cents,0),219800);assert.deepEqual(JSON.parse(d.data.item.snapshot).lines.map(l=>l.rate),[22,10]);
+ assert.equal((await call('/api/business/receipts')).data.items.reduce((n,p)=>n+p.amount_cents,0),232000);
+ }finally{db.sqlite.close()}});
