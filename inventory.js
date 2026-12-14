@@ -113,6 +113,35 @@ export async function inventory(db,t,path,method,x){
  const price=money(x.sale_price);if(price===null)return bad('Prezzo di vendita non valido');
  await q('INSERT INTO vs_stock_sale_prices(tenant_id,stock_id,sale_cents) VALUES(?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET sale_cents=excluded.sale_cents',t,s.id,price).run();return res({ok:true});
  }
+ const article=path.match(/^stock\/article\/([\w-]+)$/);
+ if(article){
+ const s=await stock(article[1]);if(!s)return bad('Articolo non trovato',404);
+ if(method==='GET'){
+ const item=(await rows(balances,t)).find(v=>v.id===s.id);
+ const moves=await rows("SELECT m.*,j.title job_title FROM vs_stock_moves m LEFT JOIN vs_jobs j ON j.tenant_id=m.tenant_id AND j.id=m.job_id WHERE m.tenant_id=? AND m.stock_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 200",t,s.id);
+ const reservations=await rows("SELECT m.job_id,j.title job_title,j.status,SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END) qty FROM vs_stock_moves m JOIN vs_jobs j ON j.tenant_id=m.tenant_id AND j.id=m.job_id WHERE m.tenant_id=? AND m.stock_id=? GROUP BY m.job_id HAVING qty>0",t,s.id);
+ const orders=await rows("SELECT p.id,p.reference,p.status,p.due_date,f.name supplier_name,l.qty,l.unit_cost_cents FROM vs_purchase_lines l JOIN vs_purchase_orders p ON p.tenant_id=l.tenant_id AND p.id=l.order_id JOIN vs_suppliers f ON f.tenant_id=p.tenant_id AND f.id=p.supplier_id WHERE l.tenant_id=? AND l.stock_id=? ORDER BY p.created_at DESC LIMIT 200",t,s.id);
+ const requests=await rows("SELECT r.id,r.description,r.qty,r.status,r.order_on,j.title job_title FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE r.tenant_id=? AND r.stock_id=? AND j.status!='annullata' ORDER BY r.order_on DESC LIMIT 200",t,s.id);
+ return res({item,moves,reservations,orders,requests});
+ }
+ if(method==='PATCH'){
+ const link=await q('SELECT technical_id FROM vs_technical_stock_links WHERE tenant_id=? AND stock_id=?',t,s.id).first();
+ const sku=text(x.sku??s.sku,80),name=text(x.name??s.name,200),material=text(x.material??s.material),loc=text(x.location??s.location),min=x.min_qty??s.min_qty,cost=x.unit_cost===undefined?s.unit_cost_cents:money(x.unit_cost);
+ const w=x.width_mm??s.width_mm,h=x.height_mm??s.height_mm,d=x.thickness_mm??s.thickness_mm;
+ if(!sku||!name||cost===null||!Number.isSafeInteger(min)||min<0||![w,h,d].every(dim))return bad('Dati articolo non validi');
+ if(link&&(sku!==s.sku||name!==s.name))return bad('Modifica codice e nome dalla libreria tecnica',409);
+ if(x.kind!==undefined&&x.kind!==s.kind)return bad('Categoria non modificabile',409);
+ if(['lastra','rimanenza'].includes(s.kind)&&(!w||!h||!d||!material))return bad('Materiale e misure obbligatori');
+ if((w!==s.width_mm||h!==s.height_mm||d!==s.thickness_mm||material!==s.material)&&['lastra','rimanenza'].includes(s.kind)){
+ const used=await q('SELECT id FROM vs_stock_moves WHERE tenant_id=? AND stock_id=? LIMIT 1',t,s.id).first();if(used)return bad('Articolo già movimentato: crea un nuovo codice per misure o materiale differenti',409);
+ }
+ if(await q('SELECT id FROM vs_stock WHERE tenant_id=? AND lower(sku)=lower(?) AND id<>?',t,sku,s.id).first())return bad('Codice già presente',409);
+ const sale=x.sale_price==null?null:money(x.sale_price);if(x.sale_price!=null&&sale===null)return bad('Prezzo vendita non valido');
+ const statements=[q('UPDATE vs_stock SET sku=?,name=?,material=?,location=?,min_qty=?,unit_cost_cents=?,width_mm=?,height_mm=?,thickness_mm=? WHERE tenant_id=? AND id=?',sku,name,material,loc,min,cost,w,h,d,t,s.id)];
+ if(Object.hasOwn(x,'sale_price'))statements.push(sale===null?q('DELETE FROM vs_stock_sale_prices WHERE tenant_id=? AND stock_id=?',t,s.id):q('INSERT INTO vs_stock_sale_prices(tenant_id,stock_id,sale_cents) VALUES(?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET sale_cents=excluded.sale_cents',t,s.id,sale));
+ await db.batch(statements);return res({ok:true});
+ }
+ }
  if(path==='stock'&&method==='GET')return res({items:await rows(balances,t)});
  if(path==='suppliers'&&method==='GET')return res({items:await rows('SELECT * FROM vs_suppliers WHERE tenant_id=? ORDER BY name',t)});
  if(path==='suppliers'&&method==='POST'){if(!text(x.name))return bad('Ragione sociale obbligatoria');const key=id();await q('INSERT INTO vs_suppliers(id,tenant_id,name,vat,email,phone,address,notes) VALUES(?,?,?,?,?,?,?,?)',key,t,text(x.name),text(x.vat,40),text(x.email),text(x.phone,50),text(x.address,400),text(x.notes,2000)).run();return res({id:key})}
