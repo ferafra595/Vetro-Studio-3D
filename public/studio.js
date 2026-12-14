@@ -837,7 +837,7 @@ function reconcileStairCad(generated,cfg,current,previous){
   const key=p.stairBinding.key,index=p.stairBinding.index;
   const candidate=next.find(n=>n.stairBinding.key===key&&n.stairBinding.index===index);
   const oldCount=old.filter(n=>n.stairBinding.key===key).length,newCount=next.filter(n=>n.stairBinding.key===key).length;
-  if(edited(p)&&(!candidate||oldCount!==newCount))throw Error(p.name+': cambia il numero di lastre solo dopo aver trasferito le lavorazioni.');
+  if(edited(p)&&(!candidate||oldCount!==newCount))continue;
   if(!candidate||changedTopology||oldCount!==newCount)continue;
   const newId=candidate.id,oldId=p.id;
   const originalParts=previous.filter(a=>a.attachTo===oldId),newParts=generated.filter(a=>a.attachTo===newId);
@@ -881,6 +881,35 @@ function reconcileStairCad(generated,cfg,current,previous){
   candidate.id=oldId;candidate.name=p.name;candidate.glassMaterial=p.glassMaterial;
   for(const a of generated)if(a.attachTo===newId)a.attachTo=oldId;
  }
+ // For a changed split, transfer free holes by their absolute station along
+ // the same guard. Never move a hole across a joint or silently discard a series.
+ const transfers=new Map();
+ for(const p of old){
+  const key=p.stairBinding.key,oldCount=old.filter(n=>n.stairBinding.key===key).length,newCount=next.filter(n=>n.stairBinding.key===key).length;
+  if(oldCount===newCount||!edited(p))continue;
+  const oldParts=previous.filter(a=>a.attachTo===p.id);
+  if(oldParts.some(a=>!a.stairGenerated)||p.holes?.some(h=>h.patternId||h.edgePlacement))throw Error(p.name+': trasferimento automatico non disponibile per serie, vincoli o accessori tecnici. Conserva la suddivisione.');
+  const baseline=JSON.parse(p.stairBaseline||'[]');
+  const bolts=(p.holes||[]).filter(h=>h.stairBoltId);
+  if(bolts.length!==baseline.filter(h=>h.stairBoltId).length||bolts.some(h=>!baseline.some(b=>b.stairBoltId===h.stairBoltId&&Math.abs(b.x-h.x)<.001&&Math.abs(b.y-h.y)<.001&&Math.abs(b.r-h.r)<.001)))throw Error(p.name+': borchie personalizzate; mantieni la suddivisione o ripristina le quote originali.');
+  for(const h of (p.holes||[]).filter(h=>!h.stairBoltId)){
+   const station=p.stairBinding.t0+h.x;
+   const dest=next.find(n=>n.stairBinding.key===key&&station>=n.stairBinding.t0&&station<=n.stairBinding.t1);
+   if(!dest)throw Error(p.name+': una lavorazione ricade nel giunto o fuori dal nuovo sviluppo');
+   // Keep vertical distance to the inclined datum, including changes in slope.
+   const oldBottom=p.y-p.h/2,newBottom=dest.y-dest.h/2;
+   const oldTop=p.shape[p.shape.length-1][1]+oldBottom;
+   const newTop=dest.shape[dest.shape.length-1][1]+newBottom;
+   const offset=(oldBottom+h.y)-(oldTop+p.stairBinding.slope*h.x);
+   const x=station-dest.stairBinding.t0,y=newTop+dest.stairBinding.slope*x+offset-newBottom;
+   const list=transfers.get(dest.id)||[];list.push({...structuredClone(h),x,y});transfers.set(dest.id,list);
+  }
+ }
+ for(const [id,holes] of transfers){
+  const dest=next.find(n=>n.id===id),combined=[...(dest.holes||[]),...holes],check=G.validate(dest.shape,combined);
+  if(!check.ok)throw Error(dest.name+': trasferimento non valido · '+check.error);
+  dest.holes=combined;dest.stairCustomized=true;
+ }
  return generated;
 }
 async function openStairCad(guardKey=null){
@@ -909,7 +938,7 @@ async function openStairCad(guardKey=null){
   for(const id of ['stLayout','stFix','stSide','stPlacement'])$id(id).onchange=geometryChange;document.querySelectorAll('[data-stair]').forEach(el=>el.onchange=geometryChange);
   $id('stGuard').onchange=e=>{store();selected=e.target.value;render()};
   $id('stEqual').onclick=()=>{const count=$id('stCount').valueAsNumber,gap=$id('stGap').valueAsNumber,height=$id('stHeight').valueAsNumber;if(!Number.isInteger(count)||count<1||count>50||!Number.isFinite(gap)||gap<0||g.span-gap*count<=0||!Number.isFinite(height)||height<=0)return toast('Suddivisione non valida');detail={gap,panels:equal(g,count,gap,height)};rows()};
-  $id('stApply').onclick=()=>{const generated=validate();if(!generated)return;try{reconcileStairCad(generated,cfg,current,model().objects)}catch(e){$id('stError').textContent=e.message;return}if(!confirm('Generare il nuovo modello? Le lastre libere e i relativi accessori saranno conservati; la scala, le lastre standard non lavorate e quelle collegate saranno rigenerate.'))return;
+  $id('stApply').onclick=()=>{const generated=validate();if(!generated)return;try{reconcileStairCad(generated,cfg,current,model().objects)}catch(e){$id('stError').textContent=e.message;return}if(!confirm('Generare il nuovo modello? Le lastre libere saranno conservate. Cambiando suddivisione, i fori manuali compatibili vengono trasferiti per posizione lungo il bordo; le borchie standard vengono rigenerate. Verifica le quote risultanti.'))return;
    const prev=model().objects;
    const standard=current.category==='scala'&&!current.stairCad&&!current.customAssignment?runStairs(current.settings).filter(p=>p.kind==='glass'):[];
    const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01)&&JSON.stringify(q.shape)===JSON.stringify(p.shape));
@@ -1930,8 +1959,8 @@ function calibratedDoorPivot(panel,parts,defaultPivot){
  return origin.clone();
 }
 async function loadTechnicalGLB(o,placeholder){
- if(!window.THREE?.GLTFLoader||!V?.studio||!o.technicalId)return;
- const key=o.technicalId;
+ if(!window.THREE?.GLTFLoader||!V?.studio||!(o.technicalId||o.stairLibraryItem))return;
+ const key=o.technicalId||o.stairLibraryItem;
  try{
   if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{const r=await fetch('/api/technical-accessories/'+key+'/files/glb',{credentials:'same-origin'});if(!r.ok)return null;const bytes=await r.arrayBuffer();return await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,'',v=>resolve(v.scene),reject))})());
   const obj=await techGLBCache.get(key);if(!obj||!placeholder.parent||!V?.studio)return;
@@ -1969,7 +1998,7 @@ async function loadTechnicalGLB(o,placeholder){
    dx=edge-o.localX-sign*(calibrated.glassStart.x-center.x);
   }
   oriented.position.set(dx+N(o.mountX),dy+N(o.mountY),N(o.mountZ));
-  placeholder.traverse(mesh=>{mesh.geometry?.dispose();mesh.material?.dispose();});
+  placeholder.traverse(mesh=>{mesh.geometry?.dispose();for(const m of Array.isArray(mesh.material)?mesh.material:[mesh.material])m?.dispose();});
   placeholder.clear();placeholder.add(oriented);
   placeholder.traverse(n=>{if(n.isMesh)n.userData.studioId=o.id});
   if(calibrated&&doorOpening(owner)?.type==='swing'){
@@ -2159,7 +2188,7 @@ function drawScene(){
   }else mesh=createMesh(o);
   mesh.position.z+=closedTrackOffset(o);
   group.add(mesh);renderMeshes.set(o.id,mesh);
-  if(o.technicalId)loadTechnicalGLB(o,mesh);
+  if(o.technicalId||o.stairLibraryItem)loadTechnicalGLB(o,mesh);
  }
  if(['doccia','porta','vetrina'].includes(model().studio.category)){
   for(const panel of glassPanels()){
