@@ -104,6 +104,7 @@ function runStairs(c,describe=null){
   if(describe)describe({key,name,span:finish-begin,slope,angle,defaultCount});
   const count=custom?.panels?.length||defaultCount;
   const customWidths=custom?.panels?.map(p=>p.width);
+  if(custom&&custom.panels.some(p=>!Number.isFinite(p.height)||p.height<=0))throw Error(name+': altezza non valida');
   if(custom&&(fix==='montanti'||count>50||count<1||!Number.isFinite(gap)||gap<0||customWidths.some(w=>!Number.isFinite(w)||w<=0)||Math.abs(customWidths.reduce((a,b)=>a+b,0)+gap*(count-1)-(finish-begin-gap))>.11))throw Error(name+': larghezze e giunti non corrispondono allo sviluppo disponibile');
   let cursor=begin+gap/2;
   if(recessed){
@@ -163,7 +164,7 @@ function runStairs(c,describe=null){
    shape.push([pw,lower(t1)-base],[pw,upper(t1)-base],[0,upper(t0)-base]);
    if(spec){const valid=window.VSGeometry.validate(shape);if(!valid.ok||upper(t0)<=lower(t0)||upper(t1)<=lower(t1))throw Error(name+' · lastra '+(i+1)+': sagoma non valida');}
    const glass=push(a,'glass',name+' · pannello '+(i+1),mid.x,base+height/2,mid.z,pw,height,glassT,
-    {ry:angle,shape,group:name,finish:'clear',...(spec?{stairBinding:{key,index:i,t0,t1,slope,referenceHeight:spec.height},holes:[]}: {})});
+    {ry:angle,shape,group:name,finish:'clear',...(spec?{stairBinding:{key,index:i,t0,t1,slope,referenceHeight:spec.height},holes:[]}: {}),...(c.cadGuards?{stairAuto:true}: {})});
    if(spec&&fix==='borchie'){
     const qty=spec.bolts,diam=spec.diameter,drop=spec.drop,edge=spec.inset;
     if(!Number.isInteger(qty)||qty<0||qty>40||![diam,drop,edge].every(Number.isFinite)||diam<=0||drop<0||edge<0)throw Error(name+' · lastra '+(i+1)+': dati borchie non validi');
@@ -186,7 +187,7 @@ function runStairs(c,describe=null){
      push(a,'accessory',(fix==='borchie'?'Borchia':'Morsetto')+' · '+name,q.x,cy,q.z,46,46,28,{
       accessoryType:fix==='borchie'?'borchia':'morsetto',attachTo:glass.id,ry:angle,group:name,metalFinish:'satin',
       ...(fix==='borchie'?{standOff:offset+glassT/2+.8}:{}),
-      ...(fix==='morsetti'?{stairClamp:true,standOff:offset-glassT/2}:{})
+      ...(fix==='morsetti'?{stairClamp:true,standOff:offset-glassT/2}:{}),...(c.cadGuards?{stairGenerated:true}:{})
      });
     }
    }
@@ -719,7 +720,7 @@ function openCad(id=$id('vsCadPanel')?.value,fittingId=null){
 function assemblyTransform(id,values){
  const panel=glassPanels().find(p=>p.id===id);
  if(!panel)return {ok:false,error:'Lastra non trovata'};
- if(panel.stairBinding)return {ok:false,error:'Lastra vincolata alla scala: modifica la suddivisione nel CAD guidato'};
+ if(panel.stairBinding||panel.stairAuto)return {ok:false,error:'Lastra vincolata alla scala: modifica la suddivisione nel CAD guidato'};
  if(panel.curve||panel.foldRoot||panel.foldPartner||panel.openingType==='fold'||panel.openingType==='curve')return {ok:false,error:'Lastra curva o pieghevole: usa le impostazioni del modello'};
  const keys=['x','y','z','rx','ry','rz'];
  if(keys.some(k=>!Number.isFinite(values[k])))return {ok:false,error:'Inserisci coordinate e angoli numerici'};
@@ -820,7 +821,7 @@ function openModelAssignment(){
  openModal('<h3>Assegna a modello 3D</h3><p class="small">Parti dalla geometria del modello, poi definisci le lastre nel CAD. La scala è il primo modello con riferimenti parametrici.</p><div class="actions"><button class="btn primary" onclick="VS.openStairCad()">Scala · progettazione guidata</button><button class="btn" onclick="VS.openLegacyModelAssignment()">Altri modelli · assegnazione tradizionale</button></div>');
 }
 function stairCadHasEdits(){
- return glassPanels().some(p=>p.stairBinding&&(JSON.stringify(p.holes||[])!==(p.stairBaseline||'[]')||p.cadProfile||model().objects.some(a=>a.attachTo===p.id&&!a.stairGenerated)));
+ return glassPanels().some(p=>(p.stairBinding||p.stairAuto)&&(JSON.stringify(p.holes||[])!==(p.stairBaseline||'[]')||p.cadProfile||model().objects.some(a=>a.attachTo===p.id&&!a.stairGenerated)));
 }
 function openStairCad(){
  const current=model().studio,base=current.category==='scala'?current.settings:build('scala',catalog.scala[0]).studio.settings;
@@ -846,8 +847,11 @@ function openStairCad(){
   for(const id of ['stLayout','stFix','stSide','stPlacement'])$id(id).onchange=geometryChange;document.querySelectorAll('[data-stair]').forEach(el=>el.onchange=geometryChange);
   $id('stGuard').onchange=e=>{store();selected=e.target.value;render()};
   $id('stEqual').onclick=()=>{const count=$id('stCount').valueAsNumber,gap=$id('stGap').valueAsNumber,height=$id('stHeight').valueAsNumber;if(!Number.isInteger(count)||count<1||count>50||!Number.isFinite(gap)||gap<0||g.span-gap*count<=0||!Number.isFinite(height)||height<=0)return toast('Suddivisione non valida');detail={gap,panels:equal(g,count,gap,height)};rows()};
-  $id('stApply').onclick=()=>{const generated=validate();if(!generated)return;if(stairCadHasEdits())return toast('Le lastre collegate contengono lavorazioni modificate: rigenerazione bloccata per non perderle');if(!confirm('Generare il nuovo modello? Le lastre libere e i relativi accessori saranno conservati; la scala e le lastre collegate saranno rigenerate.'))return;
-   const prev=model().objects,free=glassPanels().filter(p=>!p.stairBinding),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
+  $id('stApply').onclick=()=>{const generated=validate();if(!generated)return;if(stairCadHasEdits())return toast('Le lastre collegate contengono lavorazioni modificate: rigenerazione bloccata per non perderle');if(!confirm('Generare il nuovo modello? Le lastre libere e i relativi accessori saranno conservati; la scala, le lastre standard non lavorate e quelle collegate saranno rigenerate.'))return;
+   const prev=model().objects;
+   const standard=current.category==='scala'&&!current.stairCad&&!current.customAssignment?runStairs(current.settings).filter(p=>p.kind==='glass'):[];
+   const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01)&&JSON.stringify(q.shape)===JSON.stringify(p.shape));
+   const free=glassPanels().filter(p=>!p.stairBinding&&!p.stairAuto&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
    const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
    remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'scala',template:cfg.layout==='straight'?(cfg.fix==='profilo'?'S02':'S01'):cfg.layout==='L'?'S03':cfg.fix==='profilo'?'S06':'S05',settings:structuredClone(cfg),initialized:true,customAssignment:true,stairCad:true};model().type='scala';U.selected=generated.find(p=>p.stairBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
   };rows();
@@ -2963,7 +2967,7 @@ function resizeTechnicalAnchors(panel){
 }
 function edit(id,key,val){
  const o=model().objects.find(o=>o.id===id);if(!o)return;
- if(o.stairBinding&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Lastra vincolata: modifica misure e posizione dal CAD scala guidato');
+ if((o.stairBinding||o.stairAuto)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Lastra vincolata: modifica misure e posizione dal CAD scala guidato');
  if(isFixedEnvironment(o)){if(key!=='environmentColor'||!/^#[0-9a-f]{6}$/i.test(String(val)))return toast('Elemento fisso: puoi modificare solo il colore');remember();o.environmentColor=val;refresh(true);return true;}
  if((o.curve||o.trayRadius)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Modifica le misure partendo dal modello semicircolare');
  const textField=key==='name'||key==='metalFinish';
@@ -3000,8 +3004,8 @@ function edit(id,key,val){
  refresh(true);
  return true;
 }
-function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
-function remove(){if(!U.selected)return;if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');remember();model().objects=model().objects.filter(o=>o.id!==U.selected&&o.attachTo!==U.selected);U.selected=null;refresh(true)}
+function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(o.stairBinding||o.stairAuto)return toast('Modifica il numero di lastre dal CAD scala guidato');if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
+function remove(){if(!U.selected)return;if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto)))return toast('Modifica il numero di lastre dal CAD scala guidato');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');remember();model().objects=model().objects.filter(o=>o.id!==U.selected&&o.attachTo!==U.selected);U.selected=null;refresh(true)}
 function applyModernScene(){remember();for(const o of model().objects){if(o.kind==='wall')o.environmentColor='#b7b7b7';if(['floor','balcony'].includes(o.kind))o.environmentColor='#c3bcae';if(o.kind==='stair')o.environmentColor='#b88c64'}refresh(true)}
 function finish(f){let o=model().objects.find(o=>o.id===U.selected);if(!isFixedEnvironment(o))return toast('Seleziona un elemento ambientale');const color=architecturalFinishes.find(([key])=>key===f)?.[2];if(color)edit(o.id,'environmentColor',color)}
 function shapeEditor(){
@@ -3268,8 +3272,8 @@ function cadManagePanel(action,id,data={}){
  if(!['create','duplicate','rename','delete','properties'].includes(action))return fail('Operazione non valida');
  if(action!=='create'&&!source)return fail('Lastra non trovata');
  const children=source?model().objects.filter(a=>a.attachTo===source.id):[],linked=children.length>0;
- if(source?.stairBinding&&['delete','duplicate'].includes(action))return fail('Modifica il numero di lastre dal CAD scala guidato');
- if(source?.stairBinding&&action==='properties'&&Number(data.thickness)!==source.d)return fail('Spessore vincolato alla configurazione scala');
+ if((source?.stairBinding||source?.stairAuto)&&['delete','duplicate'].includes(action))return fail('Modifica il numero di lastre dal CAD scala guidato');
+ if((source?.stairBinding||source?.stairAuto)&&action==='properties'&&Number(data.thickness)!==source.d)return fail('Spessore vincolato alla configurazione scala');
  if(action==='delete'&&linked&&data.confirmLinked!==true)return fail('Conferma anche l’eliminazione degli accessori collegati');
  if(action==='properties'&&linked&&(Number(data.thickness)!==source.d||(data.material&&data.material!==cadMaterial(source))))return fail('Spessore e materiale protetti: verifica la compatibilità con gli accessori prima di modificarli');
  if(action==='properties'&&source.curve&&Number(data.thickness)!==source.d)return fail('Modifica lo spessore della lastra curva dal modello originale');
@@ -3316,7 +3320,7 @@ window.VSCADBridge={
  panels:()=>glassPanels().map(({id,name})=>({id,name})),
  selected(excluded=null){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return null;const shape=technicalGlassShape(o,[],excluded);return {...structuredClone(o),shape:shape.outline,holes:technicalHoles(o,excluded),cutouts:shape.voids,derivedTechnicalOutline:shape.edgeNotch,technicalProfile:shape.edgeNotch?technicalContourProfile(o,shape.outline):null}},
  commit(outline,holes,profile){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return {ok:false,error:'Nessuna lastra selezionata'};
- if(o.stairBinding){const expected=o.shape||[];if(expected.length!==outline.length||expected.some((p,i)=>Math.hypot(p[0]-outline[i][0],p[1]-outline[i][1])>.01))return {ok:false,error:'Sagoma vincolata alla scala: modifica le misure dal CAD guidato. Le forature restano modificabili.'};}
+ if(o.stairBinding||o.stairAuto){const expected=o.shape||[];if(expected.length!==outline.length||expected.some((p,i)=>Math.hypot(p[0]-outline[i][0],p[1]-outline[i][1])>.01))return {ok:false,error:'Sagoma vincolata alla scala: modifica le misure dal CAD guidato. Le forature restano modificabili.'};}
  if(model().objects.some(a=>a.attachTo===o.id&&a.technicalSpec))return {ok:false,error:'Per modificare il profilo base rimuovi prima gli accessori tecnici; gli scassi sono calcolati automaticamente.'};
  const manualHoles=(holes||[]).filter(h=>!h.technicalInstanceId);const r=window.VSGeometry.normalize(outline,manualHoles);if(!r.ok)return r;
  remember();const left=o.x-o.w/2,bottom=o.y-o.h/2;
