@@ -20,3 +20,8 @@ jobs:
       - name: Test vincoli database SQLite
         if: ${{ !cancelled() }}
         run: python3 tests/ledger_regression.py
+
+      - name: Installa browser smoke runner
+        run: npm install --no-save --package-lock=false playwright-core@1.56.1
+      - name: Collaudo interfaccia desktop e mobile
+        run: node tests/ui-browser-smoke.cjs
