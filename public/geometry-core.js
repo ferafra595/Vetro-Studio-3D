@@ -182,7 +182,7 @@ function locateFromEdges(points,bulges,h,placement){
  if(Math.abs(det)<1e-6)throw Error('Scegli due lati non paralleli');
  const v=a.n[0]*a.a[0]+a.n[1]*a.a[1]+d1*edgeAxisFactor(a,axis1)+(ref==='outer'?edgeSupport(h,a.n):0),w=b.n[0]*b.a[0]+b.n[1]*b.a[1]+d2*edgeAxisFactor(b,axis2)+(ref==='outer'?edgeSupport(h,b.n):0);
  const x=(v*b.n[1]-a.n[1]*w)/det,y=(a.n[0]*w-v*b.n[0])/det;
- for(const [f,index,axis] of [[a,first,axis1],[b,second,axis2]]){const start=edgeDimension(points,bulges,index,{...h,x,y},axis).start;const projection=(start[0]-f.a[0])*f.t[0]+(start[1]-f.a[1])*f.t[1];if(projection<-1e-5||projection>f.length+1e-5)throw Error('La proiezione cade oltre il lato selezionato')}
+ for(const [f,index,axis] of [[a,first,axis1],[b,second,axis2]]){const start=edgeDimension(points,bulges,index,{...h,x,y},axis).start;const projection=(start[0]-f.a[0])*f.t[0]+(start[1]-f.a[1])*f.t[1];if(axis==null&&(projection<-1e-5||projection>f.length+1e-5))throw Error('La proiezione cade oltre il lato selezionato')}
  return {...h,x:+x.toFixed(3),y:+y.toFixed(3)};
 }
 return Object.freeze({edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
