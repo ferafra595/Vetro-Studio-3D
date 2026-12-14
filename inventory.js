@@ -121,6 +121,17 @@ export async function inventory(db,t,path,method,x){
  const f=await get('vs_suppliers',x.supplier_id),cost=money(x.unit_cost);if(!f||!f.active||cost===null)return bad('Fornitore attivo e costo validi obbligatori');
  await q("INSERT INTO vs_stock_suppliers(tenant_id,stock_id,supplier_id,supplier_code,unit_cost_cents) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET supplier_id=excluded.supplier_id,supplier_code=excluded.supplier_code,unit_cost_cents=excluded.unit_cost_cents",t,s.id,f.id,text(x.supplier_code,100),cost).run();return res({ok:true});
  }
+ if(path==='stock/reorder'&&method==='POST'){
+ const s=await stock(x.stock_id),key=text(x.request_id,80);
+ if(!s||s.kind==='rimanenza'||!key||!/^[\w-]+$/.test(key)||!qty(x.qty)||!date(x.due_date))return bad('Dati riordino non validi');
+ const link=await q("SELECT l.*,f.active FROM vs_stock_suppliers l JOIN vs_suppliers f ON f.tenant_id=l.tenant_id AND f.id=l.supplier_id WHERE l.tenant_id=? AND l.stock_id=?",t,s.id).first();
+ if(!link||!link.active)return bad('Associa un fornitore attivo');
+ const old=await get('vs_purchase_orders',key);
+ if(old){const line=await q('SELECT * FROM vs_purchase_lines WHERE tenant_id=? AND order_id=? AND stock_id=?',t,key,s.id).first();return line&&line.qty===x.qty?res({id:key,already:true}):bad('Identificativo già utilizzato',409)}
+ const guard="EXISTS(SELECT 1 FROM vs_stock s JOIN vs_stock_suppliers l ON l.tenant_id=s.tenant_id AND l.stock_id=s.id JOIN vs_suppliers f ON f.tenant_id=l.tenant_id AND f.id=l.supplier_id AND f.active=1 WHERE s.tenant_id=? AND s.id=? AND l.supplier_id=? AND s.min_qty-COALESCE((SELECT SUM(CASE m.kind WHEN 'carico' THEN m.qty WHEN 'scarico' THEN -m.qty WHEN 'riserva' THEN -m.qty WHEN 'rilascio' THEN m.qty ELSE 0 END) FROM vs_stock_moves m WHERE m.tenant_id=s.tenant_id AND m.stock_id=s.id),0)-COALESCE((SELECT SUM(pl.qty) FROM vs_purchase_lines pl JOIN vs_purchase_orders po ON po.tenant_id=pl.tenant_id AND po.id=pl.order_id WHERE pl.tenant_id=s.tenant_id AND pl.stock_id=s.id AND po.status IN ('bozza','ordinato')),0)>=? AND NOT EXISTS(SELECT 1 FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE r.tenant_id=s.tenant_id AND r.stock_id=s.id AND r.status IN ('da_ordinare','ordinato') AND j.status NOT IN ('completata','annullata')))";
+ const result=await db.batch([q("INSERT INTO vs_purchase_orders(id,tenant_id,supplier_id,reference,due_date) SELECT ?,?,?,?,? WHERE "+guard,key,t,link.supplier_id,'Riordino '+s.sku,x.due_date||null,t,s.id,link.supplier_id,x.qty),q("INSERT INTO vs_purchase_lines(id,tenant_id,order_id,stock_id,qty,unit_cost_cents) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM vs_purchase_orders WHERE tenant_id=? AND id=? AND status='bozza')",id(),t,key,s.id,x.qty,link.unit_cost_cents,t,key)]);
+ return result[0].meta.changes?res({id:key}):bad('Fabbisogno modificato o richiesta già presente: aggiorna la lista',409);
+ }
  if(path==='stock/reorder'&&method==='GET'){
  const items=await rows(balances,t),links=await rows("SELECT l.*,f.name supplier_name,f.active FROM vs_stock_suppliers l JOIN vs_suppliers f ON f.tenant_id=l.tenant_id AND f.id=l.supplier_id WHERE l.tenant_id=?",t);
  const incoming=await rows("SELECT l.stock_id,SUM(CASE WHEN p.status='ordinato' THEN l.qty ELSE 0 END) incoming,SUM(CASE WHEN p.status='bozza' THEN l.qty ELSE 0 END) draft FROM vs_purchase_lines l JOIN vs_purchase_orders p ON p.tenant_id=l.tenant_id AND p.id=l.order_id WHERE l.tenant_id=? AND p.status IN ('bozza','ordinato') GROUP BY l.stock_id",t);
