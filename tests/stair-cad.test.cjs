@@ -73,4 +73,16 @@ test('parametric staircase glazing uses actual reference slope and custom split'
  const corner={...bc,layout:'corner',fix:'profilo',runs:{front:{gap:14,panels:[bp(1506,0),bp(1506,0)]},side:{gap:14,panels:[bp(966,0)]}}};
  const co=balcony(corner);assert.equal(co.filter(p=>p.balustradeBinding).length,3);assert.equal(co.find(p=>p.balustradeBinding?.key==='side').ry,90);
  assert.throws(()=>balcony({...bc,runs:{front:{gap:10,panels:[bp(1000)]}}}),/larghezze/);
+ const sfstart=code.indexOf('function runStorefrontCad('),sfend=code.indexOf('function buildStorefront(',sfstart);
+ const storefront=vm.runInNewContext(code.slice(sfstart,sfend)+';runStorefrontCad',{window:{VSGeometry:G},push,panelVector,Math});
+ const sf=(width,role='fixed')=>({width,height:2406,role,side:-1,handle:true});
+ const sc={width:3600,depth:1050,height:2450,thickness:12,layout:'linear',profile:true,runs:{front:{gap:32,panels:[sf(1100),sf(900,'swing'),sf(1504)]}}};
+ const so=storefront(sc),sp=so.filter(p=>p.storefrontBinding);
+ assert.equal(sp.length,3);assert.equal(sp.filter(p=>p.openingType==='swing').length,1);
+ assert.equal(so.filter(p=>p.profileRole==='shoe').length,2);
+ assert.ok(sp.every(p=>G.validate(p.shape,p.holes).ok));
+ const sco=storefront({...sc,layout:'corner',runs:{...sc.runs,side:{gap:32,panels:[sf(1018)]}}});
+ assert.equal(sco.find(p=>p.storefrontBinding?.key==='side').ry,90);
+ assert.throws(()=>storefront({...sc,runs:{front:{gap:32,panels:[sf(1000)]}}}),/misure/);
+
 });
