@@ -220,3 +220,29 @@ test('technical library, stock, quote catalogue and accepted material needs rema
  assert.equal((await call('/api/technical-accessories/'+tech,'GET',undefined,'session-b')).status,404);
  assert.equal((await call('/api/business/stock/quote-catalogue','GET',undefined,'session-b')).data.items.some(v=>v.id===s.id),false);
  }finally{db.sqlite.close()}});
+
+test('closed jobs reconcile agenda and reject new appointments; unrelated events remain intact',async()=>{const {db,call}=await fixture();try{
+ const j=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(j.status,200,JSON.stringify(j.data));
+ const event={title:'Sopralluogo test',kind:'sopralluogo',starts_at:today(2)+'T09:00:00Z',ends_at:today(2)+'T10:00:00Z'};
+ assert.equal((await call('/api/business/agenda','POST',{...event,job_id:j.data.id})).status,200);
+ assert.equal((await call('/api/business/agenda','POST',{...event,title:'Montaggio test',kind:'montaggio',job_id:j.data.id})).status,200);
+ assert.equal((await call('/api/business/agenda','POST',{...event,title:'Evento indipendente'})).status,200);
+ assert.equal((await call('/api/business/jobs/'+j.data.id,'PATCH',{status:'annullata'})).status,200);
+ const agenda=(await call('/api/business/agenda')).data.items;
+ assert.equal(agenda.filter(a=>a.job_id===j.data.id&&a.status==='annullato').length,2);
+ assert.equal(agenda.find(a=>a.title==='Evento indipendente').status,'programmato');
+ assert.equal((await call('/api/business/agenda','POST',{...event,job_id:j.data.id})).status,409);
+ }finally{db.sqlite.close()}});
+test('stock consumption flows to job costs and analytics exactly once',async()=>{const {db,call}=await fixture();try{
+ const j=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(j.status,200);
+ const s=await call('/api/business/stock','POST',{sku:'COST-LINK',name:'Materiale test',kind:'ferramenta',unit_cost:12});assert.equal(s.status,200);
+ const move=(kind,qty,request_id,job_id)=>call('/api/business/stock/moves','POST',{stock_id:s.data.id,kind,qty,request_id,job_id});
+ assert.equal((await move('carico',8,'cost-load')).status,200);
+ assert.equal((await move('riserva',3,'cost-reserve',j.data.id)).status,200);
+ assert.equal((await move('consumo',3,'cost-consume',j.data.id)).status,200);
+ assert.equal((await move('consumo',3,'cost-consume',j.data.id)).status,200);
+ const stock=(await call('/api/business/stock/quick/'+s.data.id)).data.item;assert.equal(stock.on_hand,5);assert.equal(stock.reserved,0);
+ const jobs=(await call('/api/business/jobs')).data.items;assert.equal(jobs.find(v=>v.id===j.data.id).cost_cents,3600);
+ const detail=await call('/api/business/jobs/'+j.data.id);assert.equal(detail.data.costs.length,1);assert.equal(detail.data.costs[0].amount_cents,3600);
+ const stats=await call('/api/business/analytics?from='+today(-2)+'&to='+today(2));assert.equal(stats.status,200,JSON.stringify(stats.data));assert.equal(stats.data.direct,3600);assert.equal(stats.data.jobs.find(v=>v.id===j.data.id).cost,3600);
+ }finally{db.sqlite.close()}});
