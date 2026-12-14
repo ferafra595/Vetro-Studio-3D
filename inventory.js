@@ -234,11 +234,32 @@ export async function inventory(db,t,path,method,x){
   await db.batch(statements);return res({ok:true,id:key})
  }
  if(path==='stock/remnants'&&method==='POST'){
-  const s=await stock(x.stock_id),w=x.width_mm,h=x.height_mm,sku=text(x.sku,60),key=text(x.request_id,80),jid=x.job_id;
-  if(!s||!['lastra','rimanenza'].includes(s.kind)||!dim(w)||!dim(h)||!w||!h||!((w<=s.width_mm&&h<=s.height_mm)||(h<=s.width_mm&&w<=s.height_mm))||w*h>=s.width_mm*s.height_mm||!sku||!key||!/^[\w-]+$/.test(key)||!await job(jid))return bad('Rimanenza non valida');
-  const existing=await get('vs_stock_moves',key);if(existing)return res({ok:true});
-  const newId=id(),value=Math.round(s.unit_cost_cents*w*h/(s.width_mm*s.height_mm)),used=s.unit_cost_cents-value;
-  await db.batch([q('INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,\'consumo\',1,?,?)',key,t,s.id,jid,s.unit_cost_cents,'Taglio con rimanenza '+sku),q("INSERT INTO vs_stock(id,tenant_id,sku,name,kind,material,width_mm,height_mm,thickness_mm,location,unit_cost_cents,parent_id) VALUES(?,?,?,?,'rimanenza',?,?,?,?,?,?,?)",newId,t,sku,text(x.name)||'Rimanenza '+s.name,s.material,w,h,s.thickness_mm,text(x.location)||s.location,value,s.id),q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'carico',1,?,'Rimanenza da taglio')",id(),t,newId,jid,value),...(used>0?[q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",id(),t,jid,'Taglio '+s.name+' al netto della rimanenza',used)]:[])]);return res({ok:true,id:newId})
+ const s=await stock(x.stock_id),key=text(x.request_id,80),jid=x.job_id,j=await job(jid);
+ if(!s||!['lastra','rimanenza'].includes(s.kind)||!key||!/^[\w-]+$/.test(key)||!j)return bad('Lastra o commessa non valida');
+ const legacy=!Array.isArray(x.remnants),remnants=legacy?[{sku:x.sku,width_mm:x.width_mm,height_mm:x.height_mm,location:x.location,name:x.name}]:x.remnants;
+ if(!remnants.length||remnants.length>8)return bad('Da una a otto rimanenze per taglio');
+ if(!legacy&&x.confirmed!==true)return bad('Conferma le misure e la riutilizzabilità dei residui');
+ const existing=await get('vs_stock_moves',key);
+ if(existing)return existing.stock_id===s.id&&existing.job_id===jid&&existing.kind==='consumo'&&existing.notes.startsWith('Taglio con rimanenza')?res({ok:true,already:true}):bad('Identificativo già utilizzato',409);
+ const clean=remnants.map(r=>({sku:text(r.sku,60),w:r.width_mm,h:r.height_mm,location:text(r.location)||s.location,name:text(r.name)||'Rimanenza '+s.name,x:r.x_mm,y:r.y_mm}));
+ if(new Set(clean.map(r=>r.sku.toLowerCase())).size!==clean.length||clean.some(r=>!r.sku||![r.w,r.h].every(v=>dim(v)&&v>0)))return bad('Codici e misure dei residui non validi');
+ if(legacy){const r=clean[0];if(!((r.w<=s.width_mm&&r.h<=s.height_mm)||(r.h<=s.width_mm&&r.w<=s.height_mm)))return bad('Rimanenza non compatibile')}
+ else{
+ if(clean.some(r=>![r.x,r.y].every(v=>dim(v)&&v>=0)||r.x+r.w>s.width_mm||r.y+r.h>s.height_mm))return bad('Rimanenza fuori dai limiti della lastra');
+ for(let i=0;i<clean.length;i++)for(let k=i+1;k<clean.length;k++){const a=clean[i],b=clean[k];if(a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y)return bad('Rimanenze sovrapposte')}
+ }
+ const area=s.width_mm*s.height_mm,total=clean.reduce((a,r)=>a+r.w*r.h,0);
+ if(!area||total>=area)return bad('La superficie recuperata deve essere inferiore alla lastra originale');
+ const unit=legacy||x.unit_cost===undefined?s.unit_cost_cents:money(x.unit_cost);if(unit===null)return bad('Costo lastra non valido');
+ const recovery=Math.round(unit*total/area),used=unit-recovery,created=[];
+ let allocated=0;
+ const stm=[q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'consumo',1,?,?)",key,t,s.id,jid,unit,'Taglio con rimanenza '+clean.map(r=>r.sku).join(', '))];
+ for(const [i,r] of clean.entries()){
+ const nid=id(),value=i===clean.length-1?recovery-allocated:Math.min(recovery-allocated,Math.round(unit*r.w*r.h/area));allocated+=value;created.push(nid);
+ stm.push(q("INSERT INTO vs_stock(id,tenant_id,sku,name,kind,material,width_mm,height_mm,thickness_mm,location,unit_cost_cents,parent_id) VALUES(?,?,?,?,'rimanenza',?,?,?,?,?,?,?)",nid,t,r.sku,r.name,s.material,r.w,r.h,s.thickness_mm,r.location,value,s.id),q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'carico',1,?,?)",id(),t,nid,jid,value,'Rimanenza da taglio '+s.sku+(legacy?'':' · X '+r.x+' Y '+r.y)));
+ }
+ if(used>0)stm.push(q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",id(),t,jid,'Taglio '+s.name+' al netto delle rimanenze',used));
+ await db.batch(stm);return res({ok:true,id:created[0],ids:created,recovery_cents:recovery,cost_cents:used});
  }
  if(path==='purchases'&&method==='GET')return res({items:await rows('SELECT p.*,s.name supplier_name,j.title job_title,COALESCE((SELECT SUM(l.qty*l.unit_cost_cents) FROM vs_purchase_lines l WHERE l.tenant_id=p.tenant_id AND l.order_id=p.id),0) total_cents FROM vs_purchase_orders p JOIN vs_suppliers s ON s.id=p.supplier_id AND s.tenant_id=p.tenant_id LEFT JOIN vs_jobs j ON j.id=p.job_id AND j.tenant_id=p.tenant_id WHERE p.tenant_id=? ORDER BY p.created_at DESC',t)});
  if(path==='purchases'&&method==='POST'){const s=await get('vs_suppliers',x.supplier_id);if(!s||!s.active||!text(x.reference)||!date(x.due_date)||x.job_id&&!await job(x.job_id))return bad('Dati ordine non validi');const key=id();await q('INSERT INTO vs_purchase_orders(id,tenant_id,supplier_id,job_id,reference,due_date) VALUES(?,?,?,?,?,?)',key,t,s.id,x.job_id||null,text(x.reference),x.due_date||null).run();return res({id:key})}
