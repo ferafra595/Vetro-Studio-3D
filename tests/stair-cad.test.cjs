@@ -99,4 +99,19 @@ test('parametric staircase glazing uses actual reference slope and custom split'
  const walk=shower({...shc,layout:'walkin',runs:{front:{gap:8,panels:[sh(792)]}}});
  assert.equal(walk.filter(p=>p.showerBinding).length,1);
 
+ const dpstart=code.indexOf('function runDoorCad('),dpend=code.indexOf('function buildInteriorDoor(',dpstart);
+ const door=vm.runInNewContext(code.slice(dpstart,dpend)+';runDoorCad',{window:{VSGeometry:G},push,Math});
+ const dp=(width,role='swing',side=-1)=>({width,height:2132,role,side,handle:true});
+ const dc={width:1600,height:2150,thickness:10,wallDepth:120,bottomGap:8,gap:8,profile:true,panels:[dp(792),dp(792,'swing',1)]};
+ const dd=door(dc).filter(p=>p.doorBinding);
+ assert.equal(dd.length,2);assert.equal(dd[0].openingSide,-1);assert.equal(dd[1].openingSide,1);
+ assert.ok(dd.every(p=>G.validate(p.shape,p.holes).ok));
+ const sideDoor=door({...dc,panels:[dp(300,'fixed'),dp(976),dp(300,'fixed')]});
+ assert.equal(sideDoor.filter(p=>p.doorBinding&&p.openingType==='fixed').length,2);
+ const sliding=door({...dc,panels:[dp(1592,'slide')]});
+ const sl=sliding.find(p=>p.doorBinding);assert.ok(sl.slideTravel>0);assert.ok(sl.z<0);
+ assert.equal(sliding.filter(p=>p.accessoryType==='roller').length,2);
+ assert.throws(()=>door({...dc,panels:[dp(300,'fixed'),dp(976,'slide'),dp(300,'fixed')]}),/estremità/);
+ assert.throws(()=>door({...dc,panels:[dp(1000)]}),/corrispondono/);
+
 });
