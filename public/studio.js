@@ -1003,7 +1003,7 @@ function openBalustradeCad(key='front'){
    const standard=current.category==='parapetto'&&!current.balustradeCad&&!current.customAssignment?build('parapetto',catalog.parapetto.find(t=>t[0]===current.template)||catalog.parapetto[0]).objects.filter(p=>p.kind==='glass'):[];
    const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01));
    const free=glassPanels().filter(p=>!p.balustradeBinding&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
-   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
+   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))+200-Math.min(...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2)));for(const o of originals)o.x+=dx;
    remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'parapetto',template:cfg.layout==='corner'?'P04':cfg.fix==='profilo'?'P02':cfg.fix==='montanti'?'P03':'P01',settings:structuredClone(cfg),initialized:true,customAssignment:true,balustradeCad:true};model().type='parapetto';U.selected=generated.find(p=>p.balustradeBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
   };rows();
  }render();
@@ -1042,7 +1042,7 @@ function openStorefrontCad(key='front'){
    const standard=current.category==='vetrina'&&!current.storefrontCad&&!current.customAssignment?build('vetrina',catalog.vetrina.find(t=>t[0]===current.template)||catalog.vetrina[0]).objects.filter(p=>p.kind==='glass'):[];
    const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01));
    const free=glassPanels().filter(p=>!p.storefrontBinding&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
-   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
+   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))+200-Math.min(...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2)));for(const o of originals)o.x+=dx;
    remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'vetrina',template:cfg.layout==='corner'?'V03':'V01',settings:structuredClone(cfg),initialized:true,customAssignment:true,storefrontCad:true};model().type='vetrina';U.selected=generated.find(p=>p.storefrontBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
   };rows();
  }render();
@@ -1081,7 +1081,7 @@ function openShowerCad(key='front'){
    const standard=current.category==='doccia'&&!current.showerCad&&!current.customAssignment?build('doccia',catalog.doccia.find(t=>t[0]===current.template)||catalog.doccia[0]).objects.filter(p=>p.kind==='glass'):[];
    const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01));
    const free=glassPanels().filter(p=>!p.showerBinding&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
-   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
+   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))+200-Math.min(...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2)));for(const o of originals)o.x+=dx;
    remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'doccia',template:cfg.layout==='walkin'?'D01':cfg.layout==='corner'?'D03':'D19',settings:structuredClone(cfg),initialized:true,customAssignment:true,showerCad:true};model().type='doccia';U.selected=generated.find(p=>p.showerBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
   };rows();
  }render();
@@ -1111,7 +1111,7 @@ function openDoorCad(){
    const standard=current.category==='porta'&&!current.doorCad&&!current.customAssignment?build('porta',catalog.porta.find(t=>t[0]===current.template)||catalog.porta[0]).objects.filter(p=>p.kind==='glass'):[];
    const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01));
    const free=glassPanels().filter(p=>!p.doorBinding&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
-   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
+   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))+200-Math.min(...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2)));for(const o of originals)o.x+=dx;
    remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'porta',template:cfg.panels.some(p=>p.role==='slide')?'O03':'O01',settings:structuredClone(cfg),initialized:true,customAssignment:true,doorCad:true};model().type='porta';U.selected=generated.find(p=>p.doorBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
   };rows();
  }render();
@@ -1132,6 +1132,7 @@ function reconcileStairCad(generated,cfg,current,previous){
   const key=p.stairBinding.key,index=p.stairBinding.index;
   const candidate=next.find(n=>n.stairBinding.key===key&&n.stairBinding.index===index);
   const oldCount=old.filter(n=>n.stairBinding.key===key).length,newCount=next.filter(n=>n.stairBinding.key===key).length;
+  if(edited(p)&&!candidate&&oldCount===newCount)throw Error(p.name+': riferimento lastra non trovato; rigenerazione bloccata.');
   if(edited(p)&&(!candidate||oldCount!==newCount))continue;
   if(!candidate||changedTopology||oldCount!==newCount)continue;
   const newId=candidate.id,oldId=p.id;
@@ -1162,10 +1163,11 @@ function reconcileStairCad(generated,cfg,current,previous){
     pending.push(copy);
    }
    candidate.holes=holes;
-   candidate.stairBaseline=JSON.stringify(holes);
+   // Preserve the generated bolt baseline, not the user-edited positions.
+   candidate.stairBaseline=JSON.stringify((JSON.parse(candidate.stairBaseline||'[]')).map((h,i)=>h.stairBoltId&&bolts[i]?{...h,stairBoltId:bolts[i].stairBoltId}:h));
    // Keep the flag so future recalculations do not silently discard preserved machining.
    candidate.stairCustomized=true;
-   for(let i=generated.length-1;i>=0;i--)if(generated[i].attachTo===newId)generated.splice(i,1);
+   for(let i=generated.length-1;i>=0;i--)if(generated[i].attachTo===newId&&(!generated[i].stairGenerated||generated[i].stairBolt))generated.splice(i,1);
    for(const h of bolts){
     const original=originalParts.find(a=>a.id===h.stairBoltId&&a.stairBolt);if(!original)throw Error(p.name+': borchia non trovata');
     const [x,y,z]=panelVector(candidate,h.x-candidate.w/2,h.y-candidate.h/2,candidate.d/2+.8);
@@ -1272,7 +1274,7 @@ async function openStairCad(guardKey=null){
    const standard=current.category==='scala'&&!current.stairCad&&!current.customAssignment?runStairs(current.settings).filter(p=>p.kind==='glass'):[];
    const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01)&&JSON.stringify(q.shape)===JSON.stringify(p.shape));
    const free=glassPanels().filter(p=>!p.stairBinding&&!p.stairAuto&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
-   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
+   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))+200-Math.min(...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2)));for(const o of originals)o.x+=dx;
    remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'scala',template:cfg.layout==='straight'?(cfg.fix==='profilo'?'S02':'S01'):cfg.layout==='L'?'S03':cfg.fix==='profilo'?'S06':'S05',settings:structuredClone(cfg),initialized:true,customAssignment:true,stairCad:true};model().type='scala';U.selected=generated.find(p=>p.stairBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
   };rows();
  }render();
