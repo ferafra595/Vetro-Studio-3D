@@ -1,0 +1,31 @@
+'use strict';
+// Browser regression of management UI with deterministic synthetic API responses.
+// No production data, credentials or external services are used.
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
+const {chromium}=require('playwright-core');
+const root=path.resolve(__dirname,'../public');
+const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'});
+const jobs=[{id:'j1',title:'Vetrata cucina',client_name:'Rossi',status:'produzione',due_date:today,gross_cents:10000,paid_cents:0},{id:'j2',title:'Porta studio',client_name:'Bianchi',status:'completata',gross_cents:20000,paid_cents:20000}];
+const agenda=[{id:'a1',title:'Montaggio Rossi',kind:'montaggio',job_id:'j1',job_title:'Vetrata cucina',status:'programmato',starts_at:today+'T09:00:00Z',ends_at:today+'T10:00:00Z'},{id:'a2',title:'Evento storico',kind:'appuntamento',status:'completato',starts_at:today+'T08:00:00Z',ends_at:today+'T09:00:00Z'}];
+const stock=[{id:'s1',sku:'GL-01',name:'Lastra test',kind:'lastra',on_hand:5,reserved:1,unit_cost_cents:1200,min_qty:1,width_mm:1000,height_mm:2000,thickness_mm:8},{id:'s2',sku:'MAN-01',name:'Maniglia test',kind:'ferramenta',on_hand:0,reserved:0,unit_cost_cents:1000,min_qty:1}];
+const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');const file=path.resolve(root,'.'+(u.pathname==='/'?'/index.html':u.pathname));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.statusCode=404;return res.end('Not found')}res.setHeader('content-type',file.endsWith('.html')?'text/html':file.endsWith('.js')?'application/javascript':'application/octet-stream');fs.createReadStream(file).pipe(res)});
+(async()=>{let browser;try{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage']});
+ for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+ const page=await browser.newPage({viewport});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/*',async route=>{const u=new URL(route.request().url());if(u.hostname!=='127.0.0.1')return route.abort();if(!u.pathname.startsWith('/api/'))return route.continue();let data={items:[]};switch(u.pathname){case '/api/me':data={role:'tenant',staffRole:'titolare',email:'test@example.invalid',tenantName:'Test',capabilities:{enterprise:true}};break;case '/api/tenant/preferences':data={data:{}};break;case '/api/business/jobs':data={items:jobs};break;case '/api/business/agenda':data={items:agenda};break;case '/api/business/stock':data={items:stock};break;case '/api/business/analytics':data={from:today,to:today,net:0,incoming:0,outgoing:0,cashFlow:0,direct:0,purchases:0,receivable:0,overdue:0,payable:0,supplierOverdue:0,active:1,lateJobs:[],stockValue:0,accepted:0,quotes:0,doneOps:0,operations:0,blockedOps:0,obsoleteOps:0,months:[],jobStates:{},upcoming:[],lowStock:[],jobs:[],clients:[]};break;}return route.fulfill({json:data})});
+ await page.goto('http://127.0.0.1:'+server.address().port+'/');
+ await page.getByText('Controllo aziendale',{exact:true}).waitFor();
+ await page.evaluate(()=>navigate('jobs'));await page.locator('#bj_search').waitFor();
+ await page.locator('#bj_search').fill('Rossi');assert.match(await page.locator('#bj_results').innerText(),/Vetrata cucina/);assert.doesNotMatch(await page.locator('#bj_results').innerText(),/Porta studio/);
+ await page.locator('#bj_search').fill('');await page.locator('.bj-filter[data-filter="closed"]').click();assert.match(await page.locator('#bj_results').innerText(),/Porta studio/);
+ await page.evaluate(()=>navigate('agenda'));await page.locator('#ba_results').waitFor();assert.match(await page.locator('#ba_results').innerText(),/Montaggio Rossi/);assert.doesNotMatch(await page.locator('#ba_results').innerText(),/Evento storico/);
+ await page.getByRole('button',{name:'Storico',exact:true}).click();assert.match(await page.locator('#ba_results').innerText(),/Evento storico/);
+ await page.getByRole('button',{name:'Nuovo evento',exact:true}).click();assert.equal(await page.locator('#ba_job option').count(),2);await page.evaluate(()=>closeModal());
+ await page.evaluate(()=>navigate('stock'));await page.locator('#iv_search').waitFor();await page.locator('#iv_search').fill('MAN-01');assert.match(await page.locator('#iv_result_count').innerText(),/1 di 2/);await page.getByRole('button',{name:'Azzera filtri'}).click();assert.match(await page.locator('#iv_result_count').innerText(),/2 di 2/);
+ await page.locator('.iv-more-actions summary').click();assert.equal(await page.locator('.iv-more-actions').getAttribute('open'),'');
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'horizontal page overflow at '+viewport.width);
+ assert.deepEqual(errors,[]);await page.close();console.log('PASS management UI '+viewport.width+'px');
+ }
+ }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve))}})().catch(e=>{console.error(e);process.exitCode=1});
