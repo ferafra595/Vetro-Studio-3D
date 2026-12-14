@@ -142,7 +142,9 @@ function bind(){const root=$('cadRoot');installHelp(root);root.querySelectorAll(
  };
  $('cadNewPanel').onclick=()=>panelManager('create');
  $('cadManagePanels').onclick=()=>panelManager('list');
- $('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openModelAssignment()};
+ const stair=window.VSCADBridge.panelInfo(s.id);
+ if(stair?.stairBinding||stair?.stairAuto){$('cadAssignModel').textContent='Parametri scala / lastre';$('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openStairCad(stair.stairBinding?.key)}}
+ else $('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openModelAssignment()};
  const selector=$('cadPanelSelect');
  for(const [i,panel] of window.VSCADBridge.panels().entries())selector.add(new Option(`${i+1}. ${panel.name}`,panel.id,false,panel.id===s.id));
  selector.onchange=()=>{
