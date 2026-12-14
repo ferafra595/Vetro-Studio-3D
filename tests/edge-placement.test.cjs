@@ -28,5 +28,6 @@ test('horizontal and vertical measurements from inclined edges preserve actual r
  near(next.x,100);near(next.y,100+500/12);
  const outer={...lock,ref:'outer'};const placed=G.locateFromEdges(p,[],h,outer);near(G.edgeDistance(p,[],0,placed,'outer','y'),100);near(G.edgeDistance(p,[],3,placed,'outer','x'),100);
  assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,axis1:'x',axis2:'x'}),/orizzontale/);
- assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,first:1}),/parallelo/);
+ assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,first:1}),/paralleli/);
+ assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,first:1,second:2}),/parallelo/);
 });
