@@ -274,7 +274,7 @@ export async function inventory(db,t,path,method,x){
   if(['riserva','rilascio','consumo'].includes(kind)&&!jid)return bad('Commessa obbligatoria');
   if(jid&&!await job(jid))return bad('Commessa non trovata');
   const movement=id();const cost=s.unit_cost_cents*x.qty;if(!Number.isSafeInteger(cost))return bad('Importo non valido');
-  const existing=await get('vs_stock_moves',key);if(existing)return res({ok:true,id:existing.id});
+  const existing=await get('vs_stock_moves',key);if(existing)return existing.stock_id===s.id&&existing.job_id===jid&&existing.kind===kind&&existing.qty===x.qty?res({ok:true,id:existing.id}):bad('Identificativo già utilizzato per un altro movimento',409);
   const statements=[q('INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,?,?,?,?)',key,t,s.id,jid,kind,x.qty,s.unit_cost_cents,text(x.notes,2000))];
   if(kind==='consumo'&&cost>0)statements.push(q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",movement,t,jid,s.name+' × '+x.qty,cost));
   await db.batch(statements);return res({ok:true,id:key})
