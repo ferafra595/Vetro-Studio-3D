@@ -197,3 +197,26 @@ test('warehouse quick movements: count correction, retry and reserved stock prot
  const after=await call(path);assert.equal(after.data.item.on_hand,7);assert.equal(after.data.item.reserved,4);
  assert.equal((await call(path,'GET',undefined,'session-b')).status,404);
  }finally{db.sqlite.close()}});
+
+test('technical library, stock, quote catalogue and accepted material needs remain linked',async()=>{const {db,call,publish,pub}=await fixture();try{
+ const code='TECH-'+ 'X'.repeat(70);
+ const created=await call('/api/technical-accessories','POST',{code,name:'Cerniera test',price:35});assert.equal(created.status,200,JSON.stringify(created.data));
+ const tech=created.data.id;
+ const first=(await call('/api/business/stock')).data.items.find(s=>s.technical_id===tech);assert.ok(first);assert.equal(first.sku,code);assert.equal(first.sale_cents,3500);
+ assert.equal((await call('/api/business/stock/article/'+first.id,'PATCH',{unit_cost:12,sale_price:42,min_qty:3})).status,200);
+ const load={action:'carico',quantity:7,reason:'Test',request_id:'linked-tech-load',expected_on_hand:0,expected_reserved:0};
+ assert.equal((await call('/api/business/stock/quick/'+first.id,'POST',load)).status,200);
+ const renamed=await call('/api/technical-accessories/'+tech,'PATCH',{name:'Cerniera aggiornata',price:50});assert.equal(renamed.status,200,JSON.stringify(renamed.data));
+ const list=(await call('/api/business/stock')).data.items.filter(s=>s.technical_id===tech);assert.equal(list.length,1);const s=list[0];assert.equal(s.id,first.id);assert.equal(s.name,'Cerniera aggiornata');assert.equal(s.on_hand,7);assert.equal(s.unit_cost_cents,1200);assert.equal(s.sale_cents,4200);
+ const catalogue=(await call('/api/business/stock/quote-catalogue')).data.items.find(v=>v.id===s.id);assert.equal(catalogue.sku,code);assert.equal(catalogue.sale_cents,4200);assert.equal(catalogue.available,7);
+ const m=JSON.parse(model);m.quoteData.items.push({system:'materiale',description:s.name,materialCode:code,qty:2,unitPrice:42});
+ await db.prepare('UPDATE projects SET model=?,quote=? WHERE id=?').bind(JSON.stringify(m),JSON.stringify({net:1084,vat:238.48,total:1322.48}),'qa').run();
+ const offer=await publish();assert.equal(offer.status,200,JSON.stringify(offer.data));const view=await pub(offer.data.token,'view');assert.equal(view.data.snapshot.items.find(v=>v.system==='materiale').code,code);
+ assert.equal((await pub(offer.data.token,'accept',{name:'Cliente A',confirm:true})).status,200);
+ const job=await db.prepare('SELECT id FROM vs_jobs WHERE tenant_id=? AND quote_id=?').bind('ta','qa').first();
+ const needs=(await call('/api/business/stock/materials/'+job.id)).data.items;const need=needs.find(v=>v.code===code);assert.ok(need);assert.equal(need.suggested,s.id);assert.equal(need.quantity,2);
+ assert.equal((await call('/api/business/stock/materials/'+job.id,'POST',{source_key:need.key,action:'reserve',stock_id:s.id,qty:2,confirmed:true})).status,200);
+ const after=(await call('/api/business/stock/quick/'+s.id)).data.item;assert.equal(after.on_hand,7);assert.equal(after.reserved,2);
+ assert.equal((await call('/api/technical-accessories/'+tech,'GET',undefined,'session-b')).status,404);
+ assert.equal((await call('/api/business/stock/quote-catalogue','GET',undefined,'session-b')).data.items.some(v=>v.id===s.id),false);
+ }finally{db.sqlite.close()}});
