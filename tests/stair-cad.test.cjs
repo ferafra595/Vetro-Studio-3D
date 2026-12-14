@@ -28,4 +28,21 @@ test('parametric staircase glazing uses actual reference slope and custom split'
  const profileGuards=[];run({...cfg,fix:'profilo'},v=>profileGuards.push(v));const pg=profileGuards[0];
  const profile=run({...cfg,fix:'profilo',cadGuards:{[pg.key]:{gap:10,panels:[spec((pg.span-20)/2,0),spec((pg.span-20)/2,0)]}}});
  assert.equal(profile.filter(p=>p.stairBinding).length,2);
+ const lib={id:'approved-bolt',name:'Borchia test',code:'B18',status:'approved',glass_min:10,glass_max:20,cut_spec:{holes:[{x:0,y:0,r:9}],cutouts:[]}};
+ const lc=structuredClone(custom);lc.cadGuards[g.key].panels[0].boltItem=lib;
+ const libObjects=run(lc);assert.equal(libObjects.filter(o=>o.stairLibraryItem==='approved-bolt').length,2);
+ assert.ok(libObjects.find(o=>o.stairBinding).holes.every(h=>h.r===9&&h.stairLibraryItem===lib.id));
+ assert.throws(()=>run({...lc,thickness:8}),/scheda borchia incompatibile/);
+ // Reconcile edits against regenerated geometry without changing the saved original.
+ const oldObjects=run(custom),oldPanel=oldObjects.find(o=>o.stairBinding);
+ oldPanel.holes.push({x:500,y:500,r:8});oldPanel.stairCustomized=true;
+ assert.ok(G.validate(oldPanel.shape,oldPanel.holes).ok);
+ const saved=JSON.stringify(oldObjects);
+ const rs=code.indexOf('function reconcileStairCad('),re=code.indexOf('async function openStairCad(',rs);
+ const panelVector=(p,x,y,z)=>{const a=p.ry*Math.PI/180;return [x*Math.cos(a)+z*Math.sin(a),y,-x*Math.sin(a)+z*Math.cos(a)]};
+ const reconcile=vm.runInNewContext(code.slice(rs,re)+';reconcileStairCad',{window:{VSGeometry:G},structuredClone,Math,JSON,mm,panelVector,technicalPatternValid:()=>null});
+ const revised={...custom,rise:180},fresh=run(revised);reconcile(fresh,revised,{stairCad:true,settings:custom},oldObjects);
+ const kept=fresh.find(o=>o.id===oldPanel.id);assert.ok(kept.stairCustomized);assert.ok(kept.holes.some(h=>h.x===500&&h.y===500&&h.r===8));assert.equal(JSON.stringify(oldObjects),saved);
+ assert.throws(()=>reconcile(run({...custom,layout:'L',cadGuards:{}}),{...custom,layout:'L'},{stairCad:true,settings:custom},oldObjects),/Cambio di struttura/);
+
 });
