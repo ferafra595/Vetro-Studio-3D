@@ -5,6 +5,7 @@ schema.splice(schema.findIndex(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS vs_
 schema.push("CREATE TABLE IF NOT EXISTS vs_material_requests(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,job_id TEXT NOT NULL,source_key TEXT NOT NULL,description TEXT NOT NULL,sku TEXT NOT NULL DEFAULT '',stock_id TEXT,qty INTEGER NOT NULL CHECK(qty>0),order_on TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'da_ordinare' CHECK(status IN ('da_ordinare','ordinato','ricevuto','annullato')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,job_id,source_key))");
 schema.push("CREATE TABLE IF NOT EXISTS vs_stock_sale_prices(tenant_id TEXT NOT NULL,stock_id TEXT NOT NULL,sale_cents INTEGER NOT NULL CHECK(sale_cents>=0),PRIMARY KEY(tenant_id,stock_id))");
 schema.push("CREATE TABLE IF NOT EXISTS vs_technical_stock_links(tenant_id TEXT NOT NULL,technical_id TEXT NOT NULL,stock_id TEXT NOT NULL,PRIMARY KEY(tenant_id,technical_id),UNIQUE(tenant_id,stock_id))");
+schema.push("CREATE TABLE IF NOT EXISTS vs_stock_suppliers(tenant_id TEXT NOT NULL,stock_id TEXT NOT NULL,supplier_id TEXT NOT NULL,supplier_code TEXT NOT NULL DEFAULT '',unit_cost_cents INTEGER NOT NULL CHECK(unit_cost_cents>=0),PRIMARY KEY(tenant_id,stock_id))");
 const ready=new WeakMap();
 export async function inventoryReady(db){if(!ready.has(db))ready.set(db,db.batch(schema.map(s=>db.prepare(s))).catch(e=>{ready.delete(db);throw e}));await ready.get(db)}
 // All quantities originate exclusively from stock movements. Existing prices and movements are preserved.
@@ -113,6 +114,19 @@ export async function inventory(db,t,path,method,x){
  const price=money(x.sale_price);if(price===null)return bad('Prezzo di vendita non valido');
  await q('INSERT INTO vs_stock_sale_prices(tenant_id,stock_id,sale_cents) VALUES(?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET sale_cents=excluded.sale_cents',t,s.id,price).run();return res({ok:true});
  }
+ const supplierLink=path.match(/^stock\/supplier\/([\w-]+)$/);
+ if(supplierLink&&method==='PATCH'){
+ const s=await stock(supplierLink[1]);if(!s||s.kind==='rimanenza')return bad('Articolo non acquistabile',404);
+ if(x.supplier_id===null){await q('DELETE FROM vs_stock_suppliers WHERE tenant_id=? AND stock_id=?',t,s.id).run();return res({ok:true})}
+ const f=await get('vs_suppliers',x.supplier_id),cost=money(x.unit_cost);if(!f||!f.active||cost===null)return bad('Fornitore attivo e costo validi obbligatori');
+ await q("INSERT INTO vs_stock_suppliers(tenant_id,stock_id,supplier_id,supplier_code,unit_cost_cents) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET supplier_id=excluded.supplier_id,supplier_code=excluded.supplier_code,unit_cost_cents=excluded.unit_cost_cents",t,s.id,f.id,text(x.supplier_code,100),cost).run();return res({ok:true});
+ }
+ if(path==='stock/reorder'&&method==='GET'){
+ const items=await rows(balances,t),links=await rows("SELECT l.*,f.name supplier_name,f.active FROM vs_stock_suppliers l JOIN vs_suppliers f ON f.tenant_id=l.tenant_id AND f.id=l.supplier_id WHERE l.tenant_id=?",t);
+ const incoming=await rows("SELECT l.stock_id,SUM(CASE WHEN p.status='ordinato' THEN l.qty ELSE 0 END) incoming,SUM(CASE WHEN p.status='bozza' THEN l.qty ELSE 0 END) draft FROM vs_purchase_lines l JOIN vs_purchase_orders p ON p.tenant_id=l.tenant_id AND p.id=l.order_id WHERE l.tenant_id=? AND p.status IN ('bozza','ordinato') GROUP BY l.stock_id",t);
+ const requests=await rows("SELECT r.stock_id,SUM(r.qty) qty FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE r.tenant_id=? AND r.status IN ('da_ordinare','ordinato') AND j.status NOT IN ('completata','annullata') AND r.stock_id IS NOT NULL GROUP BY r.stock_id",t);
+ return res({items:items.filter(s=>s.kind!=='rimanenza').map(s=>{const p=incoming.find(v=>v.stock_id===s.id),request=requests.find(v=>v.stock_id===s.id)?.qty||0,link=links.find(v=>v.stock_id===s.id),available=s.on_hand-s.reserved,need=Math.max(0,s.min_qty-available-(p?.incoming||0)-(p?.draft||0));return {id:s.id,sku:s.sku,name:s.name,available,min_qty:s.min_qty,incoming:p?.incoming||0,draft:p?.draft||0,requests:request,suggested:request?0:need,review:request>0&&need>0,supplier:link||null,unit_cost_cents:s.unit_cost_cents}}).filter(s=>s.available<s.min_qty||s.incoming||s.draft||s.requests)});
+ }
  const article=path.match(/^stock\/article\/([\w-]+)$/);
  if(article){
  const s=await stock(article[1]);if(!s)return bad('Articolo non trovato',404);
@@ -122,7 +136,7 @@ export async function inventory(db,t,path,method,x){
  const reservations=await rows("SELECT m.job_id,j.title job_title,j.status,SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END) qty FROM vs_stock_moves m JOIN vs_jobs j ON j.tenant_id=m.tenant_id AND j.id=m.job_id WHERE m.tenant_id=? AND m.stock_id=? GROUP BY m.job_id HAVING qty>0",t,s.id);
  const orders=await rows("SELECT p.id,p.reference,p.status,p.due_date,f.name supplier_name,l.qty,l.unit_cost_cents FROM vs_purchase_lines l JOIN vs_purchase_orders p ON p.tenant_id=l.tenant_id AND p.id=l.order_id JOIN vs_suppliers f ON f.tenant_id=p.tenant_id AND f.id=p.supplier_id WHERE l.tenant_id=? AND l.stock_id=? ORDER BY p.created_at DESC LIMIT 200",t,s.id);
  const requests=await rows("SELECT r.id,r.description,r.qty,r.status,r.order_on,j.title job_title FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE r.tenant_id=? AND r.stock_id=? AND j.status!='annullata' ORDER BY r.order_on DESC LIMIT 200",t,s.id);
- return res({item,moves,reservations,orders,requests});
+ const supplier=await q('SELECT l.*,f.name supplier_name,f.active FROM vs_stock_suppliers l JOIN vs_suppliers f ON f.tenant_id=l.tenant_id AND f.id=l.supplier_id WHERE l.tenant_id=? AND l.stock_id=?',t,s.id).first();return res({item,moves,reservations,orders,requests,supplier});
  }
  if(method==='PATCH'){
  const link=await q('SELECT technical_id FROM vs_technical_stock_links WHERE tenant_id=? AND stock_id=?',t,s.id).first();
