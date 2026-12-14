@@ -47,7 +47,8 @@ function renderSidebar(v,follow=true){navLoad();const el=$('nav'),scroll=el.scro
  el.innerHTML=tenantGroups.map(([label,items],idx)=>{const allowed=items.filter(([id])=>a4Can(id));if(!allowed.length)return '';if(idx===0)return '<div class="vs-nav-top">'+allowed.map(n=>button(n)).join('')+'</div>';
  const current=allowed.some(([id])=>id===active),opened=navUI.open===label&&!navUI.compact;
  // Keep each existing destination accessible; consolidate frequent related destinations into page-level tabs.
- const visible=allowed.filter(([id])=>{if(id==='stockMoves'||id==='stockReservations')return !a4Can('stock');if(id==='purchases')return !a4Can('suppliers');if(id==='quotePrices')return !a4Can('catalog');return true});
+ const secondary={stockMoves:'stock',stockReservations:'stock',stockAnalytics:'stock',purchases:'suppliers',quotePrices:'catalog',supplierPayments:'supplierBills'};
+ const visible=allowed.filter(([id])=>!secondary[id]||!a4Can(secondary[id]));
  return '<section class="vs-nav-group"><button class="nav vs-nav-group-button '+(current?'group-active':'')+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" aria-expanded="'+opened+'" onclick="navToggleGroup('+idx+')">'+navIcon(mainIcons[idx])+'<span>'+esc(label)+'</span><span class="vs-nav-chevron '+(opened?'opened':'')+'">'+navIcon('chevron')+'</span></button>'+(opened?'<div class="vs-nav-children">'+visible.map(n=>button(n,true)).join('')+'</div>':'')+'</section>'}).join('')
  }
  el.scrollTop=scroll;if(follow){const selected=el.querySelector('.nav.active')||el.querySelector('.group-active');if(selected){const n=el.getBoundingClientRect(),a=selected.getBoundingClientRect();if(a.bottom>n.bottom)el.scrollTop+=a.bottom-n.bottom+8;else if(a.top<n.top)el.scrollTop-=n.top-a.top+8}}
