@@ -14,3 +14,19 @@ test('actual inclined edges, two perpendicular offsets, slots and validation',as
  const reverse=[...p].reverse();const reversed=G.locateFromEdges(reverse,[],h,{...lock,first:2,second:3});near(reversed.x,result.x);near(reversed.y,result.y);
  const normalized=G.normalize(p,[{...result,edgePlacement:lock}]);assert.deepEqual(normalized.holes[0].edgePlacement,lock);
 });
+
+test('horizontal and vertical measurements from inclined edges preserve actual requested distances',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const p=[[0,0],[1200,700],[1200,1850],[0,1850]],h={x:100,y:200,r:15};
+ const lock={first:0,second:3,d1:100,d2:100,ref:'center',axis1:'y',axis2:'x'};
+ const near=(a,b)=>assert.ok(Math.abs(a-b)<.002,a+' != '+b);
+ const result=G.locateFromEdges(p,[],h,lock);near(result.x,100);near(result.y,100+700/12);assert.ok(G.validate(p,[result]).ok);
+ const vertical=G.edgeDimension(p,[],0,result,'y'),horizontal=G.edgeDimension(p,[],3,result,'x');
+ near(vertical.start[0],vertical.end[0]);near(vertical.end[1]-vertical.start[1],100);
+ near(horizontal.start[1],horizontal.end[1]);near(horizontal.end[0]-horizontal.start[0],100);
+ const changed=[[0,0],[1200,500],[1200,1850],[0,1850]],next=G.locateFromEdges(changed,[],result,lock);
+ near(next.x,100);near(next.y,100+500/12);
+ const outer={...lock,ref:'outer'};const placed=G.locateFromEdges(p,[],h,outer);near(G.edgeDistance(p,[],0,placed,'outer','y'),100);near(G.edgeDistance(p,[],3,placed,'outer','x'),100);
+ assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,axis1:'x',axis2:'x'}),/orizzontale/);
+ assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,first:1}),/parallelo/);
+});
