@@ -4,7 +4,23 @@ schema.push("CREATE TRIGGER IF NOT EXISTS vs_stock_move_guard_v2 BEFORE INSERT O
 schema.splice(schema.findIndex(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS vs_stock_move_guard ')),1);
 schema.push("CREATE TABLE IF NOT EXISTS vs_material_requests(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,job_id TEXT NOT NULL,source_key TEXT NOT NULL,description TEXT NOT NULL,sku TEXT NOT NULL DEFAULT '',stock_id TEXT,qty INTEGER NOT NULL CHECK(qty>0),order_on TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'da_ordinare' CHECK(status IN ('da_ordinare','ordinato','ricevuto','annullato')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,job_id,source_key))");
 schema.push("CREATE TABLE IF NOT EXISTS vs_stock_sale_prices(tenant_id TEXT NOT NULL,stock_id TEXT NOT NULL,sale_cents INTEGER NOT NULL CHECK(sale_cents>=0),PRIMARY KEY(tenant_id,stock_id))");
+schema.push("CREATE TABLE IF NOT EXISTS vs_technical_stock_links(tenant_id TEXT NOT NULL,technical_id TEXT NOT NULL,stock_id TEXT NOT NULL,PRIMARY KEY(tenant_id,technical_id),UNIQUE(tenant_id,stock_id))");
 const ready=new WeakMap();
+export async function inventoryReady(db){if(!ready.has(db))ready.set(db,db.batch(schema.map(s=>db.prepare(s))).catch(e=>{ready.delete(db);throw e}));await ready.get(db)}
+// All quantities originate exclusively from stock movements. Existing prices and movements are preserved.
+export function technicalStockStatements(db,t,technicalId){
+ const q=(s,...a)=>db.prepare(s).bind(...a);
+ const scope="a.tenant_id=?"+(technicalId?" AND a.id=?":"");
+ const args=technicalId?[t,technicalId]:[t];
+ return [
+ q("INSERT INTO vs_stock(id,tenant_id,sku,name,kind,material,unit_cost_cents) SELECT lower(hex(randomblob(16))),a.tenant_id,a.code,a.name,'ferramenta',trim(a.category||' '||COALESCE(a.manufacturer,'')),0 FROM technical_accessories a WHERE "+scope+" AND NOT EXISTS(SELECT 1 FROM vs_technical_stock_links l WHERE l.tenant_id=a.tenant_id AND l.technical_id=a.id) AND NOT EXISTS(SELECT 1 FROM vs_stock s WHERE s.tenant_id=a.tenant_id AND lower(s.sku)=lower(a.code)) ON CONFLICT(tenant_id,sku) DO NOTHING",...args),
+ q("INSERT INTO vs_technical_stock_links(tenant_id,technical_id,stock_id) SELECT a.tenant_id,a.id,s.id FROM technical_accessories a JOIN vs_stock s ON s.tenant_id=a.tenant_id AND lower(s.sku)=lower(a.code) AND s.kind='ferramenta' WHERE "+scope+" AND (SELECT COUNT(*) FROM vs_stock b WHERE b.tenant_id=a.tenant_id AND lower(b.sku)=lower(a.code))=1 AND NOT EXISTS(SELECT 1 FROM vs_technical_stock_links l WHERE l.tenant_id=a.tenant_id AND (l.technical_id=a.id OR l.stock_id=s.id)) ON CONFLICT DO NOTHING",...args),
+ q("UPDATE vs_stock SET sku=(SELECT a.code FROM vs_technical_stock_links l JOIN technical_accessories a ON a.tenant_id=l.tenant_id AND a.id=l.technical_id WHERE l.tenant_id=vs_stock.tenant_id AND l.stock_id=vs_stock.id),name=(SELECT a.name FROM vs_technical_stock_links l JOIN technical_accessories a ON a.tenant_id=l.tenant_id AND a.id=l.technical_id WHERE l.tenant_id=vs_stock.tenant_id AND l.stock_id=vs_stock.id) WHERE tenant_id=? AND EXISTS(SELECT 1 FROM vs_technical_stock_links l JOIN technical_accessories a ON a.tenant_id=l.tenant_id AND a.id=l.technical_id WHERE l.tenant_id=vs_stock.tenant_id AND l.stock_id=vs_stock.id"+(technicalId?" AND a.id=?":"")+" AND NOT EXISTS(SELECT 1 FROM vs_stock other WHERE other.tenant_id=a.tenant_id AND lower(other.sku)=lower(a.code) AND other.id<>vs_stock.id))",...args),
+ q("INSERT INTO vs_stock_sale_prices(tenant_id,stock_id,sale_cents) SELECT a.tenant_id,l.stock_id,CAST(round(a.price*100) AS INTEGER) FROM technical_accessories a JOIN vs_technical_stock_links l ON l.tenant_id=a.tenant_id AND l.technical_id=a.id WHERE "+scope+" AND a.price>0 AND a.price<=10000000 ON CONFLICT(tenant_id,stock_id) DO NOTHING",...args)
+ ];
+}
+export async function syncTechnicalStock(db,t){await inventoryReady(db);const exists=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='technical_accessories'").first();if(exists)await db.batch(technicalStockStatements(db,t));}
+
 function materialNeeds(snapshot){
  let m;try{m=JSON.parse(snapshot).model}catch{return []}
  const needs=[];
@@ -36,11 +52,12 @@ const money=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10000000?Math.r
 const dim=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100000;
 const date=v=>!v||(/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
 export async function inventory(db,t,path,method,x){
- if(!ready.has(db))ready.set(db,db.batch(schema.map(s=>db.prepare(s))).catch(e=>{ready.delete(db);throw e}));await ready.get(db);
+ await inventoryReady(db);
+ if(method==='GET'&&['stock','stock/quote-catalogue'].includes(path))await syncTechnicalStock(db,t);
  const q=(s,...a)=>db.prepare(s).bind(...a), rows=async(s,...a)=>(await q(s,...a).all()).results;
  const get=(table,key)=>q('SELECT * FROM '+table+' WHERE tenant_id=? AND id=?',t,key).first();
  const stock=key=>get('vs_stock',key), job=key=>get('vs_jobs',key);
- const balances="SELECT s.*,sp.sale_cents,COALESCE(SUM(CASE m.kind WHEN 'carico' THEN m.qty WHEN 'scarico' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) on_hand,COALESCE(SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) reserved FROM vs_stock s LEFT JOIN vs_stock_sale_prices sp ON sp.tenant_id=s.tenant_id AND sp.stock_id=s.id LEFT JOIN vs_stock_moves m ON m.tenant_id=s.tenant_id AND m.stock_id=s.id WHERE s.tenant_id=? GROUP BY s.id ORDER BY s.name";
+ const balances="SELECT s.*,sp.sale_cents,tl.technical_id,COALESCE(SUM(CASE m.kind WHEN 'carico' THEN m.qty WHEN 'scarico' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) on_hand,COALESCE(SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END),0) reserved FROM vs_stock s LEFT JOIN vs_technical_stock_links tl ON tl.tenant_id=s.tenant_id AND tl.stock_id=s.id LEFT JOIN vs_stock_sale_prices sp ON sp.tenant_id=s.tenant_id AND sp.stock_id=s.id LEFT JOIN vs_stock_moves m ON m.tenant_id=s.tenant_id AND m.stock_id=s.id WHERE s.tenant_id=? GROUP BY s.id ORDER BY s.name";
  try{
  const mm=path.match(/^stock\/materials\/([\w-]+)$/);
  if(mm){
