@@ -3779,7 +3779,8 @@ exportDXF=function(panelId,format='dxf',approved=null){
  if(!panels.length)return toast('Nessuna lastra da esportare');
  if(panelId!==undefined&&!panels.some(o=>o.id===panelId))return toast('Seleziona una lastra da esportare');
  const rows=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1015','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES'];
- const line=(a,b,layer)=>rows.push('0','LINE','8',layer,'10',String(a[0]),'20',String(a[1]),'30','0','11',String(b[0]),'21',String(b[1]),'31','0');
+ let offsetX=0;
+ const line=(a,b,layer)=>rows.push('0','LINE','8',layer,'10',String(a[0]+offsetX),'20',String(a[1]),'30','0','11',String(b[0]+offsetX),'21',String(b[1]),'31','0');
  const contour=(profile,layer)=>{
   const {points,bulges}=profile;
   if(!bulges?.some(b=>Math.abs(b)>1e-9)){
@@ -3787,18 +3788,19 @@ exportDXF=function(panelId,format='dxf',approved=null){
    return;
   }
   rows.push('0','LWPOLYLINE','100','AcDbEntity','8',layer,'100','AcDbPolyline','90',String(points.length),'70','1');
-  for(const [j,[x,y]] of points.entries())rows.push('10',String(x),'20',String(y),'42',String(bulges[j]||0));
+  for(const [j,[x,y]] of points.entries())rows.push('10',String(x+offsetX),'20',String(y),'42',String(bulges[j]||0));
  };
  for(const [i,o] of panels.entries()){
   if(panelId!==undefined&&o.id!==panelId)continue;
-  if(o.curve)return toast('DXF piano non disponibile per la lastra curva '+o.name);
+  const issue=panelDeliveryIssue(o);if(issue)return toast('Esportazione bloccata · '+o.name+': '+issue);
   let derived;
   try{derived=technicalGlassShape(o)}catch(error){return toast('Esportazione DXF bloccata per '+o.name+': '+error.message)}
   const layer='LASTRA_'+(i+1),pts=derived.outline;
   if(!window.VSGeometry.validate(pts,technicalHoles(o)).ok){toast('Esportazione DXF bloccata: geometria non valida '+o.name);return}
   const profile=!technicalCutouts(o).length&&o.cadProfile?.points?.length>=3?o.cadProfile:technicalContourProfile(o,pts);
   contour(profile,layer);
-  for(const h of technicalHoles(o)){if(h.type==='slot'&&h.length>2*h.r){const poly=window.VSGeometry.slotOutline(h,32);for(let j=0;j<poly.length;j++)line(poly[j],poly[(j+1)%poly.length],layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x),'20',String(h.y),'30','0','40',String(h.r))}for(const polygon of derived.voids)contour(technicalContourProfile(o,polygon),layer+'_TAGLI')
+  for(const h of technicalHoles(o)){if(h.type==='slot'&&h.length>2*h.r){const poly=window.VSGeometry.slotOutline(h,32);for(let j=0;j<poly.length;j++)line(poly[j],poly[(j+1)%poly.length],layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x+offsetX),'20',String(h.y),'30','0','40',String(h.r))}for(const polygon of derived.voids)contour(technicalContourProfile(o,polygon),layer+'_TAGLI');
+  if(panelId===undefined)offsetX+=Math.max(o.w,...pts.map(p=>p[0]))+100;
  }
  rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+(approved?'Revisione approvata '+approved.revision:deliveryRevision()));
  rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+(approved?safeFile(approved.title)+'-r'+approved.revision:deliveryFilename())+(panelId===undefined?'':'-lastra-'+(panels.findIndex(o=>o.id===panelId)+1));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
@@ -3810,7 +3812,7 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
  const sections=[];
  for(const [i,panel] of panels.entries()){
   if(panelId!==undefined&&panel.id!==panelId)continue;
-  if(panel.curve)return toast('Scheda piana non disponibile per la lastra curva '+panel.name);
+  const issue=panelDeliveryIssue(panel);if(issue)return toast('Scheda bloccata · '+panel.name+': '+issue);
   let shape;
   try{shape=technicalGlassShape(panel)}catch(error){return toast('Scheda bloccata per '+panel.name+': '+error.message)}
   const holes=technicalHoles(panel);
