@@ -123,6 +123,17 @@ export async function inventory(db,t,path,method,x){
  const f=await get('vs_suppliers',x.supplier_id),cost=money(x.unit_cost);if(!f||!f.active||cost===null)return bad('Fornitore attivo e costo validi obbligatori');
  await q("INSERT INTO vs_stock_suppliers(tenant_id,stock_id,supplier_id,supplier_code,unit_cost_cents) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET supplier_id=excluded.supplier_id,supplier_code=excluded.supplier_code,unit_cost_cents=excluded.unit_cost_cents",t,s.id,f.id,text(x.supplier_code,100),cost).run();return res({ok:true});
  }
+ if(path==='stock/statistics'&&method==='POST'){
+ const from=x.from,to=x.to;if(!from||!to||!date(from)||!date(to)||from>to)return bad('Periodo non valido');
+ const items=await rows(balances,t);
+ const movements=await rows("SELECT m.stock_id,s.name,s.sku,s.kind,SUM(CASE WHEN m.kind='consumo' THEN m.qty ELSE 0 END) consumed,SUM(CASE WHEN m.kind='consumo' THEN m.qty*m.unit_cost_cents ELSE 0 END) consumed_cents,SUM(CASE WHEN m.kind='scarico' THEN m.qty ELSE 0 END) removed,SUM(CASE WHEN m.kind='carico' THEN m.qty ELSE 0 END) loaded,SUM(CASE WHEN s.kind='rimanenza' AND m.kind='carico' AND m.notes LIKE 'Rimanenza da taglio%' THEN m.qty*m.unit_cost_cents ELSE 0 END) recovered_cents FROM vs_stock_moves m JOIN vs_stock s ON s.tenant_id=m.tenant_id AND s.id=m.stock_id WHERE m.tenant_id=? AND date(m.created_at) BETWEEN ? AND ? GROUP BY m.stock_id",t,from,to);
+ const categories=['lastra','rimanenza','ferramenta','consumabile'].map(kind=>{const a=items.filter(s=>s.kind===kind);return {kind,articles:a.length,pieces:a.reduce((n,s)=>n+s.on_hand,0),reserved:a.reduce((n,s)=>n+s.reserved,0),value_cents:a.reduce((n,s)=>n+s.on_hand*s.unit_cost_cents,0)}});
+ const idle=items.filter(s=>s.on_hand>0&&!movements.some(m=>m.stock_id===s.id&&(m.consumed||m.removed))).map(s=>({sku:s.sku,name:s.name,kind:s.kind,qty:s.on_hand,value_cents:s.on_hand*s.unit_cost_cents})).sort((a,b)=>b.value_cents-a.value_cents);
+ return res({categories,movements,idle,recovered_cents:movements.reduce((a,m)=>a+m.recovered_cents,0),consumed_cents:movements.reduce((a,m)=>a+m.consumed_cents,0)});
+ }
+ if(path==='stock/cut-candidates'&&method==='GET'){
+ return res({items:(await rows(balances,t)).filter(s=>['lastra','rimanenza'].includes(s.kind)&&s.on_hand>s.reserved&&s.width_mm>0&&s.height_mm>0&&s.thickness_mm>0).sort(sheetRank).map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,qty:s.on_hand-s.reserved,location:s.location,cost:s.unit_cost_cents}))});
+ }
  if(path==='stock/sheet-search'&&method==='POST'){
  const w=x.width_mm,h=x.height_mm,d=x.thickness_mm,rotate=x.rotate!==false,material=text(x.material,200).toLowerCase();
  if(![w,h,d].every(v=>dim(v)&&v>0))return bad('Misure e spessore obbligatori');
