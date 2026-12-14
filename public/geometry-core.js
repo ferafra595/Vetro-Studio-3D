@@ -157,5 +157,24 @@ function restoreContourArcs(outline,arcs){
  }
  return {points:outline.filter((_,i)=>!interior.has(i)),bulges:outline.flatMap((_,i)=>interior.has(i)?[]:[replacements.get(i)||0])};
 }
-return Object.freeze({restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
+// Inward offset lines from actual straight polygon edges; capsule support for slots.
+function edgeFrame(points,bulges,index){
+ if(!Number.isInteger(index)||index<0||index>=points.length||Math.abs(bulges?.[index]||0)>EPS)throw Error('Seleziona un lato rettilineo valido');
+ const a=points[index],b=points[(index+1)%points.length],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy),area=signedArea(points);
+ if(length<EPS||Math.abs(area)<EPS)throw Error('Sagoma o lato non valido');
+ const sign=Math.sign(area),t=[dx/length,dy/length],n=[-t[1]*sign,t[0]*sign];return {a,b,t,n,length};
+}
+function edgeSupport(h,n){const r=Number(h.r)||0;if(h.type!=='slot')return r;const angle=(h.angle||0)*Math.PI/180;return r+Math.max(0,(h.length||0)-2*r)/2*Math.abs(n[0]*Math.cos(angle)+n[1]*Math.sin(angle))}
+function edgeDistance(points,bulges,index,h,ref='center'){const f=edgeFrame(points,bulges,index);return (h.x-f.a[0])*f.n[0]+(h.y-f.a[1])*f.n[1]-(ref==='outer'?edgeSupport(h,f.n):0)}
+function locateFromEdges(points,bulges,h,placement){
+ const {first,second,d1,d2,ref}=placement;
+ if(!Number.isFinite(d1)||!Number.isFinite(d2)||d1<0||d2<0)throw Error('Inserisci due distanze positive o nulle');
+ const a=edgeFrame(points,bulges,first),b=edgeFrame(points,bulges,second),det=a.n[0]*b.n[1]-a.n[1]*b.n[0];
+ if(Math.abs(det)<1e-6)throw Error('Scegli due lati non paralleli');
+ const v=a.n[0]*a.a[0]+a.n[1]*a.a[1]+d1+(ref==='outer'?edgeSupport(h,a.n):0),w=b.n[0]*b.a[0]+b.n[1]*b.a[1]+d2+(ref==='outer'?edgeSupport(h,b.n):0);
+ const x=(v*b.n[1]-a.n[1]*w)/det,y=(a.n[0]*w-v*b.n[0])/det;
+ for(const f of [a,b]){const projection=(x-f.a[0])*f.t[0]+(y-f.a[1])*f.t[1];if(projection<-1e-5||projection>f.length+1e-5)throw Error('La proiezione cade oltre il lato selezionato')}
+ return {...h,x:+x.toFixed(3),y:+y.toFixed(3)};
+}
+return Object.freeze({edgeFrame,edgeDistance,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });
