@@ -143,7 +143,8 @@ function bind(){const root=$('cadRoot');installHelp(root);root.querySelectorAll(
  $('cadNewPanel').onclick=()=>panelManager('create');
  $('cadManagePanels').onclick=()=>panelManager('list');
  const stair=window.VSCADBridge.panelInfo(s.id);
- if(stair?.balustradeBinding){$('cadAssignModel').textContent='Parametri parapetto / lastre';$('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openBalustradeCad(stair.balustradeBinding.key)}}
+ if(stair?.storefrontBinding){$('cadAssignModel').textContent='Parametri vetrata / lastre';$('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openStorefrontCad(stair.storefrontBinding.key)}}
+ else if(stair?.balustradeBinding){$('cadAssignModel').textContent='Parametri parapetto / lastre';$('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openBalustradeCad(stair.balustradeBinding.key)}}
  else if(stair?.stairBinding||stair?.stairAuto){$('cadAssignModel').textContent='Parametri scala / lastre';$('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openStairCad(stair.stairBinding?.key)}}
  else $('cadAssignModel').onclick=()=>{if(!commitPending())return;close();window.VS.openModelAssignment()};
  const selector=$('cadPanelSelect');
