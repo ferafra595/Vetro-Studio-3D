@@ -3368,7 +3368,7 @@ function cadManagePanel(action,id,data={}){
 window.VSCADBridge={
  managePanel:cadManagePanel,
  materials:()=>Object.entries(cadGlassMaterials).map(([id,v])=>({id,label:v.label})),
- panelInfo:id=>{const p=glassPanels().find(v=>v.id===id);return p?{id:p.id,name:p.name,w:p.w,h:p.h,d:p.d,curve:!!p.curve,material:cadMaterial(p),materialLabel:cadGlassMaterials[cadMaterial(p)].label,attachments:model().objects.filter(o=>o.attachTo===id).length}:null},
+ panelInfo:id=>{const p=glassPanels().find(v=>v.id===id);return p?{id:p.id,name:p.name,w:p.w,h:p.h,d:p.d,stairBinding:p.stairBinding||null,stairAuto:!!p.stairAuto,curve:!!p.curve,material:cadMaterial(p),materialLabel:cadGlassMaterials[cadMaterial(p)].label,attachments:model().objects.filter(o=>o.attachTo===id).length}:null},
  fittings(panelId){return model().objects.filter(o=>o.attachTo===panelId&&o.technicalSpec).map(o=>({
   id:o.id,name:o.name,label:fittingLabel(o),x:o.localX,y:o.localY,edge:o.mountEdge,dimensions:fittingDimensions(o),
   points:(o.technicalSpec.cutouts||[]).flat()
