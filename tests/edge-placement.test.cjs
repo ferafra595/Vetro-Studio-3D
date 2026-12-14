@@ -31,3 +31,18 @@ test('horizontal and vertical measurements from inclined edges preserve actual r
  assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,first:1}),/paralleli/);
  assert.throws(()=>G.locateFromEdges(p,[],h,{...lock,first:1,second:2}),/parallelo/);
 });
+
+test('adjacent right and inclined bottom references allow extension past the physical edge',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const p=[[0,0],[1200,700],[1200,1850],[0,1850]],h={x:100,y:200,r:15};
+ const lock={first:1,second:0,d1:200,d2:100,ref:'center',axis1:'x',axis2:'y'};
+ const result=G.locateFromEdges(p,[],h,lock);
+ assert.ok(Math.abs(result.x-1000)<.002);assert.ok(Math.abs(result.y-(100+700*1000/1200))<.002);
+ assert.ok(G.validate(p,[result]).ok);
+ const shortRight=[[0,0],[1200,700],[1200,1850],[0,1850]];
+ const nearCorner=G.locateFromEdges(shortRight,[],h,{...lock,d1:400});
+ assert.ok(nearCorner.y<700);
+ assert.ok(G.validate(shortRight,[nearCorner]).ok);
+ assert.ok(Math.abs(G.edgeDistance(shortRight,[],1,nearCorner,'center','x')-400)<.002);
+ assert.equal(G.validate(p,[G.locateFromEdges(p,[],h,{...lock,d1:1400})]).ok,false);
+});
