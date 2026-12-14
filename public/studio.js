@@ -347,6 +347,39 @@ function buildShower(add,[code,,layout,mechanism,width=1200,depth=900,returns]){
   }
  }
 }
+function runDoorCad(cfg){
+ const a=[],G=window.VSGeometry,{width,height,thickness,wallDepth,bottomGap,gap,panels,profile}=cfg;
+ if(![width,height,thickness,wallDepth,bottomGap,gap].every(Number.isFinite)||width<300||width>6000||height<300||height>4000||thickness<1||thickness>100||wallDepth<40||wallDepth>1000||bottomGap<0||gap<0||!Array.isArray(panels)||!panels.length||panels.length>12)throw Error('Dimensioni porta non valide');
+ if(panels.some(p=>!Number.isFinite(p.width)||p.width<=0||!Number.isFinite(p.height)||p.height<=0||p.height+bottomGap>height||!['fixed','swing','slide'].includes(p.role))||Math.abs(panels.reduce((s,p)=>s+p.width,0)+gap*panels.length-width)>.11)throw Error('Larghezze, altezze e giunti non corrispondono al vano');
+ if(!panels.some(p=>p.role!=='fixed'))throw Error('Inserisci almeno un’anta apribile');
+ if(profile&&gap<6)throw Error('Giunto insufficiente per i riferimenti del telaio');
+ const add=(k,n,x,y,z,w,h,d,o={})=>push(a,k,n,x,y,z,w,h,d,o);
+ const surround=Math.max(310,...panels.filter(p=>p.role==='slide').map(p=>p.width+100));
+ for(const side of [-1,1]){
+  add('wall',side<0?'Spalletta sinistra':'Spalletta destra',side*(width+surround)/2,(height+300)/2,0,surround,height+300,wallDepth,{finish:'concrete'});
+  if(profile)add('profile',side<0?'Stipite sinistro':'Stipite destro',side*(width/2+14),height/2,0,28,height,wallDepth,{profileRole:'jamb'});
+ }
+ add('wall','Architrave',0,height+150,0,width,300,wallDepth,{finish:'concrete'});
+ if(profile)add('profile','Traverso superiore',0,height+10,0,width,20,wallDepth,{profileRole:'header'});
+ let cursor=-width/2+gap/2;
+ for(const [i,p] of panels.entries()){
+  const x=cursor+p.width/2,t0=cursor+width/2,t1=t0+p.width,shape=[[0,0],[p.width,0],[p.width,p.height],[0,p.height]];
+  if(p.role!=='fixed'&&(p.width<250||![-1,1].includes(p.side)||gap<4))throw Error('Anta '+(i+1)+': larghezza, verso o giunto non valido');
+  const sliding=p.role==='slide',z=sliding?-(wallDepth/2+thickness/2+25):0;
+  if(sliding&&((p.side===-1&&i!==0)||(p.side===1&&i!==panels.length-1)))throw Error('Anta scorrevole '+(i+1)+': per lo scorrimento esterno deve trovarsi all’estremità del vano');
+  const valid=G.validate(shape);if(!valid.ok)throw Error(valid.error);
+  const pane=add('glass',(p.role==='fixed'?'Fisso laterale ':sliding?'Anta scorrevole ':'Anta battente ')+(i+1),x,bottomGap+p.height/2,z,p.width,p.height,thickness,{shape,holes:[],doorBinding:{key:'front',index:i,t0,t1,slope:0,referenceHeight:bottomGap+p.height},glassMaterial:p.material||'clear',openingType:p.role,openingSide:p.side,slideTravel:sliding?p.width-20:undefined,interiorTrack:sliding,stairBaseline:'[]'});
+  if(p.role!=='fixed'&&p.handle)add('accessory','Maniglia indicativa',x-p.side*(p.width/2-65),bottomGap+Math.min(1050,p.height/2),z,26,180,35,{attachTo:pane.id,accessoryType:'maniglia',stairGenerated:true});
+  if(sliding){
+   const travel=pane.slideTravel;
+   add('profile','Binario indicativo · '+pane.name,x+p.side*travel/2,bottomGap+p.height+22,z,p.width+travel+40,40,44,{profileRole:'header'});
+   add('profile','Guida inferiore indicativa',x+p.side*(p.width/2-20),2,z,32,4,24,{profileRole:'shoe'});
+   for(const f of [-.3,.3])add('accessory','Carrello indicativo',x+p.width*f,bottomGap+p.height+2,z,26,25,18,{attachTo:pane.id,accessoryType:'roller',stairGenerated:true});
+  }else if(p.role==='fixed'&&profile)add('profile','Profilo base · '+pane.name,x,7,0,p.width,14,24,{profileRole:'shoe'});
+  cursor+=p.width+gap;
+ }
+ return a;
+}
 function buildInteriorDoor(add,kind,fix){
  const sliding=kind==='scorrevole',folding=kind==='libro',paired=fix==='doppia';
  const width=paired&&!folding?1600:950,height=2150,count=paired?2:1;
@@ -839,7 +872,7 @@ function openCad(id=$id('vsCadPanel')?.value,fittingId=null){
 function assemblyTransform(id,values){
  const panel=glassPanels().find(p=>p.id===id);
  if(!panel)return {ok:false,error:'Lastra non trovata'};
- if(panel.stairBinding||panel.stairAuto||panel.balustradeBinding||panel.storefrontBinding||panel.showerBinding)return {ok:false,error:'Lastra vincolata alla scala: modifica la suddivisione nel CAD guidato'};
+ if(panel.stairBinding||panel.stairAuto||panel.balustradeBinding||panel.storefrontBinding||panel.showerBinding||panel.doorBinding)return {ok:false,error:'Lastra vincolata alla scala: modifica la suddivisione nel CAD guidato'};
  if(panel.curve||panel.foldRoot||panel.foldPartner||panel.openingType==='fold'||panel.openingType==='curve')return {ok:false,error:'Lastra curva o pieghevole: usa le impostazioni del modello'};
  const keys=['x','y','z','rx','ry','rz'];
  if(keys.some(k=>!Number.isFinite(values[k])))return {ok:false,error:'Inserisci coordinate e angoli numerici'};
@@ -937,7 +970,7 @@ function openLegacyModelAssignment(){
  };render();
 }
 function openModelAssignment(){
- openModal('<h3>Assegna a modello 3D</h3><p class="small">Parti dalla geometria del modello, poi definisci le lastre nel CAD.</p><div class="actions"><button class="btn primary" onclick="VS.openStairCad()">Scala · progettazione guidata</button><button class="btn primary" onclick="VS.openBalustradeCad()">Parapetto · progettazione guidata</button><button class="btn primary" onclick="VS.openStorefrontCad()">Vetrata · progettazione guidata</button><button class="btn primary" onclick="VS.openShowerCad()">Box doccia · progettazione guidata</button><button class="btn" onclick="VS.openLegacyModelAssignment()">Altri modelli · assegnazione tradizionale</button></div>');
+ openModal('<h3>Assegna a modello 3D</h3><p class="small">Parti dalla geometria del modello, poi definisci le lastre nel CAD.</p><div class="actions"><button class="btn primary" onclick="VS.openStairCad()">Scala · progettazione guidata</button><button class="btn primary" onclick="VS.openBalustradeCad()">Parapetto · progettazione guidata</button><button class="btn primary" onclick="VS.openStorefrontCad()">Vetrata · progettazione guidata</button><button class="btn primary" onclick="VS.openShowerCad()">Box doccia · progettazione guidata</button><button class="btn primary" onclick="VS.openDoorCad()">Porta · progettazione guidata</button><button class="btn" onclick="VS.openLegacyModelAssignment()">Altri modelli · assegnazione tradizionale</button></div>');
 }
 function openBalustradeCad(key='front'){
  const current=model().studio;
@@ -1050,6 +1083,36 @@ function openShowerCad(key='front'){
    const free=glassPanels().filter(p=>!p.showerBinding&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
    const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
    remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'doccia',template:cfg.layout==='walkin'?'D01':cfg.layout==='corner'?'D03':'D19',settings:structuredClone(cfg),initialized:true,customAssignment:true,showerCad:true};model().type='doccia';U.selected=generated.find(p=>p.showerBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
+  };rows();
+ }render();
+}
+function openDoorCad(){
+ const current=model().studio;
+ let cfg=current.doorCad?structuredClone(current.settings):{width:950,height:2150,thickness:10,wallDepth:120,bottomGap:8,gap:8,profile:true,panels:[{width:942,height:2132,role:'swing',side:-1,handle:true}]};
+ function render(){
+  openModal(`<div class="vsAssembly"><h3>Porta · progettazione guidata CAD 2D</h3><p class="small">Imposta il vano, poi scegli la composizione delle lastre. Lo scorrimento esterno è disponibile alle estremità.</p><div class="vsFieldGrid">${[['width','Larghezza vano (mm)'],['height','Altezza vano (mm)'],['wallDepth','Spessore parete (mm)'],['thickness','Spessore vetro (mm)'],['bottomGap','Gioco inferiore (mm)'],['gap','Giunto (mm)']].map(([k,l])=>`<label>${l}<input class="field" type="number" step="any" data-door="${k}" value="${cfg[k]}"></label>`).join('')}</div><label><input id="dpProfile" type="checkbox" ${cfg.profile?'checked':''}> Telaio e profili indicativi</label><h4>Composizione</h4><div class="actions"><button id="dpSingle" class="btn">Anta singola</button><button id="dpDouble" class="btn">Doppia anta</button><button id="dpSide" class="btn">Anta + fissi laterali</button><button id="dpSlide" class="btn">Scorrevole esterna</button></div><div class="vsFieldGrid"><label>Numero lastre<input id="dpCount" class="field" type="number" min="1" max="12" value="${cfg.panels.length}"></label></div><button id="dpEqual" class="btn">Suddividi in parti uguali</button><div id="dpPreview"></div><div id="dpRows"></div><p class="small">Ferramenta indicativa: non produce forature automatiche. Inserisci accessori con schede approvate dal CAD 2D. Verifica ingombri, giochi, apertura e portata prima della produzione.</p><p id="dpError" role="status" style="color:#b42318"></p><div class="actions"><button id="dpApply" class="btn primary">Genera lastre collegate</button><button class="btn" onclick="closeModal()">Annulla</button></div></div>`);
+  const validate=()=>{try{const objects=runDoorCad(cfg);$id('dpError').textContent='';$id('dpApply').disabled=false;return objects}catch(e){$id('dpError').textContent=e.message;$id('dpApply').disabled=true;return null}};
+  const preview=()=>{let x=cfg.gap/2;const s=300/Math.max(1,cfg.width),max=Math.max(1,cfg.height);$id('dpPreview').innerHTML=`<svg width="100%" height="180" viewBox="-8 ${-max*s-8} 316 ${max*s+30}" aria-label="Anteprima porta">${cfg.panels.map((p,i)=>{const t=x;x+=p.width+cfg.gap;return `<rect x="${t*s}" y="${-(p.height+cfg.bottomGap)*s}" width="${Math.max(0,p.width*s)}" height="${Math.max(0,p.height*s)}" fill="${p.role==='fixed'?'#b9dce6':'#d8e9dc'}" stroke="#176c73"/><text x="${(t+p.width/2)*s}" y="-12" text-anchor="middle" font-size="9">${p.role==='fixed'?'Fisso':p.role==='slide'?'Scorrevole':'Battente'} ${i+1}</text>`}).join('')}</svg>`;validate()};
+  const rows=()=>{$id('dpRows').innerHTML=cfg.panels.map((p,i)=>`<div class="vsAssignSlot"><b>Lastra ${i+1}</b><div class="vsFieldGrid">${[['width','Larghezza (mm)'],['height','Altezza vetro (mm)']].map(([k,l])=>`<label>${l}<input class="field" type="number" step="any" data-row="${i}" data-key="${k}" value="${Number(p[k].toFixed(3))}"></label>`).join('')}<label>Tipo<select class="field" data-row="${i}" data-key="role">${[['fixed','Fisso'],['swing','Battente'],['slide','Scorrevole esterna']].map(([v,l])=>`<option value="${v}" ${p.role===v?'selected':''}>${l}</option>`).join('')}</select></label>${p.role!=='fixed'?`<label>${p.role==='slide'?'Verso scorrimento':'Lato cerniere'}<select class="field" data-row="${i}" data-key="side"><option value="-1" ${p.side===-1?'selected':''}>Sinistra</option><option value="1" ${p.side===1?'selected':''}>Destra</option></select></label><label><input type="checkbox" data-row="${i}" data-key="handle" ${p.handle?'checked':''}> Maniglia indicativa</label>`:''}</div></div>`).join('');$id('dpRows').querySelectorAll('[data-row]').forEach(el=>{const change=()=>{const p=cfg.panels[+el.dataset.row],k=el.dataset.key;p[k]=el.type==='checkbox'?el.checked:k==='role'?el.value:k==='side'?Number(el.value):el.valueAsNumber;if(k==='role')rows();else preview()};if(el.type==='number')el.oninput=change;else el.onchange=change});preview()};
+  const equal=(roles)=>{const n=roles.length,total=cfg.width-cfg.gap*n,w=Math.floor(total/n*1000)/1000;if(total<=0)return toast('Sviluppo insufficiente');cfg.panels=roles.map((role,i)=>({width:i===n-1?total-w*(n-1):w,height:cfg.height-cfg.bottomGap-10,role,side:i===n-1&&n>1?1:-1,handle:true}));$id('dpCount').value=n;rows()};
+  document.querySelectorAll('[data-door]').forEach(el=>el.oninput=()=>{cfg[el.dataset.door]=el.valueAsNumber;preview()});$id('dpProfile').onchange=e=>{cfg.profile=e.target.checked;preview()};
+  $id('dpSingle').onclick=()=>equal(['swing']);$id('dpDouble').onclick=()=>equal(['swing','swing']);$id('dpSide').onclick=()=>equal(['fixed','swing','fixed']);$id('dpSlide').onclick=()=>equal(['slide']);
+  $id('dpEqual').onclick=()=>{const n=$id('dpCount').valueAsNumber;if(!Number.isInteger(n)||n<1||n>12)return toast('Numero lastre non valido');equal(Array.from({length:n},(_,i)=>cfg.panels[i]?.role||(i===0?'swing':'fixed')))};
+  $id('dpApply').onclick=()=>{const generated=validate();if(!generated)return;const prev=model().objects;
+   try{if(current.doorCad){
+    const working=generated.map(o=>o.doorBinding?{...o,stairBinding:o.doorBinding}:o),original=prev.map(o=>o.doorBinding?{...o,stairBinding:o.doorBinding}:o);
+    for(const p of original.filter(o=>o.doorBinding)){
+     const n=working.find(o=>o.doorBinding?.index===p.doorBinding.index),edited=p.stairCustomized||(p.holes||[]).length||prev.some(a=>a.attachTo===p.id&&!a.stairGenerated);
+     if(edited&&(!n||n.openingType!==p.openingType||n.openingSide!==p.openingSide||p.openingType!=='fixed'&&cfg.panels.length!==current.settings.panels.length))throw Error(p.name+': modifica anta con lavorazioni, verifica manuale necessaria');
+    }
+    reconcileStairCad(working,cfg,{stairCad:true,settings:current.settings},original);generated.splice(0,generated.length,...working.map(o=>{if(o.doorBinding)delete o.stairBinding;return o}));
+   }}catch(e){$id('dpError').textContent=e.message;return}
+   if(!confirm('Generare la porta? L’ambiente precedente sarà sostituito. Le lastre libere e gli accessori associati vengono conservati.'))return;
+   const standard=current.category==='porta'&&!current.doorCad&&!current.customAssignment?build('porta',catalog.porta.find(t=>t[0]===current.template)||catalog.porta[0]).objects.filter(p=>p.kind==='glass'):[];
+   const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01));
+   const free=glassPanels().filter(p=>!p.doorBinding&&!isStandard(p)),keep=new Set(free.map(p=>p.id));let changed=true;while(changed){changed=false;for(const o of prev)if(keep.has(o.attachTo)&&!keep.has(o.id)){keep.add(o.id);changed=true}}
+   const originals=prev.filter(o=>keep.has(o.id)).map(o=>structuredClone(o));const dx=Math.max(0,...generated.map(o=>N(o.x)+Math.hypot(N(o.w),N(o.d))/2))-Math.min(0,...originals.map(o=>N(o.x)-Math.hypot(N(o.w),N(o.d))/2))+200;for(const o of originals)o.x+=dx;
+   remember();doorPreviews.clear();model().objects=[...generated,...originals];model().studio={category:'porta',template:cfg.panels.some(p=>p.role==='slide')?'O03':'O01',settings:structuredClone(cfg),initialized:true,customAssignment:true,doorCad:true};model().type='porta';U.selected=generated.find(p=>p.doorBinding)?.id||null;closeModal();if(S.view==='cad')$id('page').innerHTML=cadPage();else navigate('cad');refresh(true);if(U.selected)openCad(U.selected);
   };rows();
  }render();
 }
@@ -2492,6 +2555,7 @@ function toggleDoor(id){
 function setHingeSide(id,side){
  const panel=glassPanels().find(o=>o.id===id);
  const opening=panel&&doorOpening(panel);
+ if(panel?.showerBinding||panel?.storefrontBinding||panel?.doorBinding)return toast('Modifica il lato cerniere dai parametri del CAD guidato');
  if(opening?.type!=='swing'||![-1,1].includes(side)||side===opening.side)return;
  const hardware=doorParts(panel).filter(o=>o.id!==id&&['cerniera','maniglia'].includes(o.accessoryType));
  const before=hardware.map(o=>structuredClone(o));
@@ -2524,7 +2588,7 @@ function setHingeSide(id,side){
 function setOpening(id,key,value){
  const panel=model().objects.find(o=>o.id===id&&o.kind==='glass');
  if(!panel)return;
- if(panel.showerBinding||panel.storefrontBinding)return toast('Modifica il tipo di apertura dai parametri del CAD guidato');
+ if(panel.showerBinding||panel.storefrontBinding||panel.doorBinding)return toast('Modifica il tipo di apertura dai parametri del CAD guidato');
  remember();
  panel[key]=value;
  doorPreviews.delete(id);
@@ -3257,7 +3321,7 @@ function initStudio(){
  // Drag diretto: oggetto con clic, Alt+drag orbita; Shift+drag sposta sul piano XZ.
  const worldScale=()=>2*orbit.dist*Math.tan(camera.fov*Math.PI/360)/Math.max(250,canvas.clientHeight);
  function magnetic(moved){if(!U.snap)return;const threshold=65;let best={x:null,y:null,z:null};for(const q of model().objects){if(q.id===moved.id)continue;for(const axis of ['x','y','z']){const size=axis==='x'?'w':axis==='y'?'h':'d',a=moved[size]/2,b=q[size]/2;let options=[q[axis],q[axis]+a+b,q[axis]-a-b,q[axis]+b-a,q[axis]-b+a];for(const v of options){let d=Math.abs(moved[axis]-v);if(d<=threshold&&(!best[axis]||d<best[axis].d))best[axis]={v,d}}}}for(const axis of ['x','y','z'])if(best[axis])moved[axis]=mm(best[axis].v)}
- canvas.addEventListener('pointerdown',e=>{const id=pick(e),o=model().objects.find(x=>x.id===id);drag={x:e.clientX,y:e.clientY,az:orbit.az,el:orbit.el,id,mode:e.altKey||doorPreviews.size||isFixedEnvironment(o)||o?.curve||o?.trayRadius||o?.stairBinding||o?.stairAuto||o?.balustradeBinding||o?.storefrontBinding||o?.showerBinding||o?.stairGenerated?'orbit':id?'move':'orbit',start:o?{x:o.x,y:o.y,z:o.z}:null,shift:e.shiftKey,moved:false,recorded:false};if(id){U.selected=id;renderProps();renderSidebar();highlight()}canvas.setPointerCapture(e.pointerId)});
+ canvas.addEventListener('pointerdown',e=>{const id=pick(e),o=model().objects.find(x=>x.id===id);drag={x:e.clientX,y:e.clientY,az:orbit.az,el:orbit.el,id,mode:e.altKey||doorPreviews.size||isFixedEnvironment(o)||o?.curve||o?.trayRadius||o?.stairBinding||o?.stairAuto||o?.balustradeBinding||o?.storefrontBinding||o?.showerBinding||o?.doorBinding||o?.stairGenerated?'orbit':id?'move':'orbit',start:o?{x:o.x,y:o.y,z:o.z}:null,shift:e.shiftKey,moved:false,recorded:false};if(id){U.selected=id;renderProps();renderSidebar();highlight()}canvas.setPointerCapture(e.pointerId)});
  canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)<3&&!drag.moved)return;drag.moved=true;if(drag.mode==='move'&&drag.start){const o=model().objects.find(v=>v.id===drag.id);if(!o)return;if(!drag.recorded&&!o.technicalSpec){remember();drag.recorded=true}if(o.technicalSpec){
   const Three=T(),mesh=renderMeshes.get(o.id),selected=model().objects.find(v=>v.id===o.attachTo);
   if(!mesh||!selected)return;
@@ -3325,7 +3389,7 @@ function resizeTechnicalAnchors(panel){
 }
 function edit(id,key,val){
  const o=model().objects.find(o=>o.id===id);if(!o)return;
- if((o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.stairGenerated)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Lastra vincolata: modifica misure e posizione dal CAD scala guidato');
+ if((o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Lastra vincolata: modifica misure e posizione dal CAD scala guidato');
  if(isFixedEnvironment(o)){if(key!=='environmentColor'||!/^#[0-9a-f]{6}$/i.test(String(val)))return toast('Elemento fisso: puoi modificare solo il colore');remember();o.environmentColor=val;refresh(true);return true;}
  if((o.curve||o.trayRadius)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Modifica le misure partendo dal modello semicircolare');
  const textField=key==='name'||key==='metalFinish';
@@ -3362,8 +3426,8 @@ function edit(id,key,val){
  refresh(true);
  return true;
 }
-function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.stairGenerated)return toast('Modifica il numero di lastre o borchie dal CAD scala guidato');if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
-function remove(){if(!U.selected)return;if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD scala guidato');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');remember();model().objects=model().objects.filter(o=>o.id!==U.selected&&o.attachTo!==U.selected);U.selected=null;refresh(true)}
+function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)return toast('Modifica il numero di lastre o borchie dal CAD scala guidato');if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
+function remove(){if(!U.selected)return;if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD scala guidato');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');remember();model().objects=model().objects.filter(o=>o.id!==U.selected&&o.attachTo!==U.selected);U.selected=null;refresh(true)}
 function applyModernScene(){remember();for(const o of model().objects){if(o.kind==='wall')o.environmentColor='#b7b7b7';if(['floor','balcony'].includes(o.kind))o.environmentColor='#c3bcae';if(o.kind==='stair')o.environmentColor='#b88c64'}refresh(true)}
 function finish(f){let o=model().objects.find(o=>o.id===U.selected);if(!isFixedEnvironment(o))return toast('Seleziona un elemento ambientale');const color=architecturalFinishes.find(([key])=>key===f)?.[2];if(color)edit(o.id,'environmentColor',color)}
 function shapeEditor(){
@@ -3630,8 +3694,8 @@ function cadManagePanel(action,id,data={}){
  if(!['create','duplicate','rename','delete','properties'].includes(action))return fail('Operazione non valida');
  if(action!=='create'&&!source)return fail('Lastra non trovata');
  const children=source?model().objects.filter(a=>a.attachTo===source.id):[],linked=children.length>0;
- if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding)&&['delete','duplicate'].includes(action))return fail('Modifica il numero di lastre dal CAD scala guidato');
- if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding)&&action==='properties'&&Number(data.thickness)!==source.d)return fail('Spessore vincolato alla configurazione scala');
+ if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&['delete','duplicate'].includes(action))return fail('Modifica il numero di lastre dal CAD scala guidato');
+ if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&action==='properties'&&Number(data.thickness)!==source.d)return fail('Spessore vincolato alla configurazione scala');
  if(action==='delete'&&linked&&data.confirmLinked!==true)return fail('Conferma anche l’eliminazione degli accessori collegati');
  if(action==='properties'&&linked&&(Number(data.thickness)!==source.d||(data.material&&data.material!==cadMaterial(source))))return fail('Spessore e materiale protetti: verifica la compatibilità con gli accessori prima di modificarli');
  if(action==='properties'&&source.curve&&Number(data.thickness)!==source.d)return fail('Modifica lo spessore della lastra curva dal modello originale');
@@ -3668,7 +3732,7 @@ function cadManagePanel(action,id,data={}){
 window.VSCADBridge={
  managePanel:cadManagePanel,
  materials:()=>Object.entries(cadGlassMaterials).map(([id,v])=>({id,label:v.label})),
- panelInfo:id=>{const p=glassPanels().find(v=>v.id===id);return p?{id:p.id,name:p.name,w:p.w,h:p.h,d:p.d,stairBinding:p.stairBinding||null,balustradeBinding:p.balustradeBinding||null,storefrontBinding:p.storefrontBinding||null,showerBinding:p.showerBinding||null,stairAuto:!!p.stairAuto,curve:!!p.curve,material:cadMaterial(p),materialLabel:cadGlassMaterials[cadMaterial(p)].label,attachments:model().objects.filter(o=>o.attachTo===id).length}:null},
+ panelInfo:id=>{const p=glassPanels().find(v=>v.id===id);return p?{id:p.id,name:p.name,w:p.w,h:p.h,d:p.d,stairBinding:p.stairBinding||null,balustradeBinding:p.balustradeBinding||null,storefrontBinding:p.storefrontBinding||null,showerBinding:p.showerBinding||null,doorBinding:p.doorBinding||null,stairAuto:!!p.stairAuto,curve:!!p.curve,material:cadMaterial(p),materialLabel:cadGlassMaterials[cadMaterial(p)].label,attachments:model().objects.filter(o=>o.attachTo===id).length}:null},
  fittings(panelId){return model().objects.filter(o=>o.attachTo===panelId&&o.technicalSpec).map(o=>({
   id:o.id,name:o.name,label:fittingLabel(o),x:o.localX,y:o.localY,edge:o.mountEdge,dimensions:fittingDimensions(o),
   points:(o.technicalSpec.cutouts||[]).flat()
@@ -3678,7 +3742,7 @@ window.VSCADBridge={
  panels:()=>glassPanels().map(({id,name})=>({id,name})),
  selected(excluded=null){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return null;const shape=technicalGlassShape(o,[],excluded);return {...structuredClone(o),shape:shape.outline,holes:technicalHoles(o,excluded),cutouts:shape.voids,derivedTechnicalOutline:shape.edgeNotch,technicalProfile:shape.edgeNotch?technicalContourProfile(o,shape.outline):null}},
  commit(outline,holes,profile){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return {ok:false,error:'Nessuna lastra selezionata'};
- if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding){const expected=o.shape||[];if(expected.length!==outline.length||expected.some((p,i)=>Math.hypot(p[0]-outline[i][0],p[1]-outline[i][1])>.01))return {ok:false,error:'Sagoma vincolata alla scala: modifica le misure dal CAD guidato. Le forature restano modificabili.'};}
+ if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding){const expected=o.shape||[];if(expected.length!==outline.length||expected.some((p,i)=>Math.hypot(p[0]-outline[i][0],p[1]-outline[i][1])>.01))return {ok:false,error:'Sagoma vincolata alla scala: modifica le misure dal CAD guidato. Le forature restano modificabili.'};}
  if(model().objects.some(a=>a.attachTo===o.id&&a.technicalSpec))return {ok:false,error:'Per modificare il profilo base rimuovi prima gli accessori tecnici; gli scassi sono calcolati automaticamente.'};
  const manualHoles=(holes||[]).filter(h=>!h.technicalInstanceId);const r=window.VSGeometry.normalize(outline,manualHoles);if(!r.ok)return r;
  const boltIds=r.holes.map(h=>h.stairBoltId).filter(Boolean);
@@ -3687,12 +3751,12 @@ window.VSCADBridge={
  o.x=mm(left+r.bounds.minX+r.width/2);o.y=mm(bottom+r.bounds.minY+r.height/2);o.w=mm(r.width);o.h=mm(r.height);o.shape=r.points;o.holes=r.holes;for(const a of model().objects)if(a.attachTo===o.id&&a.technicalSpec){a.localX=mm(a.localX-r.bounds.minX);a.localY=mm(a.localY-r.bounds.minY);linkedAccessoryPosition(a);}
  if(profile&&Array.isArray(profile.points)){o.cadProfile={points:profile.points.map(v=>[v[0]-r.bounds.minX,v[1]-r.bounds.minY]),bulges:[...(profile.bulges||[])],constraints:{...(profile.constraints||{})}}}
  else delete o.cadProfile;
- if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding){o.stairCustomized=true;model().objects=model().objects.filter(a=>!(a.attachTo===o.id&&a.stairBolt&&!boltIds.includes(a.id)));for(const h of o.holes){if(!h.stairBoltId)continue;const a=model().objects.find(a=>a.id===h.stairBoltId);const [x,y,z]=panelVector(o,h.x-o.w/2,h.y-o.h/2,o.d/2+.8);Object.assign(a,{x:mm(o.x+x),y:mm(o.y+y),z:mm(o.z+z)})}}
+ if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding){o.stairCustomized=true;model().objects=model().objects.filter(a=>!(a.attachTo===o.id&&a.stairBolt&&!boltIds.includes(a.id)));for(const h of o.holes){if(!h.stairBoltId)continue;const a=model().objects.find(a=>a.id===h.stairBoltId);const [x,y,z]=panelVector(o,h.x-o.w/2,h.y-o.h/2,o.d/2+.8);Object.assign(a,{x:mm(o.x+x),y:mm(o.y+y),z:mm(o.z+z)})}}
  refresh(true);return {ok:true};},
 };
 // Capture the visible saved project only; never change geometry or camera.
 function commercialPreview(){try{if(!V?.studio||!V.renderer||!V.scene||!V.camera)return null;V.renderer.render(V.scene,V.camera);const source=V.renderer.domElement,canvas=document.createElement('canvas'),scale=Math.min(1,1000/Math.max(source.width,source.height));canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.72);return data.length<=300000?data:null}catch{return null}}
-window.VS={openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId,format='dxf',approved=null){
