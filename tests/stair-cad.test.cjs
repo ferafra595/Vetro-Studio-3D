@@ -85,4 +85,18 @@ test('parametric staircase glazing uses actual reference slope and custom split'
  assert.equal(sco.find(p=>p.storefrontBinding?.key==='side').ry,90);
  assert.throws(()=>storefront({...sc,runs:{front:{gap:32,panels:[sf(1000)]}}}),/misure/);
 
+ const shstart=code.indexOf('function runShowerCad('),shend=code.indexOf('function buildStorefront(',shstart);
+ const shower=vm.runInNewContext(code.slice(shstart,shend)+';runShowerCad',{window:{VSGeometry:G},push,panelVector,Math});
+ const sh=(width,role='fixed',side=-1)=>({width,height:2042,role,side,handle:true});
+ const shc={width:1200,depth:900,height:2050,thickness:8,layout:'niche',bottomGap:8,profile:true,runs:{front:{gap:8,panels:[sh(592),sh(592,'slide')]}}};
+ const sho=shower(shc),shp=sho.filter(p=>p.showerBinding);
+ assert.equal(shp.length,2);assert.ok(shp[1].slideTravel>0);assert.equal(shp[1].z,434);
+ assert.ok(shp.every(p=>G.validate(p.shape,p.holes).ok));
+ assert.throws(()=>shower({...shc,runs:{front:{gap:8,panels:[sh(592),sh(592,'slide',1)]}}}),/fisso adiacente/);
+ const shcorner=shower({...shc,layout:'corner',runs:{front:{gap:10,panels:[sh(590),sh(590,'swing')]},right:{gap:10,panels:[sh(890)]}}});
+ assert.equal(shcorner.filter(p=>p.showerBinding).length,3);
+ assert.equal(shcorner.find(p=>p.showerBinding?.key==='right').ry,90);
+ const walk=shower({...shc,layout:'walkin',runs:{front:{gap:8,panels:[sh(792)]}}});
+ assert.equal(walk.filter(p=>p.showerBinding).length,1);
+
 });
