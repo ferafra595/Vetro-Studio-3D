@@ -173,7 +173,7 @@ test('mixed accepted quote: simple sheets appear in production and accessories i
  const m=JSON.parse(model);m.quoteData.items.push({system:'materiale',description:'Maniglia inox',materialCode:'MAN-01',qty:3,unitPrice:25});
  await db.prepare('UPDATE projects SET model=? WHERE id=?').bind(JSON.stringify(m),'qa').run();
  const offer=await publish();assert.equal(offer.status,200,JSON.stringify(offer.data));
- assert.equal((await pub(offer.data.token,'accept',{name:'Cliente A',confirmed:true})).status,200);
+ assert.equal((await pub(offer.data.token,'accept',{name:'Cliente A',confirm:true})).status,200);
  const prod=await call('/api/business/production');assert.equal(prod.status,200,JSON.stringify(prod.data));
  const j=prod.data.items[0];assert.equal(j.panels.length,2);assert.equal(j.project_id,'qa');
  const approved=await call('/api/business/production/'+j.id+'/approve','POST',{revision:j.revision,project_id:j.project_id,panels:j.panels.map(p=>({id:p.id,operations:p.operations}))});assert.equal(approved.status,200,JSON.stringify(approved.data));
