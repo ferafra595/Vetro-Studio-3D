@@ -19,7 +19,8 @@ function constrainMovedPoint(index){const n=s.pts.length;for(const [key,axis] of
  if(axis==='horizontal')s.pts[other][1]=s.pts[index][1];
  if(axis==='vertical')s.pts[other][0]=s.pts[index][0];
  }}
-function clearArcs(){s.bulges=[];s.constraints={}}
+function clearEdgeLocks(){for(const h of s.holes)delete h.edgePlacement;s.anchors={}}
+function clearArcs(){clearEdgeLocks();s.bulges=[];s.constraints={}}
 function fit(){let b=bounds(),w=Math.max(100,b.maxX-b.minX),h=Math.max(100,b.maxY-b.minY);s.scale=Math.min(790/w,510/h);s.cx=(b.minX+b.maxX)/2;s.cy=(b.minY+b.maxY)/2;render()}
 function xy(p){return [500+(p[0]-s.cx)*s.scale,320-(p[1]-s.cy)*s.scale]}
 function reverse(x,y){return [round((x-500)/s.scale+s.cx),round((320-y)/s.scale+s.cy)]}
@@ -108,7 +109,7 @@ function preset(t){const b=bounds(),w=Math.max(100,b.maxX-b.minX),h=Math.max(100
  if(t==='round'){const q=Math.tan(Math.PI/8);s.bulges=[0,q,0,q,0,q,0,q]}
  if(t==='circle'){const q=Math.tan(Math.PI/8);s.bulges=[q,q,q,q]}
  s.holes=[];s.selected=null;fit()}
-function transform(fn,mirror=false){record();if(mirror)s.bulges=s.bulges.map(b=>-b);let b=bounds(),pivot=[(b.minX+b.maxX)/2,(b.minY+b.maxY)/2];s.pts=s.pts.map(p=>{let v=fn([p[0]-pivot[0],p[1]-pivot[1]]);return [round(v[0]+pivot[0]),round(v[1]+pivot[1])]});s.holes=s.holes.map(h=>{let v=fn([h.x-pivot[0],h.y-pivot[1]]);return {...h,x:round(v[0]+pivot[0]),y:round(v[1]+pivot[1]),angle:h.type==='slot'?(h.angle+90)%180:h.angle}});fit()}
+function transform(fn,mirror=false){record();clearEdgeLocks();if(mirror)s.bulges=s.bulges.map(b=>-b);let b=bounds(),pivot=[(b.minX+b.maxX)/2,(b.minY+b.maxY)/2];s.pts=s.pts.map(p=>{let v=fn([p[0]-pivot[0],p[1]-pivot[1]]);return [round(v[0]+pivot[0]),round(v[1]+pivot[1])]});s.holes=s.holes.map(h=>{let v=fn([h.x-pivot[0],h.y-pivot[1]]);return {...h,x:round(v[0]+pivot[0]),y:round(v[1]+pivot[1]),angle:h.type==='slot'?(h.angle+90)%180:h.angle}});fit()}
 function fillet(i,r){
  const n=s.pts.length;if(n<3||!(r>0))return setStatus('Raggio non valido',true);
  if(Math.abs(s.bulges[(i+n-1)%n]||0)>1e-8||Math.abs(s.bulges[i]||0)>1e-8)return setStatus('Raccordo non applicabile a due lati già curvi',true);
@@ -127,12 +128,13 @@ function fillet(i,r){
  const nextBulges=Array.from({length:n+1},(_,j)=>j===i?arcBulge:(j===(i-1+n+1)%(n+1)||j===i+1)?0:(j<i?s.bulges[j]||0:s.bulges[j-1]||0));
  let result=G().validate(G().tessellateProfile(nextPts,nextBulges,.35),s.holes);
  if(!result.ok)return setStatus('Raccordo non valido: '+result.error,true);
- record();s.pts=nextPts;s.bulges=nextBulges;s.constraints={};s.selected=null;render();
+ record();clearEdgeLocks();s.pts=nextPts;s.bulges=nextBulges;s.constraints={};s.selected=null;render();
 }
 function insertEdge(i,p){record();clearArcs();s.pts.splice(i+1,0,p);s.selected={type:'point',index:i+1};render()}
 function finishPoly(){if(s.pending.length>=3){record();clearArcs();s.pts=s.pending.map(p=>p.map(round));s.holes=[];s.pending=[];s.tool='select';fit()}else setStatus('Servono almeno tre punti per chiudere una sagoma.',true)}
 function removeSelected(){if(!s.selected)return;let {type,index}=s.selected;if(type==='point'){if(s.pts.length<=3){setStatus('Sono necessari almeno tre vertici',true);return}record();clearArcs();s.pts.splice(index,1)}else if(type==='hole'){if(s.holes[index]?.technicalInstanceId)return setStatus('Foro vincolato a un accessorio tecnico: rimuovi l’accessorio dal 3D.',true);record();s.holes.splice(index,1);s.anchors={}}s.selected=null;render()}
 function down(e){if(e.button!==0&&e.button!==1)return;
+ if(s.edgePick&&e.button===0){const edge=e.target.closest('[data-edge]');if(!edge)return setStatus('Seleziona un lato della sagoma',true);const target=$(s.edgePick.target);if(!target||Math.abs(s.bulges[Number(edge.dataset.edge)]||0)>1e-8){s.edgePick=null;return setStatus('Seleziona un lato rettilineo',true)}target.value=edge.dataset.edge;target.onchange();s.edgePick=null;return}
  const marker=e.target.closest('[data-cad-fitting]');
  if(marker&&e.button===0){selectFitting(marker.dataset.cadFitting);return;}
  if(e.button===0&&s.tool==='select')s.fittingId=null;const node=e.target.closest('[data-point],[data-hole],[data-edge]'),p=snap(reverse(...pointer(e)));
@@ -149,13 +151,14 @@ function down(e){if(e.button!==0&&e.button!==1)return;
  render();$('cadCanvas').setPointerCapture(e.pointerId)}
 function move(e){if(!s.drag)return;const drag=s.drag,p=snap(reverse(...pointer(e)));if(drag.type==='pan'){const [x,y]=pointer(e);s.cx=drag.cx-(x-drag.start[0])/s.scale;s.cy=drag.cy+(y-drag.start[1])/s.scale}
  if(drag.type==='point'){s.pts[drag.index]=p;constrainMovedPoint(drag.index)}
- if(drag.type==='hole'){if(!s.holes[drag.index]?.technicalInstanceId){s.holes[drag.index].x=p[0];s.holes[drag.index].y=p[1]}else setStatus('Foratura collegata all’accessorio: riposizionalo nel 3D.',true)}
+ if(drag.type==='hole'){if(!s.holes[drag.index]?.technicalInstanceId){s.holes[drag.index].x=p[0];s.holes[drag.index].y=p[1];delete s.holes[drag.index].edgePlacement;delete s.anchors[drag.index]}else setStatus('Foratura collegata all’accessorio: riposizionalo nel 3D.',true)}
  if(drag.type==='shape'){let dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];s.pts=drag.pts.map(v=>[round(v[0]+dx),round(v[1]+dy)]);s.holes=drag.holes.map(h=>({...h,x:round(h.x+dx),y:round(h.y+dy)}))}
  draw();}
 function up(){if(!s.drag)return;s.drag=null;render()}
 function nearestEdge(p){let best={index:0,distance:Infinity};for(let i=0;i<s.pts.length;i++){let a=s.pts[i],b=s.pts[(i+1)%s.pts.length],d=G().distanceToSegment(p,a,b);if(d<best.distance)best={index:i,distance:d}}return best}
 function commitPending(){
  if(snapshot()===s.initialSnapshot)return true;
+ const lockError=resolveEdgeLocks();if(lockError){setStatus(lockError,true);return false;}
  const result=G().validate(sampled(),s.holes);
  if(!result.ok){setStatus('Impossibile applicare: '+result.error,true);return false;}
  const applied=window.VSCADBridge.commit(sampled(),s.holes,{points:s.pts,bulges:s.bulges,constraints:s.constraints});
@@ -168,9 +171,9 @@ function apply(){
  if(S.view==='cad')document.getElementById('page').innerHTML=VS.cadPage();
 }
 
-function mutate(fn){record();fn();requestAnimationFrame(()=>{if(s&&$('cadRoot'))render()})}
+function mutate(fn){record();const before=s.pts.length;fn();if(before!==s.pts.length)clearEdgeLocks();requestAnimationFrame(()=>{if(s&&$('cadRoot'))render()})}
 function editPoint(i,j,v){let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.pts[i][j]=round(value);constrainMovedPoint(i)})}
-function editHole(i,k,v){if(s.holes[i]?.technicalInstanceId)return setStatus('Foro vincolato a un accessorio: sposta o modifica l’accessorio nel 3D.',true);let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.holes[i][k==='diameter'?'r':k]=round(k==='diameter'?value/2:value);if(k==='x'||k==='y')delete s.anchors[i]})}
+function editHole(i,k,v){if(s.holes[i]?.technicalInstanceId)return setStatus('Foro vincolato a un accessorio: sposta o modifica l’accessorio nel 3D.',true);let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.holes[i][k==='diameter'?'r':k]=round(k==='diameter'?value/2:value);if(k==='x'||k==='y'){delete s.anchors[i];delete s.holes[i].edgePlacement}})}
 function setHoleAnchor(i,edge){const b=bounds(),h=s.holes[i];mutate(()=>{if(edge==='none')delete s.anchors[i];else s.anchors[i]={edge,offset:round(edge==='left'?h.x-b.minX:edge==='right'?b.maxX-h.x:edge==='bottom'?h.y-b.minY:b.maxY-h.y)}})}
 function resize(axis,v){
  const val=num(v),b=bounds(),old=axis==='x'?b.maxX-b.minX:b.maxY-b.minY;
@@ -247,14 +250,30 @@ function props(){const el=$('cadProps'),d=s.selected;if(!el)return;
  $('cadClearArc').onclick=()=>mutate(()=>{s.bulges[d.index]=0});
  $('cadEdgeConstraint').onchange=e=>{const v=e.target.value;mutate(()=>{if(v==='none')delete s.constraints[d.index];else{s.constraints[d.index]=v;s.pts=G().alignEdge(s.pts,d.index,v);s.bulges[d.index]=0}})};
  $('cadAddMid').onclick=()=>insertEdge(d.index,[(a[0]+b[0])/2,(a[1]+b[1])/2]);['Horizontal','Vertical'].forEach(t=>{$('cad'+t).onclick=()=>{const pts=G().alignEdge(s.pts,d.index,t.toLowerCase());mutate(()=>{s.pts=pts;s.constraints[d.index]=t.toLowerCase();s.bulges[d.index]=0})}});return}
- if(d.type==='hole'){let h=s.holes[d.index];el.innerHTML=`<b>${h.type==='slot'?'Asola':'Foro'} ${d.index+1}</b><div class="cad-two"><label>X (mm)<input type="number" data-h="x" value="${h.x}"></label><label>Y (mm)<input type="number" data-h="y" value="${h.y}"></label><label>Diametro (mm)<input type="number" min="0.1" data-h="diameter" value="${round(h.r*2)}"></label>${h.type==='slot'?`<label>Lunghezza totale (mm)<input type="number" min="0.1" data-h="length" value="${h.length}"></label><label>Angolo (°)<input type="number" data-h="angle" value="${h.angle||0}"></label>`:''}</div><div id="cadAnchorControls"></div><button class="cad-danger" id="cadDelete">Elimina</button>`;el.querySelectorAll('[data-h]').forEach(input=>input.onchange=e=>editHole(d.index,e.target.dataset.h,e.target.value));$('cadDelete').onclick=removeSelected;const div=$('cadAnchorControls');div.innerHTML='<label>Distanza mantenuta da bordo<select id="cadAnchorSelect"><option value="none">Libero</option><option value="left">Sinistro</option><option value="right">Destro</option><option value="bottom">Inferiore</option><option value="top">Superiore</option></select></label>';const sel=$('cadAnchorSelect');sel.value=s.anchors[d.index]?.edge||'none';sel.onchange=e=>setHoleAnchor(d.index,e.target.value);return}
+ if(d.type==='hole'){let h=s.holes[d.index];el.innerHTML=`<b>${h.type==='slot'?'Asola':'Foro'} ${d.index+1}</b><div class="cad-two"><label>X (mm)<input type="number" data-h="x" value="${h.x}"></label><label>Y (mm)<input type="number" data-h="y" value="${h.y}"></label><label>Diametro (mm)<input type="number" min="0.1" data-h="diameter" value="${round(h.r*2)}"></label>${h.type==='slot'?`<label>Lunghezza totale (mm)<input type="number" min="0.1" data-h="length" value="${h.length}"></label><label>Angolo (°)<input type="number" data-h="angle" value="${h.angle||0}"></label>`:''}</div><div id="cadAnchorControls"></div><button class="cad-danger" id="cadDelete">Elimina</button>`;el.querySelectorAll('[data-h]').forEach(input=>input.onchange=e=>editHole(d.index,e.target.dataset.h,e.target.value));$('cadDelete').onclick=removeSelected;renderEdgePlacement($('cadAnchorControls'),d.index);return}
  el.innerHTML='<b>Sagoma</b><p>Trascina per spostare l’intera sagoma, oppure seleziona un vertice per una modifica precisa.</p>'}
-function draw(){if(!s)return;const svg=$('cadCanvas'),el=$('cadStats'),d=dimensions(),outline=sampled(),validation=G().validate(outline,s.holes),p=s.pts.map(xy),str=outline.map(xy).map(q=>q.join(',')).join(' ');let svgText=`<defs><pattern id="cadGridPattern" width="${Math.max(1,s.grid*s.scale)}" height="${Math.max(1,s.grid*s.scale)}" patternUnits="userSpaceOnUse"><path d="M ${s.grid*s.scale} 0 L 0 0 0 ${s.grid*s.scale}" fill="none" stroke="#c5d5de" stroke-width=".65"/></pattern></defs><rect width="1000" height="640" fill="#f2f6f8"/>`;
+function resolveEdgeLocks(){let error='';for(let i=0;i<s.holes.length;i++){const h=s.holes[i];if(!h.edgePlacement||h.technicalInstanceId)continue;try{s.holes[i]=G().locateFromEdges(s.pts,s.bulges,h,h.edgePlacement)}catch(e){error='Vincolo foro '+(i+1)+': '+e.message}}return error}
+function renderEdgePlacement(div,i){
+ const h=s.holes[i];if(h.technicalInstanceId){div.textContent='Posizione gestita dall’accessorio tecnico.';return}
+ const options=s.pts.map((p,j)=>Math.abs(s.bulges[j]||0)<1e-8?'<option value="'+j+'">P'+(j+1)+' – P'+((j+1)%s.pts.length+1)+'</option>':'').join('');
+ const lock=h.edgePlacement;
+ div.innerHTML='<hr><label>Posizionamento<select id="cadPlaceMode"><option value="xy">Coordinate X / Y</option><option value="edges">Distanza da due bordi reali</option></select></label><div id="cadEdgeFields"><label>Primo bordo<select id="cadRef1">'+options+'</select></label><button id="cadPick1" type="button">Seleziona primo bordo nel disegno</button><label>Distanza (mm)<input type="number" min="0" step="0.001" id="cadDist1"></label><label>Secondo bordo<select id="cadRef2">'+options+'</select></label><button id="cadPick2" type="button">Seleziona secondo bordo nel disegno</button><label>Distanza (mm)<input type="number" min="0" step="0.001" id="cadDist2"></label><label>Riferimento<select id="cadRefType"><option value="center">Centro lavorazione</option><option value="outer">Bordo esterno lavorazione</option></select></label><button class="cad-primary" id="cadPlaceApply">Applica posizione</button><p class="cad-note">Distanze perpendicolari ai lati rettilinei selezionati. Il vincolo resta salvato nella lavorazione.</p></div>';
+ const mode=$('cadPlaceMode'),fields=$('cadEdgeFields');mode.value=lock?'edges':'xy';fields.hidden=!lock;
+ const first=$('cadRef1'),second=$('cadRef2'),ref=$('cadRefType');if(lock){first.value=String(lock.first);second.value=String(lock.second);ref.value=lock.ref;}else if(second.options.length>1)second.selectedIndex=1;
+ const measure=()=>{for(const [select,input] of [[first,$('cadDist1')],[second,$('cadDist2')]])try{input.value=round(G().edgeDistance(s.pts,s.bulges,Number(select.value),h,ref.value))}catch{input.value=''}};
+ if(lock){$('cadDist1').value=lock.d1;$('cadDist2').value=lock.d2}else measure();
+ mode.onchange=()=>{fields.hidden=mode.value==='xy';if(fields.hidden&&h.edgePlacement){record();delete h.edgePlacement;render()}};
+ first.onchange=second.onchange=ref.onchange=measure;
+ for(const [id,target] of [['cadPick1',first],['cadPick2',second]])$(id).onclick=()=>{s.edgePick={target:target.id,index:i};setStatus('Clicca sul lato rettilineo da usare come riferimento.')};
+ $('cadPlaceApply').onclick=()=>{try{const p={first:Number(first.value),second:Number(second.value),d1:$('cadDist1').valueAsNumber,d2:$('cadDist2').valueAsNumber,ref:ref.value};if(!first.value||!second.value)throw Error('Seleziona due bordi');const next=G().locateFromEdges(s.pts,s.bulges,h,p);const holes=s.holes.map((v,j)=>j===i?next:v);const valid=G().validate(sampled(),holes);if(!valid.ok)throw Error(valid.error);record();delete s.anchors[i];s.holes[i]={...next,edgePlacement:p};render()}catch(e){setStatus(e.message,true)}};
+}
+function draw(){if(!s)return;const lockError=resolveEdgeLocks();const svg=$('cadCanvas'),el=$('cadStats'),d=dimensions(),outline=sampled(),validation=G().validate(outline,s.holes),p=s.pts.map(xy),str=outline.map(xy).map(q=>q.join(',')).join(' ');let svgText=`<defs><pattern id="cadGridPattern" width="${Math.max(1,s.grid*s.scale)}" height="${Math.max(1,s.grid*s.scale)}" patternUnits="userSpaceOnUse"><path d="M ${s.grid*s.scale} 0 L 0 0 0 ${s.grid*s.scale}" fill="none" stroke="#c5d5de" stroke-width=".65"/></pattern></defs><rect width="1000" height="640" fill="#f2f6f8"/>`;
  if(s.gridOn&&s.grid*s.scale>=5)svgText+=`<rect x="0" y="0" width="1000" height="640" fill="url(#cadGridPattern)"/>`;
  svgText+=`<line x1="0" y1="${xy([0,0])[1]}" x2="1000" y2="${xy([0,0])[1]}" stroke="#b0bec7"/><line x1="${xy([0,0])[0]}" y1="0" x2="${xy([0,0])[0]}" y2="640" stroke="#b0bec7"/>`;
  svgText+=`<polygon points="${str}" fill="${validation.ok?'#6dbdce3d':'#f4aaaa60'}" stroke="${validation.ok?'#167c98':'#c94a45'}" stroke-width="2.5" data-fill="1"/>`;
  const notchDetail=s.scale>=2;
  for(let i=0;i<p.length;i++){let a=p[i],b=p[(i+1)%p.length],len=Math.hypot(s.pts[i][0]-s.pts[(i+1)%p.length][0],s.pts[i][1]-s.pts[(i+1)%p.length][1]);svgText+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="transparent" stroke-width="16" data-edge="${i}"/>${s.showDimensions&&len*s.scale>65?`<text x="${(a[0]+b[0])/2+6}" y="${(a[1]+b[1])/2-8}" class="cad-dim cad-clickquote" data-edge="${i}">${s.bulges[i]?('R '+round(G().arcGeometry(s.pts[i],s.pts[(i+1)%p.length],s.bulges[i]).radius)+' mm'):(round(len)+' mm')}</text>`:''}`}
+ if(s.showDimensions&&s.selected?.type==='hole'){const h=s.holes[s.selected.index],lock=h?.edgePlacement;if(lock)for(const [index,distance] of [[lock.first,lock.d1],[lock.second,lock.d2]])try{const f=G().edgeFrame(s.pts,s.bulges,index),dist=G().edgeDistance(s.pts,s.bulges,index,h,'center'),a=xy([h.x-f.n[0]*dist,h.y-f.n[1]*dist]),b=xy([h.x,h.y]);svgText+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#b45309" stroke-dasharray="5 3" pointer-events="none"/><text class="cad-dim" x="${(a[0]+b[0])/2+7}" y="${(a[1]+b[1])/2-7}" pointer-events="none">${distance} mm (${lock.ref==='outer'?'bordo':'centro'})</text>`}catch{}}
  if(s.showHoles)for(const poly of s.cutouts||[]){svgText+=`<polygon points="${poly.map(xy).map(q=>q.join(',')).join(' ')}" fill="#ffe8d85b" stroke="#b85d2c" stroke-width="2.5"/><text class="cad-dim" x="${xy(poly[0])[0]}" y="${xy(poly[0])[1]-12}">Taglio tecnico · accessorio</text>`}
  for(let i=0;i<s.holes.length;i++){if(!s.showHoles)break;let h=s.holes[i],q=xy([h.x,h.y]),selected=s.selected?.type==='hole'&&s.selected.index===i;let outline=h.type==='slot'?G().slotOutline(h).map(xy):Array.from({length:48},(_,j)=>xy([h.x+h.r*Math.cos(j*Math.PI*2/48),h.y+h.r*Math.sin(j*Math.PI*2/48)]));svgText+=`<polygon points="${outline.map(q=>q.join(',')).join(' ')}" fill="#f2f6f8" stroke="${selected?'#ef7d33':'#d07a3e'}" stroke-width="2" data-hole="${i}"/><circle cx="${q[0]}" cy="${q[1]}" r="6" fill="#d07a3e" data-hole="${i}"/><text class="cad-dim" x="${q[0]+10}" y="${q[1]-10}" pointer-events="none">${h.type==='slot'?'Asola '+h.length+' × ': 'Ø'}${round(h.r*2)}</text>`}
  for(let i=0;i<p.length;i++){
@@ -272,7 +291,7 @@ function draw(){if(!s)return;const svg=$('cadCanvas'),el=$('cadStats'),d=dimensi
   <text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" fill="white" font-size="11">${i+1}</text></g>`;
  }
  if(s.pending.length){let pp=s.pending.map(xy);svgText+=`<polyline points="${pp.map(q=>q.join(',')).join(' ')}" stroke="#e59a3a" stroke-width="2" stroke-dasharray="6 4" fill="none"/>`;for(const q of pp)svgText+=`<circle cx="${q[0]}" cy="${q[1]}" r="5" fill="#e59a3a"/>`}
- if(!s.showContour)svgText=svgText.replace(/fill="#[a-fA-F0-9]+" stroke="([^"]+)" stroke-width="2.5" data-fill="1"/,'fill="none" stroke="$1" stroke-width="2.5" data-fill="1"');svg.innerHTML=svgText;let ok=validation.ok;setStatus(ok?`Geometria valida · Area netta ${(validation.areaMm2/1e6).toFixed(4)} m² · ${d.w.toFixed(1)} × ${d.h.toFixed(1)} mm`:`Geometria da correggere: ${validation.error}`,!ok);if(el)el.innerHTML=`<div class="cad-data"><span>Vertici</span><b>${s.pts.length}</b><span>Fori / asole</span><b>${s.holes.length}</b><span>Contorni taglio tecnici</span><b>${(s.cutouts||[]).length}</b><span>Area netta</span><b>${ok?(validation.areaMm2/1e6).toFixed(4)+' m²':'—'}</b></div>`;
+ if(!s.showContour)svgText=svgText.replace(/fill="#[a-fA-F0-9]+" stroke="([^"]+)" stroke-width="2.5" data-fill="1"/,'fill="none" stroke="$1" stroke-width="2.5" data-fill="1"');svg.innerHTML=svgText;let ok=validation.ok&&!lockError;setStatus(lockError|| (ok?`Geometria valida · Area netta ${(validation.areaMm2/1e6).toFixed(4)} m² · ${d.w.toFixed(1)} × ${d.h.toFixed(1)} mm`:`Geometria da correggere: ${validation.error}`),!ok);if(el)el.innerHTML=`<div class="cad-data"><span>Vertici</span><b>${s.pts.length}</b><span>Fori / asole</span><b>${s.holes.length}</b><span>Contorni taglio tecnici</span><b>${(s.cutouts||[]).length}</b><span>Area netta</span><b>${ok?(validation.areaMm2/1e6).toFixed(4)+' m²':'—'}</b></div>`;
  $('cadSubtitle').textContent=s.name+' · Unità mm';$('cadHint').textContent=(s.snapMessage?'Snap: '+s.snapMessage+' · ':'')+({select:'Trascina vertici, fori o la sagoma. Doppio clic su un lato per aggiungere un vertice.',poly:'Clicca i vertici in sequenza. Premi Invio o fai doppio clic per chiudere.',vertex:'Clicca un lato per inserirvi un vertice.',hole:'Clicca nel disegno per posizionare un foro Ø24 mm, modificabile a destra.',slot:'Clicca il primo e il secondo punto dell’asse dell’asola.',measure:'Clicca un lato per modificarne la lunghezza.',pan:'Trascina per spostare la vista.'})[s.tool];
  $('cadFitPanel').hidden=!s.fittingId;
  if(snapshot()!==s.initialSnapshot)$('cadSaveState').textContent='Modifiche da salvare';else window.VS.saveState();
