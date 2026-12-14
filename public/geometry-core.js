@@ -185,5 +185,23 @@ function locateFromEdges(points,bulges,h,placement){
  for(const [f,index,axis] of [[a,first,axis1],[b,second,axis2]]){const start=edgeDimension(points,bulges,index,{...h,x,y},axis).start;const projection=(start[0]-f.a[0])*f.t[0]+(start[1]-f.a[1])*f.t[1];if(axis==null&&(projection<-1e-5||projection>f.length+1e-5))throw Error('La proiezione cade oltre il lato selezionato')}
  return {...h,x:+x.toFixed(3),y:+y.toFixed(3)};
 }
-return Object.freeze({edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
+// Generate independent copies; all quantities are centre-to-centre in millimetres.
+function duplicateHoles(points,bulges,source,config){
+ if(source.technicalInstanceId)throw Error('Duplica l’accessorio tecnico dal suo ambiente dedicato');
+ const {mode='single',direction='right',metric='horizontal'}=config;
+ const positive=(v,label)=>{if(!Number.isFinite(v)||v<=0)throw Error(label+' deve essere positivo');return v};
+ const count=(v,label)=>{if(!Number.isInteger(v)||v<2||v>300)throw Error(label+': inserisci un intero da 2 a 300');return v};
+ const copy=(x,y,angle=source.angle)=>{const h={...source,x:+x.toFixed(3),y:+y.toFixed(3)};delete h.edgePlacement;delete h.pattern;delete h.patternId;delete h.patternIndex;if(h.type==='slot')h.angle=angle||0;return h};
+ const out=[];let dx=0,dy=0,n=2;
+ if(mode==='offset'){dx=config.dx;dy=config.dy;if(!Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)<EPS)throw Error('Inserisci uno spostamento X/Y non nullo')}
+ else if(mode==='mirror'){const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);const axis=config.mirrorAxis||'vertical';if(!['vertical','horizontal'].includes(axis))throw Error('Asse non valido');return [copy(axis==='vertical'?Math.min(...xs)+Math.max(...xs)-source.x:source.x,axis==='horizontal'?Math.min(...ys)+Math.max(...ys)-source.y:source.y,axis==='vertical'?180-(source.angle||0):-(source.angle||0))]}
+ else if(mode==='grid'){const cols=count(config.count,'Colonne'),rows=count(config.rows,'Righe'),sx=positive(config.step,'Interasse X'),sy=positive(config.vertical,'Interasse Y');if(cols*rows>300)throw Error('Massimo 300 elementi per serie');for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)if(x||y)out.push(copy(source.x+x*sx*(config.gridX==='left'?-1:1),source.y+y*sy*(config.gridY==='down'?-1:1)));return out}
+ else if(['single','series','parallel'].includes(mode)){
+  const step=positive(config.step,'Interasse');n=mode==='single'?2:count(config.count,'Numero totale');
+  if(mode==='parallel'){const f=edgeFrame(points,bulges,config.edge);let t=f.t.slice();const sign=config.reverse?-1:1;if(t[0]<-EPS||(Math.abs(t[0])<EPS&&t[1]<0))t=t.map(v=>-v);const factor=metric==='edge'?1:metric==='vertical'?Math.abs(t[1]):Math.abs(t[0]);if(factor<EPS)throw Error('Scegli una direzione di interasse compatibile con il bordo');dx=t[0]*step*sign/factor;dy=t[1]*step*sign/factor}
+  else {const dirs={right:[1,0],left:[-1,0],up:[0,1],down:[0,-1]};if(!dirs[direction])throw Error('Direzione non valida');[dx,dy]=dirs[direction].map(v=>v*step)}
+ }else throw Error('Modalità non valida');
+ for(let i=1;i<n;i++)out.push(copy(source.x+i*dx,source.y+i*dy));return out;
+}
+return Object.freeze({duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });
