@@ -191,7 +191,7 @@ function duplicateHoles(points,bulges,source,config){
  const {mode='single',direction='right',metric='horizontal'}=config;
  const positive=(v,label)=>{if(!Number.isFinite(v)||v<=0)throw Error(label+' deve essere positivo');return v};
  const count=(v,label)=>{if(!Number.isInteger(v)||v<2||v>300)throw Error(label+': inserisci un intero da 2 a 300');return v};
- const copy=(x,y,angle=source.angle)=>{const h={...source,x:+x.toFixed(3),y:+y.toFixed(3)};delete h.edgePlacement;delete h.pattern;delete h.patternId;delete h.patternIndex;delete h.stairBoltId;if(h.type==='slot')h.angle=angle||0;return h};
+ const copy=(x,y,angle=source.angle)=>{const h={...source,x:+x.toFixed(3),y:+y.toFixed(3)};delete h.edgePlacement;delete h.pattern;delete h.patternId;delete h.patternIndex;delete h.stairBoltId;delete h.stairLibraryItem;if(h.type==='slot')h.angle=angle||0;return h};
  const out=[];let dx=0,dy=0,n=2;
  if(mode==='offset'){dx=config.dx;dy=config.dy;if(!Number.isFinite(dx)||!Number.isFinite(dy)||Math.hypot(dx,dy)<EPS)throw Error('Inserisci uno spostamento X/Y non nullo')}
  else if(mode==='mirror'){const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);const axis=config.mirrorAxis||'vertical';if(!['vertical','horizontal'].includes(axis))throw Error('Asse non valido');return [copy(axis==='vertical'?Math.min(...xs)+Math.max(...xs)-source.x:source.x,axis==='horizontal'?Math.min(...ys)+Math.max(...ys)-source.y:source.y,axis==='vertical'?180-(source.angle||0):-(source.angle||0))]}
