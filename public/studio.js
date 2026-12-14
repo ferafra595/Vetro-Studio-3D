@@ -25,10 +25,10 @@ const labels={scala:'Scale',parapetto:'Parapetti e ringhiere',doccia:'Box doccia
 let U={tab:'objects',right:true,drawer:true,selected:null,mode:'orbit',snap:true,theme:'modern',cameraTarget:null,mouse:null,shape:null,undo:[],redo:[],timer:null,autosave:null,loading:false};
 const object=(kind,name,x,y,z,w,h,d,ext={})=>({id:uid(),kind,name,x:mm(x),y:mm(y),z:mm(z),w:mm(w),h:mm(h),d:mm(d),ry:0,rx:0,rz:0,...ext});
 function model(){let m=S.current.model;m.objects??=[];m.studio??={category:'doccia',template:'D01',settings:{}};return m}
-function remember(){if(!S.current)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio}));if(U.undo.length>80)U.undo.shift();U.redo=[]}
-function restore(json){doorPreviews.clear();let state=JSON.parse(json);model().objects=state.objects;model().studio=state.studio;U.selected=null;refresh(true)}
-function undo(){if(!U.undo.length)return;U.redo.push(JSON.stringify({objects:model().objects,studio:model().studio}));restore(U.undo.pop())}
-function redo(){if(!U.redo.length)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio}));restore(U.redo.pop())}
+function remember(){if(!S.current)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));if(U.undo.length>80)U.undo.shift();U.redo=[]}
+function restore(json){doorPreviews.clear();let state=JSON.parse(json);model().objects=state.objects;model().studio=state.studio;if(state.type!==undefined)model().type=state.type;U.selected=null;refresh(true)}
+function undo(){if(!U.undo.length)return;U.redo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));restore(U.undo.pop())}
+function redo(){if(!U.redo.length)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));restore(U.redo.pop())}
 function push(a,kind,name,x,y,z,w,h,d,ext={}){a.push(object(kind,name,x,y,z,w,h,d,ext));return a[a.length-1]}
 const VEC=(x,z)=>({x,z}),shift=(p,d,a)=>VEC(p.x+d.x*a,p.z+d.z*a);
 function runStairs(c,describe=null){
@@ -659,7 +659,17 @@ function resetPresentation(){
 function choose(cat,code){if(model().studio.customAssignment&&!confirm('Cambiare modello sostituirà le lastre personalizzate. Usa Applica a modello 3D per conservarle. Continuare?'))return;const entry=catalog[cat]?.find(t=>t[0]===code);if(!entry)return;doorPreviews.clear();remember();const result=build(cat,entry);model().objects=result.objects;model().studio=result.studio;model().type=cat;resetPresentation();U.selected=null;U.tab='objects';U.drawer=true;refresh(true);frameModel();if(V?.bathroom?.visible)roomView()}
 function blank(){remember();model().objects=[];model().studio={category:'libero',template:null,settings:{}};U.selected=null;refresh(true)}
 function refresh(modelChanged=false){if(modelChanged)drawScene();renderSidebar();renderProps();updatePricing();updateTitle();queueAutosave()}
-function queueAutosave(){clearTimeout(U.timer);if(!S.current?.id)return;U.timer=setTimeout(async()=>{if(U.loading||!['designer','cad'].includes(S.view)||projectSignature()===savedProjectState)return;try{U.loading=true;await saveCurrent()}catch(e){console.warn('Autosave:',e)}finally{U.loading=false}},5000)}
+function queueAutosave(){
+ clearTimeout(U.timer);const project=S.current,id=project?.id;if(!id)return;
+ U.timer=setTimeout(async()=>{
+  if(S.current!==project||S.current?.id!==id||!['designer','cad'].includes(S.view)||projectSignature()===savedProjectState)return;
+  if(U.loading||savingProject){queueAutosave();return}
+  try{U.loading=true;await saveCurrent()}catch(e){console.warn('Autosave:',e)}finally{
+   U.loading=false;
+   if(S.current===project&&projectSignature()!==savedProjectState&&!saveFailed)queueAutosave();
+  }
+ },5000);
+}
 const architecturalFinishes=[
  ['tile','Grès avorio','#d1cdc0'],['tileSage','Ceramica salvia','#8b9d8d'],['tileSlate','Grès ardesia','#59636a'],
  ['ceramic','Ceramica bianca','#e4e4df'],['concrete','Cemento architettonico','#969e9d'],['stone','Pietra naturale','#a8a093'],
