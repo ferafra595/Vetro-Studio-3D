@@ -66,16 +66,16 @@ function panelManager(mode){
  // The project remains open; reopen the selected panel after the form is closed.
  close();
  const escText=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
- const reopen=id=>{modalReturn=null;closeModal();if(id)window.VS.openCad(id);else navigate('cad')};
+ const reopen=id=>{modalReturn=null;closeModal();if(id&&bridge.panelInfo(id)?.curve)window.VS.show3D(id);else if(id)window.VS.openCad(id);else navigate('cad')};
  const show=()=>{
   const panels=bridge.panels();
   openModal('<h3>Lastre del progetto</h3><p class="muted">Tutte le lastre sono condivise con il configuratore 3D.</p><div id="cadManageList"></div><div class="actions"><button class="btn primary" id="cadCreateMore">Nuova lastra</button><button class="btn" id="cadReturnPanel">Torna al disegno</button></div>',()=>reopen(current));
   const list=$('cadManageList');
   for(const p of panels){
    const details=bridge.panelInfo(p.id),row=document.createElement('div');row.className='panel';
-   row.innerHTML='<b>'+escText(p.name)+'</b><p class="small">'+details.w+' × '+details.h+' × '+details.d+' mm</p><div class="actions"></div>';
+   row.innerHTML='<b>'+escText(p.name)+'</b><p class="small">'+details.w+' × '+details.h+' × '+details.d+' mm · '+escText(details.materialLabel)+' · '+details.attachments+' accessori</p><div class="actions"></div>';
    const actions=row.querySelector('.actions');
-   for(const [label,fn] of [['Apri',()=>reopen(p.id)],['Proprietà',()=>form('properties',p.id)],['Duplica',()=>run('duplicate',p.id)],['Elimina',()=>{if(confirm('Eliminare questa lastra dal progetto?'))run('delete',p.id)}]]){
+   for(const [label,fn] of [['Apri',()=>reopen(p.id)],['Proprietà',()=>form('properties',p.id)],['Duplica',()=>{if(!details.attachments||confirm('Duplicare la lastra insieme ai suoi accessori e lavorazioni?'))run('duplicate',p.id)}],['Elimina',()=>{if(confirm(details.attachments?'Eliminare la lastra e tutti gli accessori collegati?':'Eliminare questa lastra dal progetto?'))run('delete',p.id,{confirmLinked:true})}]]){
     const button=document.createElement('button');button.className='btn';button.textContent=label;button.onclick=fn;actions.append(button);
    }list.append(row);
   }
@@ -84,8 +84,9 @@ function panelManager(mode){
  const run=(action,id,data)=>{const r=bridge.managePanel(action,id,data);if(!r.ok){toast(r.error);return}reopen(r.id)};
  const form=(action,id)=>{
   const p=id?bridge.panelInfo(id):null;
-  openModal('<h3>'+(p?'Proprietà lastra':'Nuova lastra')+'</h3><label class="label">Nome<input class="field" id="cadNewName" value="'+escText(p?.name||'Lastra '+(bridge.panels().length+1))+'"></label>'+(p?'':'<label class="label">Larghezza (mm)<input type="number" class="field" id="cadNewW" min="1" value="1000"></label><label class="label">Altezza (mm)<input type="number" class="field" id="cadNewH" min="1" value="1700"></label>')+'<label class="label">Spessore (mm)<input type="number" class="field" id="cadNewD" min="1" max="100" step="0.1" value="'+(p?.d||10)+'"></label><div class="actions"><button class="btn primary" id="cadNewConfirm">Salva lastra</button><button class="btn" id="cadManageBack">Tutte le lastre</button></div>',()=>reopen(bridge.panelInfo(current)?current:bridge.panels()[0]?.id));
-  $('cadNewConfirm').onclick=()=>run(action,id,{name:$('cadNewName').value,width:$('cadNewW')?.valueAsNumber,height:$('cadNewH')?.valueAsNumber,thickness:$('cadNewD').valueAsNumber});
+  const material='<label class="label">Materiale / finitura<select class="field" id="cadNewMaterial" '+(p?.attachments?'disabled':'')+'>'+bridge.materials().map(m=>'<option value="'+m.id+'" '+(m.id===(p?.material||'clear')?'selected':'')+'>'+escText(m.label)+'</option>').join('')+'</select></label>';
+  openModal('<h3>'+(p?'Proprietà lastra':'Nuova lastra')+'</h3><label class="label">Nome<input class="field" id="cadNewName" value="'+escText(p?.name||'Lastra '+(bridge.panels().length+1))+'"></label>'+(p?'':'<label class="label">Larghezza (mm)<input type="number" class="field" id="cadNewW" min="1" value="1000"></label><label class="label">Altezza (mm)<input type="number" class="field" id="cadNewH" min="1" value="1700"></label>')+'<label class="label">Spessore (mm)<input type="number" class="field" id="cadNewD" min="1" max="100" step="0.1" value="'+(p?.d||10)+'" '+(p?.attachments||p?.curve?'disabled':'')+'></label>'+material+(p?.attachments?'<p class="small">Spessore e materiale protetti per gli accessori collegati. Il nome resta modificabile.</p>':'')+'<div class="actions"><button class="btn primary" id="cadNewConfirm">Salva lastra</button><button class="btn" id="cadManageBack">Tutte le lastre</button></div>',()=>reopen(bridge.panelInfo(current)?current:bridge.panels()[0]?.id));
+  $('cadNewConfirm').onclick=()=>run(action,id,{name:$('cadNewName').value,width:$('cadNewW')?.valueAsNumber,height:$('cadNewH')?.valueAsNumber,thickness:$('cadNewD').valueAsNumber,material:$('cadNewMaterial').value});
   $('cadManageBack').onclick=show;
  };
  if(mode==='create')form('create');else show();
