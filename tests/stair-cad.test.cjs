@@ -144,3 +144,43 @@ test('edge lock recalculation retains the live source reference',async()=>{
  const resolve=vm.runInNewContext(code.slice(start,end)+';resolveEdgeLocks',{G:()=>G,s});
  assert.equal(resolve(),'');assert.equal(s.holes[0],source);assert.equal(source.x,150);assert.equal(source.y,120);
 });
+
+test('swing clearance detects initial overlap and obstacles during rotation',()=>{
+ const code=fs.readFileSync('public/studio.js','utf8'),start=code.indexOf('function swingClearance('),end=code.indexOf('function updateSwingLimits(',start);
+ assert.ok(start>=0&&end>start);
+ const check=vm.runInNewContext(code.slice(start,end)+';swingClearance',{Math});
+ const box=(x0,x1,z0,z1,y0=0,y1=2000)=>({min:{x:x0,y:y0,z:z0},max:{x:x1,y:y1,z:z1}});
+ const moving=[box(0,800,-5,5)],pivot={x:0,z:0};
+ assert.equal(check(moving,[],pivot,1).angle,Math.PI*.43);
+ assert.equal(check(moving,[box(400,450,-10,10)],pivot,1).initial,true);
+ const blocked=check(moving,[box(350,450,-450,-350)],pivot,1);
+ assert.ok(blocked.angle>0&&blocked.angle<Math.PI*.43);assert.equal(blocked.initial,false);
+ assert.equal(check(moving,[box(350,450,-450,-350,2100,2300)],pivot,1).angle,Math.PI*.43);
+ assert.equal(check(moving,[box(350,450,-450,-350)],pivot,-1).angle,Math.PI*.43);
+});
+test('DXF multi-panel layout preserves local machining and blocks invalid exports',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const code=fs.readFileSync('public/studio.js','utf8'),start=code.indexOf('exportDXF=function'),end=code.indexOf('let dwgExportPending',start);
+ assert.ok(start>=0&&end>start);
+ const shape=[[0,0],[1000,0],[1000,800],[0,800]];
+ const objects=['a','b'].map(id=>({id,kind:'glass',name:id,w:1000,shape,holes:[{x:200,y:300,r:8}]}));
+ let result=null,warning=null,blocked=false;
+ const run=vm.runInNewContext('let exportDXF;'+code.slice(start,end)+';exportDXF',{model:()=>({objects}),window:{VSGeometry:G},panelDeliveryIssue:o=>blocked&&o.id==='b'?'invalid':null,technicalGlassShape:o=>({outline:o.shape,voids:[]}),technicalHoles:o=>o.holes,technicalCutouts:()=>[],technicalContourProfile:(o,points)=>({points,bulges:[]}),deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'test',download:(name,data)=>{result={name,data}},toast:m=>{warning=m}});
+ const circles=data=>{const rows=data.split('\n'),xs=[];for(let i=0;i<rows.length;i+=2)if(rows[i]==='0'&&rows[i+1]==='CIRCLE'){for(let j=i+2;j<rows.length&&rows[j]!=='0';j+=2)if(rows[j]==='10')xs.push(Number(rows[j+1]))}return xs};
+ run();assert.deepEqual(circles(result.data),[200,1300]);
+ run('b');assert.deepEqual(circles(result.data),[200]);
+ blocked=true;result=null;run();assert.equal(result,null);assert.match(warning,/invalid/);
+});
+test('parametric regeneration retains automatic hardware after manual machining',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const code=fs.readFileSync('public/studio.js','utf8'),start=code.indexOf('function reconcileStairCad('),end=code.indexOf('async function openStairCad(',start);
+ assert.ok(start>=0&&end>start);
+ const reconcile=vm.runInNewContext(code.slice(start,end)+';reconcileStairCad',{window:{VSGeometry:G},structuredClone,Math,mm:n=>n,panelVector:(p,x,y,z)=>[x,y,z],technicalPatternValid:()=>null});
+ const pane=id=>({id,kind:'glass',name:'Anta',x:500,y:500,z:0,w:1000,h:1000,d:10,shape:[[0,0],[1000,0],[1000,1000],[0,1000]],holes:[],stairBaseline:'[]',stairBinding:{key:'front',index:0,t0:0,t1:1000,slope:0,referenceHeight:1000}});
+ const old=pane('old');old.holes=[{x:400,y:400,r:8}];old.stairCustomized=true;
+ const previous=[old,{id:'handle-old',attachTo:'old',stairGenerated:true,accessoryType:'maniglia'}];
+ const generated=[pane('new'),{id:'handle-new',attachTo:'new',stairGenerated:true,accessoryType:'maniglia'}];
+ reconcile(generated,{}, {stairCad:true,settings:{}},previous);
+ assert.equal(generated[0].id,'old');assert.equal(generated[0].holes[0].x,400);
+ assert.equal(generated.filter(p=>p.accessoryType==='maniglia').length,1);assert.equal(generated[1].attachTo,'old');
+});
