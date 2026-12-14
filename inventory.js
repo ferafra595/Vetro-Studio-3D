@@ -180,6 +180,34 @@ export async function inventory(db,t,path,method,x){
  if(path==='suppliers'&&method==='POST'){if(!text(x.name))return bad('Ragione sociale obbligatoria');const key=id();await q('INSERT INTO vs_suppliers(id,tenant_id,name,vat,email,phone,address,notes) VALUES(?,?,?,?,?,?,?,?)',key,t,text(x.name),text(x.vat,40),text(x.email),text(x.phone,50),text(x.address,400),text(x.notes,2000)).run();return res({id:key})}
  const sm=path.match(/^suppliers\/([\w-]+)$/);
  if(sm&&method==='PATCH'){const s=await get('vs_suppliers',sm[1]);if(!s)return bad('Fornitore non trovato',404);const v={...s,...x};if(!text(v.name))return bad('Nome obbligatorio');await q('UPDATE vs_suppliers SET name=?,vat=?,email=?,phone=?,address=?,notes=?,active=? WHERE tenant_id=? AND id=?',text(v.name),text(v.vat,40),text(v.email),text(v.phone,50),text(v.address,400),text(v.notes,2000),v.active?1:0,t,s.id).run();return res({ok:true})}
+ if(path==='stock/import'&&method==='POST'){
+ await syncTechnicalStock(db,t);
+ if(!Array.isArray(x.items)||!x.items.length||x.items.length>5000)return bad('Importazione: da 1 a 5000 righe');
+ const existing=await rows('SELECT sku FROM vs_stock WHERE tenant_id=?',t),known=new Set(existing.map(s=>s.sku.trim().toLowerCase())),seen=new Set(),valid=[],report=[];
+ for(const [i,v] of x.items.entries()){
+ const row=i+2,sku=typeof v?.sku==='string'?v.sku.trim():'',name=typeof v?.name==='string'?v.name.trim():'',kind=v?.kind,cost=money(v?.unit_cost),sale=v?.sale_price==null?null:money(v.sale_price),w=v?.width_mm??0,h=v?.height_mm??0,d=v?.thickness_mm??0,min=v?.min_qty??0,initial=v?.initial_qty??0;
+ let issue='';
+ if(!sku||sku.length>60||!name||name.length>200||!['lastra','ferramenta','consumabile'].includes(kind)||cost===null||v.sale_price!=null&&sale===null||![w,h,d].every(dim)||!Number.isSafeInteger(min)||min<0||!Number.isSafeInteger(initial)||initial<0||initial>1000000)issue='Dati non validi';
+ else if(kind==='lastra'&&(!w||!h||!d||!text(v.material)))issue='Materiale e misure obbligatori per le lastre';
+ else if(seen.has(sku.toLowerCase()))issue='Codice duplicato nel file';
+ if(sku)seen.add(sku.toLowerCase());
+ if(issue){report.push({row,sku,status:'error',message:issue});continue}
+ if(known.has(sku.toLowerCase())){report.push({row,sku,status:'skip',message:'Articolo già presente: nessuna modifica'});continue}
+ valid.push({row,sku,name,kind,cost,sale,w,h,d,min,initial,material:text(v.material),location:text(v.location)});report.push({row,sku,status:'ready',message:'Nuovo articolo'});
+ }
+ if(x.confirmed!==true)return res({report,ready:valid.length,skipped:report.filter(r=>r.status==='skip').length,errors:report.filter(r=>r.status==='error').length});
+ if(report.some(r=>r.status==='error'))return bad('Correggi gli errori prima di importare');
+ if(valid.length>40)return bad('Conferma al massimo 40 nuovi articoli per blocco');
+ const statements=[];
+ for(const v of valid){
+ const key=id();
+ statements.push(q("INSERT INTO vs_stock(id,tenant_id,sku,name,kind,material,width_mm,height_mm,thickness_mm,location,unit_cost_cents,min_qty) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM vs_stock WHERE tenant_id=? AND lower(sku)=lower(?))",key,t,v.sku,v.name,v.kind,v.material,v.w,v.h,v.d,v.location,v.cost,v.min,t,v.sku));
+ if(v.sale!==null)statements.push(q("INSERT INTO vs_stock_sale_prices(tenant_id,stock_id,sale_cents) SELECT tenant_id,id,? FROM vs_stock WHERE tenant_id=? AND id=?",v.sale,t,key));
+ if(v.initial>0)statements.push(q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,kind,qty,unit_cost_cents,notes) SELECT ?,tenant_id,id,'carico',?,unit_cost_cents,'Giacenza iniziale da importazione' FROM vs_stock WHERE tenant_id=? AND id=?",id(),v.initial,t,key));
+ }
+ if(statements.length)await db.batch(statements);
+ return res({ok:true,report,processed:valid.length});
+ }
  if(path==='stock'&&method==='POST'){
   const kind=x.kind,sku=text(x.sku,60),name=text(x.name),cost=money(x.unit_cost),w=x.width_mm??0,h=x.height_mm??0,d=x.thickness_mm??0,min=x.min_qty??0;
   if(!sku||!name||!['lastra','rimanenza','ferramenta','consumabile'].includes(kind)||cost===null||![w,h,d].every(dim)||!Number.isSafeInteger(min)||min<0)return bad('Dati articolo non validi');
