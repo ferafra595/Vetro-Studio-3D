@@ -1,3 +1,4 @@
+import {inventoryReady,technicalStockStatements} from './inventory.js';
 import {publicOffer} from './offers.js';
 import {ensure as ensureOfferBusiness} from './business.js';
 import {crmReady as ensureOfferCrm} from './crm.js';
@@ -128,8 +129,8 @@ if(p.startsWith('/api/technical-accessories')){
   const x=await parse(req),code=textv(x.code,80).trim(),name=textv(x.name,160).trim();
   if(!code||!name)return fail(400,'Codice e nome sono obbligatori');
   const newId=uid();
-  try{await env.DB.prepare('INSERT INTO technical_accessories(id,tenant_id,code,name,category,manufacturer,glass_min,glass_max,price,status,cut_spec,model_meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(newId,tenant,code,name,textv(x.category||'cerniera',60),textv(x.manufacturer,160),num(x.glass_min||4),num(x.glass_max||25),num(x.price||0),'draft',JSON.stringify({holes:[],cutouts:[],origin:[0,0]}),JSON.stringify({})).run();}
-  catch(e){return fail(409,'Codice già utilizzato in questa vetreria')}
+  try{await inventoryReady(env.DB);await env.DB.batch([env.DB.prepare('INSERT INTO technical_accessories(id,tenant_id,code,name,category,manufacturer,glass_min,glass_max,price,status,cut_spec,model_meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(newId,tenant,code,name,textv(x.category||'cerniera',60),textv(x.manufacturer,160),num(x.glass_min||4),num(x.glass_max||25),num(x.price||0),'draft',JSON.stringify({holes:[],cutouts:[],origin:[0,0]}),JSON.stringify({})),...technicalStockStatements(env.DB,tenant,newId)]);}
+  catch(e){return fail(409,'Codice già utilizzato o sincronizzazione magazzino non riuscita')}
   await audit(env,u,'technical.create',newId);return json({ok:true,id:newId});
  }
  if(!id)return fail(405,'Metodo non previsto');
@@ -172,11 +173,11 @@ if(p.startsWith('/api/technical-accessories')){
   for(const poly of cuts.cutouts)if(!Array.isArray(poly)||poly.length<3||poly.length>300||poly.some(q=>!Array.isArray(q)||q.length!==2||!q.every(v=>Number.isFinite(+v))))return fail(400,'Contorno non valido');
   const status=x.status==='approved'?'approved':'draft';
   if(status==='approved'&&!(cuts.holes.length||cuts.cutouts.length||x.no_cutting===true))return fail(400,'Definisci le lavorazioni o conferma che non sono necessarie');
-  try{await env.DB.prepare('UPDATE technical_accessories SET code=?,name=?,category=?,manufacturer=?,glass_min=?,glass_max=?,price=?,status=?,cut_spec=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?').bind(code,name,textv(x.category??item.category,60),textv(x.manufacturer??item.manufacturer,160),min,max,num(x.price??item.price),status,JSON.stringify(cuts),id,tenant).run()}catch(e){return fail(409,'Codice duplicato')}
+  try{await inventoryReady(env.DB);const conflict=await env.DB.prepare("SELECT s.id FROM vs_stock s WHERE s.tenant_id=? AND lower(s.sku)=lower(?) AND NOT EXISTS(SELECT 1 FROM vs_technical_stock_links l WHERE l.tenant_id=s.tenant_id AND l.stock_id=s.id AND l.technical_id=?) AND (s.kind<>'ferramenta' OR EXISTS(SELECT 1 FROM vs_technical_stock_links l WHERE l.tenant_id=s.tenant_id AND (l.stock_id=s.id OR l.technical_id=?)))").bind(tenant,code,id,id).first();if(conflict)return fail(409,'Codice già associato a un altro articolo di magazzino');await env.DB.batch([env.DB.prepare('UPDATE technical_accessories SET code=?,name=?,category=?,manufacturer=?,glass_min=?,glass_max=?,price=?,status=?,cut_spec=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?').bind(code,name,textv(x.category??item.category,60),textv(x.manufacturer??item.manufacturer,160),min,max,num(x.price??item.price),status,JSON.stringify(cuts),id,tenant),...technicalStockStatements(env.DB,tenant,id)])}catch(e){return fail(409,'Codice duplicato o sincronizzazione magazzino non riuscita')}
   await audit(env,u,'technical.update',id);return json({ok:true});
  }
  if(method==='DELETE'){
-  await env.DB.prepare('DELETE FROM technical_accessories WHERE id=? AND tenant_id=?').bind(id,tenant).run();
+  await inventoryReady(env.DB);await env.DB.batch([env.DB.prepare('DELETE FROM vs_technical_stock_links WHERE tenant_id=? AND technical_id=?').bind(tenant,id),env.DB.prepare('DELETE FROM technical_accessories WHERE id=? AND tenant_id=?').bind(id,tenant)]);
   if(env.TECH_FILES)await Promise.all(['dwg','dxf','step','glb'].map(ext=>env.TECH_FILES.delete(`technical/${tenant}/${id}/${ext}`)));
   await audit(env,u,'technical.delete',id);return json({ok:true});
  }
@@ -296,7 +297,7 @@ if(p.startsWith('/api/backup/')&&u.role==='tenant'){
 }
 if(p==='/api/export'&&u.role==='tenant'){
  if(u.staff_role!=='titolare')return fail(403,'Solo il titolare può esportare i dati');
- const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_production_plans','vs_production_assignments','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_sale_prices','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_material_requests','vs_documents','vs_receipts','vs_job_payments','vs_payment_allocations','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','vs_fiscal_events','vs_crm_profiles','vs_crm_contacts','vs_crm_deals','vs_crm_tasks','vs_offers','vs_offer_groups','vs_offer_group_items','vs_document_jobs','audit'];
+ const tables=['clients','projects','project_revisions','catalogue','tickets','ticket_messages','tenant_preferences','technical_accessories','vs_jobs','vs_job_operations','vs_production_plans','vs_production_assignments','vs_agenda','vs_job_costs','vs_suppliers','vs_stock','vs_stock_sale_prices','vs_technical_stock_links','vs_stock_moves','vs_purchase_orders','vs_purchase_lines','vs_material_requests','vs_documents','vs_receipts','vs_job_payments','vs_payment_allocations','vs_supplier_bills','vs_supplier_payments','vs_client_tax','vs_fiscal_profiles','vs_fiscal_xml','vs_fiscal_events','vs_crm_profiles','vs_crm_contacts','vs_crm_deals','vs_crm_tasks','vs_offers','vs_offer_groups','vs_offer_group_items','vs_document_jobs','audit'];
  const available=new Set((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(r=>r.name));
  const selected=tables.filter(t=>available.has(t));
  const results=await env.DB.batch(selected.map(t=>env.DB.prepare(t==='vs_offer_groups'?"SELECT id,tenant_id,client_id,title,snapshot,expires_on,status,created_at,responded_name,responded_at FROM vs_offer_groups WHERE tenant_id=?":t==='vs_offers'?"SELECT id,tenant_id,quote_id,client_id,revision,public_snapshot,expires_on,deposit_cents,terms,status,created_by,created_at,responded_at,responded_name,job_id,decline_reason FROM vs_offers WHERE tenant_id=?":'SELECT * FROM '+t+' WHERE tenant_id=?').bind(u.tenant_id)));
