@@ -198,7 +198,11 @@ export async function business(req,env,u){
     if(stockTable){const pending=await rows("SELECT stock_id,SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END) qty FROM vs_stock_moves WHERE tenant_id=? AND job_id=? GROUP BY stock_id HAVING qty>0",t,j.id);if(pending.length)return error('Consuma o rilascia tutti i materiali riservati prima di chiudere la commessa',409)}
    }
    if(pid!==j.project_id&&(await query('SELECT COUNT(*) n FROM vs_job_operations WHERE tenant_id=? AND job_id=?',t,j.id).first()).n)return error('Non puoi sostituire un progetto con lavorazioni già registrate');
-   await query('UPDATE vs_jobs SET status=?,due_date=?,project_id=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?',status,due,pid,t,j.id).run();return response({ok:true});
+   const changes=[query('UPDATE vs_jobs SET status=?,due_date=?,project_id=?,updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND id=?',status,due,pid,t,j.id)];
+   // A closed job must not leave active appointments in the operational calendar.
+   if(status==='annullata')changes.push(query("UPDATE vs_agenda SET status='annullato' WHERE tenant_id=? AND job_id=? AND status='programmato'",t,j.id));
+   if(status==='completata')changes.push(query("UPDATE vs_agenda SET status=CASE WHEN kind IN ('consegna','montaggio') THEN 'completato' ELSE 'annullato' END WHERE tenant_id=? AND job_id=? AND status='programmato'",t,j.id));
+   await db.batch(changes);return response({ok:true});
   }
  }
  if(path==='operations'&&method==='GET')return response({items:await rows('SELECT o.*,j.title job_title,p.revision current_revision FROM vs_job_operations o JOIN vs_jobs j ON j.id=o.job_id AND j.tenant_id=o.tenant_id LEFT JOIN projects p ON p.id=j.project_id AND p.tenant_id=j.tenant_id WHERE o.tenant_id=? ORDER BY j.title,o.panel_label,o.operation',t)});
