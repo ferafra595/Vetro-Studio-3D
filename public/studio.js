@@ -823,10 +823,68 @@ function openModelAssignment(){
 function stairCadHasEdits(){
  return glassPanels().some(p=>(p.stairBinding||p.stairAuto)&&(JSON.stringify(p.holes||[])!==(p.stairBaseline||'[]')||p.cadProfile||model().objects.some(a=>a.attachTo===p.id&&!a.stairGenerated)));
 }
-function openStairCad(){
+// Validate a new stair before replacing any existing objects. Keep machining coordinates in mm.
+function reconcileStairCad(generated,cfg,current,previous){
+ if(!current.stairCad)return generated;
+ const old=previous.filter(p=>p.stairBinding),next=generated.filter(p=>p.stairBinding);
+ const edited=p=>p.stairCustomized||JSON.stringify(p.holes||[])!==(p.stairBaseline||'[]')||!!p.cadProfile||previous.some(a=>a.attachTo===p.id&&!a.stairGenerated);
+ const changedTopology=['layout','side','placement','fix'].some(k=>cfg[k]!==current.settings[k]);
+ if(previous.some(p=>p.stairAuto&&!p.stairBinding&&edited(p)))throw Error('Una lastra standard contiene lavorazioni: personalizza il relativo bordo prima di rigenerare.');
+ if(changedTopology&&old.some(edited))throw Error('Cambio di struttura con lavorazioni esistenti: conserva il progetto attuale e crea una nuova configurazione.');
+ const G=window.VSGeometry;
+ for(const p of old){
+  const key=p.stairBinding.key,index=p.stairBinding.index;
+  const candidate=next.find(n=>n.stairBinding.key===key&&n.stairBinding.index===index);
+  const oldCount=old.filter(n=>n.stairBinding.key===key).length,newCount=next.filter(n=>n.stairBinding.key===key).length;
+  if(edited(p)&&(!candidate||oldCount!==newCount))throw Error(p.name+': cambia il numero di lastre solo dopo aver trasferito le lavorazioni.');
+  if(!candidate||changedTopology||oldCount!==newCount)continue;
+  const newId=candidate.id,oldId=p.id;
+  const originalParts=previous.filter(a=>a.attachTo===oldId),newParts=generated.filter(a=>a.attachTo===newId);
+  if(edited(p)){
+   // Preserve edited holes exactly, or recompute their explicit edge references.
+   const holes=structuredClone(p.holes||[]);
+   for(let i=0;i<holes.length;i++)if(holes[i].edgePlacement)holes[i]=G.locateFromEdges(candidate.shape,[],holes[i],holes[i].edgePlacement);
+   for(const source of holes.filter(h=>h.patternId&&h.patternIndex===0&&h.pattern)){
+    const copies=G.duplicateHoles(candidate.shape,[],{...source,r:source.pattern.diameter/2},source.pattern);
+    const members=holes.filter(h=>h.patternId===source.patternId&&h.patternIndex>0);
+    if(members.length!==copies.length)throw Error(p.name+': serie incompleta');
+    for(const member of members){const copy=copies[member.patternIndex-1];if(!copy)throw Error('Indice serie non valido');Object.assign(member,copy)}
+   }
+   const check=G.validate(candidate.shape,holes);if(!check.ok)throw Error(p.name+': '+check.error);
+   const bolts=holes.filter(h=>h.stairBoltId);
+   if(bolts.length!==(candidate.holes||[]).length)throw Error(p.name+': numero borchie modificato; aggiorna prima la configurazione delle borchie.');
+   const pending=[];
+   for(const a of originalParts.filter(a=>!a.stairGenerated)){
+    if(!a.technicalSpec)throw Error(p.name+': accessorio manuale senza scheda tecnica; verifica prima il trasferimento.');
+    if(Math.abs(candidate.d-p.d)>.01)throw Error(p.name+': spessore cambiato con accessori tecnici montati.');
+    const copy={...structuredClone(a),attachTo:newId};
+    const owner={...candidate,holes};
+    // Exclude the new indicative bolt objects (they have no technicalSpec).
+    const err=technicalPatternValid(owner,copy.technicalSpec,copy.localX,copy.localY,null,pending);
+    if(err)throw Error(p.name+' · '+a.name+': '+err);
+    pending.push(copy);
+   }
+   candidate.holes=holes;
+   candidate.stairBaseline=JSON.stringify(holes);
+   // Keep the flag so future recalculations do not silently discard preserved machining.
+   candidate.stairCustomized=true;
+   for(let i=generated.length-1;i>=0;i--)if(generated[i].attachTo===newId)generated.splice(i,1);
+   for(const h of bolts){
+    const original=originalParts.find(a=>a.id===h.stairBoltId&&a.stairBolt);if(!original)throw Error(p.name+': borchia non trovata');
+    const [x,y,z]=panelVector(candidate,h.x-candidate.w/2,h.y-candidate.h/2,candidate.d/2+.8);
+    generated.push({...structuredClone(original),attachTo:newId,x:mm(candidate.x+x),y:mm(candidate.y+y),z:mm(candidate.z+z),rx:candidate.rx,ry:candidate.ry,rz:candidate.rz});
+   }
+   for(const a of pending){const [x,y,z]=panelVector(candidate,a.localX-candidate.w/2,a.localY-candidate.h/2,candidate.d/2);Object.assign(a,{x:mm(candidate.x+x),y:mm(candidate.y+y),z:mm(candidate.z+z),rx:candidate.rx,ry:candidate.ry,rz:candidate.rz});generated.push(a)}
+  }
+  candidate.id=oldId;candidate.name=p.name;candidate.glassMaterial=p.glassMaterial;
+  for(const a of generated)if(a.attachTo===newId)a.attachTo=oldId;
+ }
+ return generated;
+}
+function openStairCad(guardKey=null){
  const current=model().studio,base=current.category==='scala'?current.settings:build('scala',catalog.scala[0]).studio.settings;
  let cfg={...structuredClone(base),fix:['borchie','profilo'].includes(base.fix)?base.fix:'borchie',cadGuards:structuredClone(base.cadGuards||{}),handrail:false};
- let guards=[],selected='',error='';
+ let guards=[],selected=typeof guardKey==='string'?guardKey:'',error='';
  const gather=()=>{guards=[];runStairs({...cfg,cadGuards:{}},g=>guards.push(g));if(!guards.some(g=>g.key===selected))selected=guards[0]?.key};
  const equal=(g,count,gap,height)=>{const total=g.span-gap*count,w=Math.floor(total/count*1000)/1000;return Array.from({length:count},(_,i)=>({width:i===count-1?total-w*(count-1):w,height,bolts:0,diameter:18,drop:64,inset:100}))};
  function render(){
@@ -843,11 +901,11 @@ function openStairCad(){
   const validate=()=>{try{store();const generated=runStairs(cfg);$id('stError').textContent='';$id('stApply').disabled=false;return generated}catch(e){$id('stError').textContent=e.message;$id('stApply').disabled=true;return null}};
   const preview=()=>{let x=detail.gap/2;const maxH=Math.max(1,...detail.panels.map(p=>p.height))+Math.abs(g.slope*g.span)+260,scale=300/g.span;const shapes=detail.panels.map((p,i)=>{const t=x;x+=p.width+detail.gap;const y=20+Math.max(0,g.slope*g.span)*scale-g.slope*t*scale;return `<polygon points="${t*scale},${y} ${(t+p.width)*scale},${y-g.slope*p.width*scale} ${(t+p.width)*scale},${y-g.slope*p.width*scale-p.height*scale} ${t*scale},${y-p.height*scale}" fill="#b9dce6" stroke="#176c73" stroke-width="1"/>`});$id('stPreview').innerHTML=`<svg width="100%" height="160" viewBox="-10 ${-maxH*scale} 320 ${maxH*scale*2+40}" role="img" aria-label="Anteprima inclinazione e suddivisione">${shapes.join('')}</svg>`;validate()};
   const rows=()=>{$id('stRows').innerHTML=detail.panels.map((p,i)=>`<div class="vsAssignSlot"><b>Lastra ${i+1}</b><div class="vsFieldGrid">${[['width','Larghezza (mm)'],['height','Altezza (mm)'],...(cfg.fix==='borchie'?[['bolts','Borchie'],['diameter','Foro Ø (mm)'],['drop','Sotto linea scala (mm)'],['inset','Margine laterale (mm)']]:[])].map(([k,l])=>`<label>${l}<input class="field" type="number" step="any" data-row="${i}" data-key="${k}" value="${Number(p[k].toFixed(3))}"></label>`).join('')}</div></div>`).join('');$id('stRows').querySelectorAll('input').forEach(el=>el.oninput=()=>{detail.panels[+el.dataset.row][el.dataset.key]=el.valueAsNumber;preview()});preview()};
-  const geometryChange=()=>{if(Object.keys(cfg.cadGuards).length&&!confirm('Cambiare la geometria azzera le suddivisioni di questa anteprima. Le lastre salvate non vengono toccate. Continuare?')){render();return}const next={...cfg,layout:$id('stLayout').value,fix:$id('stFix').value,side:$id('stSide').value,placement:$id('stPlacement').value};for(const el of document.querySelectorAll('[data-stair]'))next[el.dataset.stair]=el.valueAsNumber;if(!Number.isInteger(next.steps)||next.steps<4||next.steps>100||next.rise<110||next.tread<200||next.width<650||next.thickness<6||![next.rise,next.tread,next.width,next.thickness].every(Number.isFinite)){toast('Misure scala non valide');render();return}cfg={...next,cadGuards:{}};render()};
+  const geometryChange=()=>{if(Object.keys(cfg.cadGuards).length&&!confirm('Cambiare la geometria ricalcola le larghezze proporzionalmente quando la struttura resta compatibile. Le lastre salvate non vengono toccate fino alla conferma. Continuare?')){render();return}const next={...cfg,layout:$id('stLayout').value,fix:$id('stFix').value,side:$id('stSide').value,placement:$id('stPlacement').value};for(const el of document.querySelectorAll('[data-stair]'))next[el.dataset.stair]=el.valueAsNumber;if(!Number.isInteger(next.steps)||next.steps<4||next.steps>100||next.rise<110||next.tread<200||next.width<650||next.thickness<6||![next.rise,next.tread,next.width,next.thickness].every(Number.isFinite)){toast('Misure scala non valide');render();return}const oldGuards=guards.slice(),oldDetails=cfg.cadGuards;cfg={...next,cadGuards:{}};gather();if(['layout','side','placement','fix'].every(k=>next[k]===current.settings?.[k]))for(const g of guards){const previous=oldGuards.find(v=>v.key===g.key),detail=oldDetails[g.key];if(!previous||!detail)continue;const available=g.span-detail.gap*detail.panels.length,oldAvailable=previous.span-detail.gap*detail.panels.length;if(available<=0||oldAvailable<=0)continue;const panels=structuredClone(detail.panels);let remaining=available;panels.forEach((p,i)=>{p.width=i===panels.length-1?remaining:Math.round(p.width*available/oldAvailable*1000)/1000;remaining-=p.width});cfg.cadGuards[g.key]={gap:detail.gap,panels}}render()};
   for(const id of ['stLayout','stFix','stSide','stPlacement'])$id(id).onchange=geometryChange;document.querySelectorAll('[data-stair]').forEach(el=>el.onchange=geometryChange);
   $id('stGuard').onchange=e=>{store();selected=e.target.value;render()};
   $id('stEqual').onclick=()=>{const count=$id('stCount').valueAsNumber,gap=$id('stGap').valueAsNumber,height=$id('stHeight').valueAsNumber;if(!Number.isInteger(count)||count<1||count>50||!Number.isFinite(gap)||gap<0||g.span-gap*count<=0||!Number.isFinite(height)||height<=0)return toast('Suddivisione non valida');detail={gap,panels:equal(g,count,gap,height)};rows()};
-  $id('stApply').onclick=()=>{const generated=validate();if(!generated)return;if(stairCadHasEdits())return toast('Le lastre collegate contengono lavorazioni modificate: rigenerazione bloccata per non perderle');if(!confirm('Generare il nuovo modello? Le lastre libere e i relativi accessori saranno conservati; la scala, le lastre standard non lavorate e quelle collegate saranno rigenerate.'))return;
+  $id('stApply').onclick=()=>{const generated=validate();if(!generated)return;try{reconcileStairCad(generated,cfg,current,model().objects)}catch(e){$id('stError').textContent=e.message;return}if(!confirm('Generare il nuovo modello? Le lastre libere e i relativi accessori saranno conservati; la scala, le lastre standard non lavorate e quelle collegate saranno rigenerate.'))return;
    const prev=model().objects;
    const standard=current.category==='scala'&&!current.stairCad&&!current.customAssignment?runStairs(current.settings).filter(p=>p.kind==='glass'):[];
    const isStandard=p=>!p.manual&&!p.cadProfile&&!(p.holes||[]).length&&!prev.some(a=>a.attachTo===p.id&&a.technicalSpec)&&standard.some(q=>q.name===p.name&&['x','y','z','w','h','d','rx','ry','rz'].every(k=>Math.abs(N(q[k])-N(p[k]))<.01)&&JSON.stringify(q.shape)===JSON.stringify(p.shape));
@@ -3328,7 +3386,7 @@ window.VSCADBridge={
  o.x=mm(left+r.bounds.minX+r.width/2);o.y=mm(bottom+r.bounds.minY+r.height/2);o.w=mm(r.width);o.h=mm(r.height);o.shape=r.points;o.holes=r.holes;for(const a of model().objects)if(a.attachTo===o.id&&a.technicalSpec){a.localX=mm(a.localX-r.bounds.minX);a.localY=mm(a.localY-r.bounds.minY);linkedAccessoryPosition(a);}
  if(profile&&Array.isArray(profile.points)){o.cadProfile={points:profile.points.map(v=>[v[0]-r.bounds.minX,v[1]-r.bounds.minY]),bulges:[...(profile.bulges||[])],constraints:{...(profile.constraints||{})}}}
  else delete o.cadProfile;
- if(o.stairBinding||o.stairAuto){model().objects=model().objects.filter(a=>!(a.attachTo===o.id&&a.stairBolt&&!boltIds.includes(a.id)));for(const h of o.holes){if(!h.stairBoltId)continue;const a=model().objects.find(a=>a.id===h.stairBoltId);const [x,y,z]=panelVector(o,h.x-o.w/2,h.y-o.h/2,o.d/2+.8);Object.assign(a,{x:mm(o.x+x),y:mm(o.y+y),z:mm(o.z+z)})}}
+ if(o.stairBinding||o.stairAuto){o.stairCustomized=true;model().objects=model().objects.filter(a=>!(a.attachTo===o.id&&a.stairBolt&&!boltIds.includes(a.id)));for(const h of o.holes){if(!h.stairBoltId)continue;const a=model().objects.find(a=>a.id===h.stairBoltId);const [x,y,z]=panelVector(o,h.x-o.w/2,h.y-o.h/2,o.d/2+.8);Object.assign(a,{x:mm(o.x+x),y:mm(o.y+y),z:mm(o.z+z)})}}
  refresh(true);return {ok:true};},
 };
 // Capture the visible saved project only; never change geometry or camera.
