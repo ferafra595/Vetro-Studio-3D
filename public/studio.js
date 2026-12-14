@@ -881,34 +881,68 @@ function reconcileStairCad(generated,cfg,current,previous){
   candidate.id=oldId;candidate.name=p.name;candidate.glassMaterial=p.glassMaterial;
   for(const a of generated)if(a.attachTo===newId)a.attachTo=oldId;
  }
- // For a changed split, transfer free holes by their absolute station along
- // the same guard. Never move a hole across a joint or silently discard a series.
- const transfers=new Map();
+ // Transfer machining as a transaction, by station and distance to the stair datum.
+ const transfers=new Map(),parts=new Map();
+ const destination=(p,x,y)=>{
+  const station=p.stairBinding.t0+x;
+  const dest=next.find(n=>n.stairBinding.key===p.stairBinding.key&&station>=n.stairBinding.t0&&station<=n.stairBinding.t1);
+  if(!dest)throw Error(p.name+': lavorazione nel giunto o fuori dal nuovo sviluppo');
+  const oldBottom=p.y-p.h/2,newBottom=dest.y-dest.h/2;
+  const oldDatum=p.shape[p.shape.length-1][1]+oldBottom-p.stairBinding.referenceHeight;
+  const newDatum=dest.shape[dest.shape.length-1][1]+newBottom-dest.stairBinding.referenceHeight;
+  const offset=oldBottom+y-oldDatum-p.stairBinding.slope*x;
+  const nx=station-dest.stairBinding.t0;
+  return {dest,x:nx,y:newDatum+dest.stairBinding.slope*nx+offset-newBottom};
+ };
  for(const p of old){
   const key=p.stairBinding.key,oldCount=old.filter(n=>n.stairBinding.key===key).length,newCount=next.filter(n=>n.stairBinding.key===key).length;
   if(oldCount===newCount||!edited(p))continue;
   const oldParts=previous.filter(a=>a.attachTo===p.id);
-  if(oldParts.some(a=>!a.stairGenerated)||p.holes?.some(h=>h.patternId||h.edgePlacement))throw Error(p.name+': trasferimento automatico non disponibile per serie, vincoli o accessori tecnici. Conserva la suddivisione.');
-  const baseline=JSON.parse(p.stairBaseline||'[]');
-  const bolts=(p.holes||[]).filter(h=>h.stairBoltId);
-  if(bolts.length!==baseline.filter(h=>h.stairBoltId).length||bolts.some(h=>!baseline.some(b=>b.stairBoltId===h.stairBoltId&&Math.abs(b.x-h.x)<.001&&Math.abs(b.y-h.y)<.001&&Math.abs(b.r-h.r)<.001)))throw Error(p.name+': borchie personalizzate; mantieni la suddivisione o ripristina le quote originali.');
+  const baseline=JSON.parse(p.stairBaseline||'[]'),bolts=(p.holes||[]).filter(h=>h.stairBoltId);
+  if(bolts.length!==baseline.filter(h=>h.stairBoltId).length||bolts.some(h=>!baseline.some(b=>b.stairBoltId===h.stairBoltId&&Math.abs(b.x-h.x)<.001&&Math.abs(b.y-h.y)<.001&&Math.abs(b.r-h.r)<.001)))throw Error(p.name+': borchie personalizzate; mantieni la suddivisione.');
+  if(bolts.some(h=>h.patternId))throw Error(p.name+': serie collegata a borchie generate; scollega la serie prima di cambiare suddivisione.');
+  const groups=new Map();
   for(const h of (p.holes||[]).filter(h=>!h.stairBoltId)){
-   const station=p.stairBinding.t0+h.x;
-   const dest=next.find(n=>n.stairBinding.key===key&&station>=n.stairBinding.t0&&station<=n.stairBinding.t1);
-   if(!dest)throw Error(p.name+': una lavorazione ricade nel giunto o fuori dal nuovo sviluppo');
-   // Keep vertical distance to the inclined datum, including changes in slope.
-   const oldBottom=p.y-p.h/2,newBottom=dest.y-dest.h/2;
-   const oldTop=p.shape[p.shape.length-1][1]+oldBottom;
-   const newTop=dest.shape[dest.shape.length-1][1]+newBottom;
-   const offset=(oldBottom+h.y)-(oldTop+p.stairBinding.slope*h.x);
-   const x=station-dest.stairBinding.t0,y=newTop+dest.stairBinding.slope*x+offset-newBottom;
-   const list=transfers.get(dest.id)||[];list.push({...structuredClone(h),x,y});transfers.set(dest.id,list);
+   if(h.edgePlacement)throw Error(p.name+': foro vincolato a un bordo della vecchia lastra; scollega il riferimento prima di cambiare suddivisione.');
+   const {dest,x,y}=destination(p,h.x,h.y),copy={...structuredClone(h),x,y};
+   if(h.patternId){const group=groups.get(h.patternId)||[];group.push({dest,copy});groups.set(h.patternId,group)}
+   const list=transfers.get(dest.id)||[];list.push(copy);transfers.set(dest.id,list);
+  }
+  for(const group of groups.values()){
+   if(new Set(group.map(v=>v.dest.id)).size!==1)throw Error(p.name+': una serie attraversa un nuovo giunto; modifica la suddivisione o scollega la serie.');
+   const source=group.find(v=>v.copy.patternIndex===0)?.copy,dest=group[0].dest;
+   if(!source?.pattern)throw Error(p.name+': serie incompleta');
+   // A parallel series refers to an old edge index; do not guess its equivalent.
+   if(source.pattern.mode==='parallel')throw Error(p.name+': serie parallela al bordo da riquotare sulla nuova lastra.');
+   const copies=G.duplicateHoles(dest.shape,[],{...source,r:source.pattern.diameter/2},source.pattern);
+   if(copies.length!==group.length-1)throw Error(p.name+': serie incompleta');
+   for(const member of group.filter(v=>v.copy.patternIndex>0)){
+    const expected=copies[member.copy.patternIndex-1];
+    if(!expected||Math.hypot(expected.x-member.copy.x,expected.y-member.copy.y)>.01)throw Error(p.name+': la nuova inclinazione modifica il passo della serie; verifica manualmente.');
+   }
+  }
+  for(const part of oldParts.filter(a=>!a.stairGenerated)){
+   if(!part.technicalSpec)throw Error(p.name+': accessorio senza scheda tecnica, trasferimento manuale necessario.');
+   const {dest,x,y}=destination(p,part.localX,part.localY);
+   if(Math.abs(dest.d-p.d)>.01)throw Error(p.name+': spessore modificato con ferramenta montata.');
+   if(['left','right','top','bottom'].includes(part.mountEdge)||part.technicalSpec.edgeNotch)throw Error(p.name+': accessorio vincolato al bordo o scasso aperto: verifica manuale necessaria.');
+   const copy={...structuredClone(part),attachTo:dest.id,localX:x,localY:y,verticalAnchor:null};
+   const list=parts.get(dest.id)||[];list.push(copy);parts.set(dest.id,list);
   }
  }
- for(const [id,holes] of transfers){
-  const dest=next.find(n=>n.id===id),combined=[...(dest.holes||[]),...holes],check=G.validate(dest.shape,combined);
+ for(const id of new Set([...transfers.keys(),...parts.keys()])){
+  const dest=next.find(n=>n.id===id),combined=[...(dest.holes||[]),...(transfers.get(id)||[])],check=G.validate(dest.shape,combined);
   if(!check.ok)throw Error(dest.name+': trasferimento non valido · '+check.error);
   dest.holes=combined;dest.stairCustomized=true;
+  const pending=[];
+  for(const part of parts.get(id)||[]){
+   const err=technicalPatternValid(dest,part.technicalSpec,part.localX,part.localY,null,pending);
+   if(err)throw Error(dest.name+' · '+part.name+': '+err);
+   const [x,y,z]=panelVector(dest,part.localX-dest.w/2,part.localY-dest.h/2,dest.d/2);
+   Object.assign(part,{x:mm(dest.x+x),y:mm(dest.y+y),z:mm(dest.z+z),rx:dest.rx,ry:dest.ry,rz:dest.rz});
+   pending.push(part);
+  }
+  generated.push(...pending);
  }
  return generated;
 }
