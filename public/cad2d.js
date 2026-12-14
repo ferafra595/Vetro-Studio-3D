@@ -21,7 +21,15 @@ function constrainMovedPoint(index){const n=s.pts.length;for(const [key,axis] of
  }}
 function clearEdgeLocks(){for(const h of s.holes){delete h.edgePlacement;delete h.pattern;delete h.patternId;delete h.patternIndex}s.anchors={}}
 function clearArcs(){clearEdgeLocks();s.bulges=[];s.constraints={}}
-function fit(){let b=bounds(),w=Math.max(100,b.maxX-b.minX),h=Math.max(100,b.maxY-b.minY);s.scale=Math.min(790/w,510/h);s.cx=(b.minX+b.maxX)/2;s.cy=(b.minY+b.maxY)/2;render()}
+// CAD origin is the lower-left bounding corner, including sampled arcs.
+function anchorOrigin(){
+ if(!s||s.derivedTechnicalOutline||s.fittings?.length)return;
+ const b=bounds(),dx=-b.minX,dy=-b.minY;
+ if(!Number.isFinite(dx)||!Number.isFinite(dy)||Math.max(Math.abs(dx),Math.abs(dy))<1e-8)return;
+ s.pts=s.pts.map(([x,y])=>[x+dx,y+dy]);
+ s.holes=s.holes.map(h=>({...h,x:h.x+dx,y:h.y+dy}));
+}
+function fit(){anchorOrigin();let b=bounds(),w=Math.max(100,b.maxX-b.minX),h=Math.max(100,b.maxY-b.minY);s.scale=Math.min(790/w,510/h);s.cx=(b.minX+b.maxX)/2;s.cy=(b.minY+b.maxY)/2;render()}
 function xy(p){return [500+(p[0]-s.cx)*s.scale,320-(p[1]-s.cy)*s.scale]}
 function reverse(x,y){return [round((x-500)/s.scale+s.cx),round((320-y)/s.scale+s.cy)]}
 function pointer(e){const svg=$('cadCanvas'),r=svg.getBoundingClientRect();return [(e.clientX-r.left)*1000/r.width,(e.clientY-r.top)*640/r.height]}
@@ -82,7 +90,46 @@ function panelManager(mode){
  };
  if(mode==='create')form('create');else show();
 }
-function bind(){const root=$('cadRoot');root.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));root.querySelectorAll('[data-shape]').forEach(b=>b.onclick=()=>preset(b.dataset.shape));
+const CAD_HELP={
+ select:'Seleziona vertici, lati, fori e asole. Trascina un vertice o un foro per modificarlo; trascina la lastra per spostare la vista.',
+ poly:'Disegna una nuova sagoma cliccando i vertici in ordine. Premi Invio o fai doppio clic per chiudere. Sostituisce la sagoma e le forature manuali.',
+ vertex:'Aggiunge un vertice al contorno. Clicca sul lato interessato.',
+ hole:'Inserisce un foro circolare. Clicca nella lastra, poi modifica diametro e posizione nel pannello.',
+ slot:'Inserisce un’asola: clicca i due estremi del suo asse, poi regola lunghezza, diametro e angolo.',
+ measure:'Seleziona un lato per modificarne la quota nel pannello laterale.',
+ pan:'Trascina per spostare l’inquadratura senza modificare la lastra.',
+ cadNewPanel:'Crea una nuova lastra nello stesso progetto 2D/3D.',
+ cadManagePanels:'Apri, rinomina, duplica o elimina le lastre del progetto.',
+ cadUndo:'Annulla l’ultima modifica del CAD.',
+ cadRedo:'Ripristina una modifica annullata.',
+ cadAccessory:'Inserisci una lavorazione da un accessorio della libreria tecnica.',
+ cadClose:'Chiude l’editor CAD. Salva prima le modifiche che vuoi conservare.',
+ cadApply:'Applica le modifiche alla lastra condivisa con il 3D.',
+ cadSave:'Applica le modifiche valide e salva il progetto.',
+ cadDxf:'Esporta la lastra corrente in formato DXF.',
+ cadShow3D:'Applica le modifiche e apre il configuratore 3D.',
+ cadGrid:'Imposta la distanza in millimetri tra le linee della griglia.',
+ cadSnap:'Aggancia il cursore alla griglia e ai riferimenti geometrici.',
+ cadGridOn:'Mostra o nasconde la griglia del disegno.',
+ cadFit:'Centra e adatta il disegno o la lavorazione selezionata allo spazio disponibile.',
+ cadFitPanel:'Inquadra tutta la lastra.',
+ cadZoomPlus:'Aumenta lo zoom senza modificare le misure.',
+ cadZoomMinus:'Riduce lo zoom senza modificare le misure.'
+};
+function installHelp(root){
+ const tip=document.createElement('div');tip.className='cad-help-tooltip';tip.id='cadHelpTooltip';tip.setAttribute('role','tooltip');tip.hidden=true;root.append(tip);
+ let active=null;
+ const hide=()=>{tip.hidden=true;active=null};
+ const show=el=>{active=el;tip.textContent=el.dataset.help;tip.hidden=false;const r=el.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;tip.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))+'px';tip.style.top=(r.bottom+h+14<=innerHeight?r.bottom+7:Math.max(8,r.top-h-7))+'px'};
+ for(const control of root.querySelectorAll('.cad-tools button,.cad-header nav button,.cad-grid-controls select,.cad-grid-controls input')){
+  const help=CAD_HELP[control.dataset.tool||control.id];if(!help)continue;
+  const info=document.createElement('button');info.type='button';info.className='cad-help-info';info.textContent='i';info.dataset.help=help;info.setAttribute('aria-label','Informazioni: '+(control.textContent.trim()||control.closest('label')?.textContent.trim()||control.id));info.setAttribute('aria-describedby',tip.id);
+  if(control.closest('.cad-grid-controls')){const label=control.closest('label');label.after(info)}else{const wrap=document.createElement('span');wrap.className='cad-tool-with-help';control.before(wrap);wrap.append(control,info);if(control.hidden)wrap.hidden=true}
+  info.addEventListener('mouseenter',()=>show(info));info.addEventListener('mouseleave',hide);info.addEventListener('focus',()=>show(info));info.addEventListener('blur',hide);info.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();show(info)});info.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();hide()}});
+ }
+ root.addEventListener('pointerdown',e=>{if(active&&!e.target.closest('.cad-help-info'))hide()});root.querySelector('.cad-tools').addEventListener('scroll',hide);
+}
+function bind(){const root=$('cadRoot');installHelp(root);root.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));root.querySelectorAll('[data-shape]').forEach(b=>b.onclick=()=>preset(b.dataset.shape));
  $('cadAccessory').onclick=()=>{
   if(snapshot()!==s.initialSnapshot)return setStatus('Applica le modifiche alla lastra prima di inserire un accessorio.',true);
   const panelId=s.id;
@@ -121,7 +168,7 @@ function bind(){const root=$('cadRoot');root.querySelectorAll('[data-tool]').for
  $('cadClose').onclick=close;$('cadApply').onclick=apply;$('cadUndo').onclick=undo;$('cadRedo').onclick=redo;
  ['Contour','Holes','Dims'].forEach((name)=>{const id='cadLayer'+name;$(id).onchange=e=>{if(name==='Contour')s.showContour=e.target.checked;if(name==='Holes')s.showHoles=e.target.checked;if(name==='Dims')s.showDimensions=e.target.checked;render()}});
  $('cadGrid').onchange=e=>{s.grid=num(e.target.value,10);render()};$('cadSnap').onchange=e=>{s.snap=e.target.checked};$('cadGridOn').onchange=e=>{s.gridOn=e.target.checked;render()};$('cadFit').onclick=fitSelection;$('cadFitPanel').onclick=fit;$('cadZoomPlus').onclick=()=>zoom(1.25);$('cadZoomMinus').onclick=()=>zoom(.8);
- $('cadMirrorX').onclick=()=>transform(([x,y])=>[-x,y],true);$('cadMirrorY').onclick=()=>transform(([x,y])=>[x,-y],true);$('cadRotate').onclick=()=>transform(([x,y])=>[-y,x]);$('cadCenter').onclick=()=>transform(([x,y])=>[x-s.cx,y-s.cy]);
+ $('cadMirrorX').onclick=()=>transform(([x,y])=>[-x,y],true);$('cadMirrorY').onclick=()=>transform(([x,y])=>[x,-y],true);$('cadRotate').onclick=()=>transform(([x,y])=>[-y,x]);$('cadCenter').onclick=()=>fit();
  const svg=$('cadCanvas');svg.addEventListener('pointerdown',down);svg.addEventListener('pointermove',move);svg.addEventListener('pointerup',up);svg.addEventListener('pointercancel',up);
  svg.addEventListener('dblclick',e=>{if(s.tool==='poly'){finishPoly();return}const edge=e.target.closest('[data-edge]');if(edge){insertEdge(+edge.dataset.edge,snap(reverse(...pointer(e))))}});
  svg.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY<0?1.12:.89)},{passive:false});
@@ -163,7 +210,7 @@ function fillet(i,r){
  if(!result.ok)return setStatus('Raccordo non valido: '+result.error,true);
  record();clearEdgeLocks();s.pts=nextPts;s.bulges=nextBulges;s.constraints={};s.selected=null;render();
 }
-function insertEdge(i,p){record();clearArcs();s.pts.splice(i+1,0,p);s.selected={type:'point',index:i+1};render()}
+function insertEdge(i,p){record();clearArcs();s.pts.splice(i+1,0,s.fittings.length?p:p.map(v=>Math.max(0,v)));s.selected={type:'point',index:i+1};render()}
 function finishPoly(){if(s.pending.length>=3){record();clearArcs();s.pts=s.pending.map(p=>p.map(round));s.holes=[];s.pending=[];s.tool='select';fit()}else setStatus('Servono almeno tre punti per chiudere una sagoma.',true)}
 function removeSelected(){if(!s.selected)return;let {type,index}=s.selected;if(type==='point'){if(s.pts.length<=3){setStatus('Sono necessari almeno tre vertici',true);return}record();clearArcs();s.pts.splice(index,1)}else if(type==='hole'){if(s.holes[index]?.technicalInstanceId)return setStatus('Foro vincolato a un accessorio tecnico: rimuovi l’accessorio dal 3D.',true);record();if(s.holes[index].patternId)unlinkPattern(s.holes[index].patternId);s.holes.splice(index,1);s.anchors={}}s.selected=null;render()}
 function down(e){if($('cadPatternPanel')&&e.button===0)return;if(e.button!==0&&e.button!==1)return;
@@ -172,7 +219,7 @@ function down(e){if($('cadPatternPanel')&&e.button===0)return;if(e.button!==0&&e
  if(marker&&e.button===0){selectFitting(marker.dataset.cadFitting);return;}
  if(e.button===0&&s.tool==='select')s.fittingId=null;const node=e.target.closest('[data-point],[data-hole],[data-edge]'),p=snap(reverse(...pointer(e)));
  if(e.button===1||s.tool==='pan'){s.drag={type:'pan',start:pointer(e),cx:s.cx,cy:s.cy};e.preventDefault();return}
- if(s.tool==='poly'){s.pending.push(p);render();return}
+ if(s.tool==='poly'){s.pending.push(p.map(v=>Math.max(0,v)));render();return}
  if(s.tool==='hole'){record();s.holes.push({x:p[0],y:p[1],r:12});s.selected={type:'hole',index:s.holes.length-1};s.tool='select';render();return}
  if(s.tool==='slot'){if(!s.pending.length){s.pending=[p];render();return}const a=s.pending[0],b=p;let dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy)+24;if(length<=24){setStatus('Definisci due punti distinti per l’asola',true);return}record();s.holes.push({type:'slot',x:round((a[0]+b[0])/2),y:round((a[1]+b[1])/2),r:12,length:round(length),angle:round(Math.atan2(dy,dx)*180/Math.PI)});s.selected={type:'hole',index:s.holes.length-1};s.pending=[];s.tool='select';render();return}
  if(s.tool==='vertex'){const edge=node?.closest('[data-edge]');if(edge){insertEdge(+edge.dataset.edge,p)}else{let result=nearestEdge(p);insertEdge(result.index,p)}s.tool='select';return}
@@ -180,16 +227,17 @@ function down(e){if($('cadPatternPanel')&&e.button===0)return;if(e.button!==0&&e
  if(node?.hasAttribute('data-edge')){s.selected={type:'edge',index:+node.dataset.edge};render();return}
  if(node?.hasAttribute('data-point')){s.selected={type:'point',index:+node.dataset.point};record();s.drag={type:'point',index:s.selected.index};}
  else if(node?.hasAttribute('data-hole')){s.selected={type:'hole',index:+node.dataset.hole};record();s.drag={type:'hole',index:s.selected.index};}
- else if(e.target.closest('[data-fill]')){s.selected={type:'shape'};record();s.drag={type:'shape',p,pts:structuredClone(s.pts),holes:structuredClone(s.holes)}}else s.selected=null;
+ else if(e.target.closest('[data-fill]')){s.selected={type:'shape'};s.drag={type:'pan',start:pointer(e),cx:s.cx,cy:s.cy}}else s.selected=null;
  render();$('cadCanvas').setPointerCapture(e.pointerId)}
 function move(e){if(!s.drag)return;const drag=s.drag,p=snap(reverse(...pointer(e)));if(drag.type==='pan'){const [x,y]=pointer(e);s.cx=drag.cx-(x-drag.start[0])/s.scale;s.cy=drag.cy+(y-drag.start[1])/s.scale}
- if(drag.type==='point'){s.pts[drag.index]=p;constrainMovedPoint(drag.index)}
+ if(drag.type==='point'){s.pts[drag.index]=s.fittings.length?p:p.map(v=>Math.max(0,v));constrainMovedPoint(drag.index)}
  if(drag.type==='hole'){if(s.holes[drag.index]?.patternId){setStatus('Modifica o scollega la serie per spostare il foro.',true);return}if(!s.holes[drag.index]?.technicalInstanceId){s.holes[drag.index].x=p[0];s.holes[drag.index].y=p[1];delete s.holes[drag.index].edgePlacement;delete s.anchors[drag.index]}else setStatus('Foratura collegata all’accessorio: riposizionalo nel 3D.',true)}
  if(drag.type==='shape'){let dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];s.pts=drag.pts.map(v=>[round(v[0]+dx),round(v[1]+dy)]);s.holes=drag.holes.map(h=>({...h,x:round(h.x+dx),y:round(h.y+dy)}))}
  draw();}
 function up(){if(!s.drag)return;s.drag=null;render()}
 function nearestEdge(p){let best={index:0,distance:Infinity};for(let i=0;i<s.pts.length;i++){let a=s.pts[i],b=s.pts[(i+1)%s.pts.length],d=G().distanceToSegment(p,a,b);if(d<best.distance)best={index:i,distance:d}}return best}
 function commitPending(){
+ anchorOrigin();
  if(snapshot()===s.initialSnapshot)return true;
  const lockError=resolveEdgeLocks();if(lockError){setStatus(lockError,true);return false;}
  const result=G().validate(sampled(),s.holes);
@@ -205,7 +253,7 @@ function apply(){
 }
 
 function mutate(fn){record();const before=s.pts.length;fn();if(before!==s.pts.length)clearEdgeLocks();requestAnimationFrame(()=>{if(s&&$('cadRoot'))render()})}
-function editPoint(i,j,v){let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.pts[i][j]=round(value);constrainMovedPoint(i)})}
+function editPoint(i,j,v){let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.pts[i][j]=round(s.fittings.length?value:Math.max(0,value));constrainMovedPoint(i)})}
 function editHole(i,k,v){if(s.holes[i]?.patternId)return setStatus('Modifica o scollega la serie prima di cambiare la lavorazione.',true);if(s.holes[i]?.technicalInstanceId)return setStatus('Foro vincolato a un accessorio: sposta o modifica l’accessorio nel 3D.',true);let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.holes[i][k==='diameter'?'r':k]=round(k==='diameter'?value/2:value);if(k==='x'||k==='y'){delete s.anchors[i];delete s.holes[i].edgePlacement}})}
 function setHoleAnchor(i,edge){const b=bounds(),h=s.holes[i];mutate(()=>{if(edge==='none')delete s.anchors[i];else s.anchors[i]={edge,offset:round(edge==='left'?h.x-b.minX:edge==='right'?b.maxX-h.x:edge==='bottom'?h.y-b.minY:b.maxY-h.y)}})}
 function resize(axis,v){
@@ -374,7 +422,7 @@ function renderEdgePlacement(div,i){
  for(const [id,target,axis] of [['cadPick1',first,'x'],['cadPick2',second,'y']])$(id).onclick=()=>{s.edgePick={target:target.id,index:i};setStatus('Clicca sul lato da cui misurare la distanza '+(axis==='x'?'orizzontale':'verticale')+'.')};
  $('cadPlaceApply').onclick=()=>{const error=$('cadPlaceError');try{const p={first:Number(first.value),second:Number(second.value),d1:$('cadDist1').valueAsNumber,d2:$('cadDist2').valueAsNumber,ref:ref.value,axis1:'x',axis2:'y'};if(!first.value||!second.value)throw Error('Scegli entrambi i bordi');const next=G().locateFromEdges(s.pts,s.bulges,h,p),holes=s.holes.map((v,j)=>j===i?next:v),valid=G().validate(sampled(),holes);if(!valid.ok)throw Error(valid.error);record();delete s.anchors[i];s.holes[i]={...next,edgePlacement:p};render()}catch(e){error.textContent=e.message;error.className='cad-note cad-place-error';setStatus(e.message,true)}};
 }
-function draw(){if(!s)return;const lockError=resolveEdgeLocks();const svg=$('cadCanvas'),el=$('cadStats'),d=dimensions(),outline=sampled(),validation=G().validate(outline,s.holes),p=s.pts.map(xy),str=outline.map(xy).map(q=>q.join(',')).join(' ');let svgText=`<defs><pattern id="cadGridPattern" width="${Math.max(1,s.grid*s.scale)}" height="${Math.max(1,s.grid*s.scale)}" patternUnits="userSpaceOnUse"><path d="M ${s.grid*s.scale} 0 L 0 0 0 ${s.grid*s.scale}" fill="none" stroke="#c5d5de" stroke-width=".65"/></pattern></defs><rect width="1000" height="640" fill="#f2f6f8"/>`;
+function draw(){if(!s)return;anchorOrigin();const lockError=resolveEdgeLocks();const svg=$('cadCanvas'),el=$('cadStats'),d=dimensions(),outline=sampled(),validation=G().validate(outline,s.holes),p=s.pts.map(xy),str=outline.map(xy).map(q=>q.join(',')).join(' ');let svgText=`<defs><pattern id="cadGridPattern" width="${Math.max(1,s.grid*s.scale)}" height="${Math.max(1,s.grid*s.scale)}" patternUnits="userSpaceOnUse"><path d="M ${s.grid*s.scale} 0 L 0 0 0 ${s.grid*s.scale}" fill="none" stroke="#c5d5de" stroke-width=".65"/></pattern></defs><rect width="1000" height="640" fill="#f2f6f8"/>`;
  if(s.gridOn&&s.grid*s.scale>=5)svgText+=`<rect x="0" y="0" width="1000" height="640" fill="url(#cadGridPattern)"/>`;
  svgText+=`<line x1="0" y1="${xy([0,0])[1]}" x2="1000" y2="${xy([0,0])[1]}" stroke="#b0bec7"/><line x1="${xy([0,0])[0]}" y1="0" x2="${xy([0,0])[0]}" y2="640" stroke="#b0bec7"/>`;
  svgText+=`<polygon points="${str}" fill="${validation.ok?'#6dbdce3d':'#f4aaaa60'}" stroke="${validation.ok?'#167c98':'#c94a45'}" stroke-width="2.5" data-fill="1"/>`;
@@ -402,7 +450,7 @@ function draw(){if(!s)return;const lockError=resolveEdgeLocks();const svg=$('cad
  if(s.pending.length){let pp=s.pending.map(xy);svgText+=`<polyline points="${pp.map(q=>q.join(',')).join(' ')}" stroke="#e59a3a" stroke-width="2" stroke-dasharray="6 4" fill="none"/>`;for(const q of pp)svgText+=`<circle cx="${q[0]}" cy="${q[1]}" r="5" fill="#e59a3a"/>`}
  if(!s.showContour)svgText=svgText.replace(/fill="#[a-fA-F0-9]+" stroke="([^"]+)" stroke-width="2.5" data-fill="1"/,'fill="none" stroke="$1" stroke-width="2.5" data-fill="1"');svg.innerHTML=svgText;let ok=validation.ok&&!lockError;setStatus(lockError|| (ok?`Geometria valida · Area netta ${(validation.areaMm2/1e6).toFixed(4)} m² · ${d.w.toFixed(1)} × ${d.h.toFixed(1)} mm`:`Geometria da correggere: ${validation.error}`),!ok);if(el)el.innerHTML=`<div class="cad-data"><span>Vertici</span><b>${s.pts.length}</b><span>Fori / asole</span><b>${s.holes.length}</b><span>Contorni taglio tecnici</span><b>${(s.cutouts||[]).length}</b><span>Area netta</span><b>${ok?(validation.areaMm2/1e6).toFixed(4)+' m²':'—'}</b></div>`;
  $('cadSubtitle').textContent=s.name+' · Unità mm';$('cadHint').textContent=(s.snapMessage?'Snap: '+s.snapMessage+' · ':'')+({select:'Trascina vertici, fori o la sagoma. Doppio clic su un lato per aggiungere un vertice.',poly:'Clicca i vertici in sequenza. Premi Invio o fai doppio clic per chiudere.',vertex:'Clicca un lato per inserirvi un vertice.',hole:'Clicca nel disegno per posizionare un foro Ø24 mm, modificabile a destra.',slot:'Clicca il primo e il secondo punto dell’asse dell’asola.',measure:'Clicca un lato per modificarne la lunghezza.',pan:'Trascina per spostare la vista.'})[s.tool];
- $('cadFitPanel').hidden=!s.fittingId;
+ $('cadFitPanel').hidden=!s.fittingId;if($('cadFitPanel').parentElement.classList.contains('cad-tool-with-help'))$('cadFitPanel').parentElement.hidden=!s.fittingId;
  if(snapshot()!==s.initialSnapshot)$('cadSaveState').textContent='Modifiche da salvare';else window.VS.saveState();
  $('cadTools').querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===s.tool));$('cadUndo').disabled=!s.undo.length;$('cadRedo').disabled=!s.redo.length;$('cadApply').disabled=!ok;
  $('cadDimensions').innerHTML=`<div class="cad-two"><label>Larghezza (mm)<input id="cadWidth" type="number" min="1" step="0.001" value="${round(d.w)}"></label><label>Altezza (mm)<input id="cadHeight" type="number" min="1" step="0.001" value="${round(d.h)}"></label></div>`;
@@ -421,5 +469,6 @@ const style=document.createElement('style');style.textContent=`
 .cad-grid-controls{display:flex;align-items:center;gap:12px;padding:5px 10px;background:#f1f6f8;border:1px solid #d9e5e9;border-radius:10px;white-space:nowrap}.cad-grid-controls label{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:#315767;margin:0}.cad-grid-step select{min-width:64px;padding:7px 5px;border-radius:7px;background:white}.cad-grid-controls .cad-toggle{cursor:pointer;gap:6px}.cad-grid-controls input[type="checkbox"]{width:16px;height:16px;margin:0;flex-shrink:0}@media(max-width:690px){.cad-grid-controls{gap:7px;padding:4px 7px}.cad-grid-step span{display:none}}
 .cad-placement{border-top:1px solid #dce6ea;margin-top:12px;padding-top:12px}.cad-placement h4{margin:0 0 8px;font-size:13px}.cad-place-mode{display:grid;grid-template-columns:1fr 1fr;gap:4px}.cad-place-mode button{font-size:12px;padding:8px 4px}.cad-placement [hidden],#cadXYFields[hidden]{display:none!important}.cad-offset{background:#f3f7f8;border:1px solid #dce6ea;border-radius:8px;padding:8px;margin:7px 0}.cad-offset strong,.cad-offset small{display:block}.cad-offset small{font-size:11px;color:#526b76;margin:3px 0 5px}.cad-edge-row{display:flex;gap:5px;align-items:center}.cad-edge-row select,.cad-placement select{width:100%;min-width:0;padding:7px;border:1px solid #cddde2;border-radius:6px;background:#fff;color:#173b4a;font-size:12px}.cad-edge-row button{flex:none;padding:6px 10px}.cad-mm{display:flex;align-items:center;gap:7px}.cad-mm input{font-size:16px;font-weight:650}.cad-mm span{font-size:12px;color:#526b76}.cad-position-apply{width:100%;margin-top:5px}.cad-place-error{color:#a2352b}.cad-offset-x{border-left:3px solid #2563eb}.cad-offset-x strong{color:#2563eb}.cad-offset-y{border-left:3px solid #b45309}.cad-offset-y strong{color:#b45309}.cad-placement .cad-note{margin:6px 0;font-size:11px} 
 .cad-pattern-panel{background:white;border:1px solid #b6d2d7;border-radius:12px;padding:12px;box-shadow:0 3px 12px #16384612}.cad-pattern-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.cad-pattern-head small{display:block;color:#526b76;font-size:11px;margin-top:3px}.cad-pattern-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-bottom:12px}.cad-pattern-modes button{font-size:11px;padding:8px 3px}.cad-pattern-panel label{display:block;font-size:12px;margin:8px 0;color:#526b76}.cad-pattern-panel input:not([type=checkbox]),.cad-pattern-panel select{width:100%;padding:8px;border:1px solid #cddde2;border-radius:6px;margin-top:4px}.cad-pattern-panel .cad-two>*{min-width:0}.cad-pattern-ok,.cad-pattern-panel .cad-place-error{font-size:12px;padding:9px;margin:8px 0;background:#eef6f4;border-radius:6px}.cad-pattern-panel .cad-place-error{background:#ffebe8}.cad-pattern-panel .cad-layer{display:flex;align-items:center;gap:6px}
+.cad-tool-with-help{display:inline-flex;align-items:center;gap:3px;flex-shrink:0}.cad-tool-with-help[hidden],.cad-help-tooltip[hidden]{display:none!important}.cad-shell .cad-help-info{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0!important;border:1px solid #9db6c0;border-radius:50%;font:700 11px system-ui;color:#416575;background:#fff;cursor:help;flex:none}.cad-shell .cad-help-info:hover,.cad-shell .cad-help-info:focus-visible{color:white;background:#116c72;border-color:#116c72}.cad-help-tooltip{position:fixed;z-index:100002;max-width:min(300px,calc(100vw - 16px));background:#173440;color:#fff;padding:10px 12px;border-radius:8px;font:12px/1.5 system-ui;box-shadow:0 4px 16px #17344033;pointer-events:none}.cad-grid-controls{gap:6px}
 `;document.head.appendChild(style);
 })();
