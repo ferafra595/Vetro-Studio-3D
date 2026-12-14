@@ -165,16 +165,25 @@ function edgeFrame(points,bulges,index){
  const sign=Math.sign(area),t=[dx/length,dy/length],n=[-t[1]*sign,t[0]*sign];return {a,b,t,n,length};
 }
 function edgeSupport(h,n){const r=Number(h.r)||0;if(h.type!=='slot')return r;const angle=(h.angle||0)*Math.PI/180;return r+Math.max(0,(h.length||0)-2*r)/2*Math.abs(n[0]*Math.cos(angle)+n[1]*Math.sin(angle))}
-function edgeDistance(points,bulges,index,h,ref='center'){const f=edgeFrame(points,bulges,index);return (h.x-f.a[0])*f.n[0]+(h.y-f.a[1])*f.n[1]-(ref==='outer'?edgeSupport(h,f.n):0)}
+function edgeAxisFactor(f,axis){if(axis==null)return 1;if(!['x','y'].includes(axis))throw Error('Direzione non valida');const factor=Math.abs(f.n[axis==='x'?0:1]);if(factor<1e-6)throw Error('Il lato è parallelo alla direzione della quota');return factor}
+function edgeDistance(points,bulges,index,h,ref='center',axis=null){const f=edgeFrame(points,bulges,index);return ((h.x-f.a[0])*f.n[0]+(h.y-f.a[1])*f.n[1]-(ref==='outer'?edgeSupport(h,f.n):0))/edgeAxisFactor(f,axis)}
+function edgeDimension(points,bulges,index,h,axis=null,ref='center'){
+ const f=edgeFrame(points,bulges,index),distance=edgeDistance(points,bulges,index,h,'center',axis);
+ const direction=axis==='x'?[Math.sign(f.n[0]),0]:axis==='y'?[0,Math.sign(f.n[1])]:f.n;
+ const start=[h.x-direction[0]*distance,h.y-direction[1]*distance];
+ const offset=ref==='outer'?edgeSupport(h,f.n)/edgeAxisFactor(f,axis):0;
+ return {start,end:[h.x-direction[0]*offset,h.y-direction[1]*offset]};
+}
 function locateFromEdges(points,bulges,h,placement){
- const {first,second,d1,d2,ref}=placement;
+ const {first,second,d1,d2,ref,axis1=null,axis2=null}=placement;
+ if((axis1!==null||axis2!==null)&&(!['x','y'].includes(axis1)||!['x','y'].includes(axis2)||axis1===axis2))throw Error('Servono una quota orizzontale e una verticale');
  if(!Number.isFinite(d1)||!Number.isFinite(d2)||d1<0||d2<0)throw Error('Inserisci due distanze positive o nulle');
  const a=edgeFrame(points,bulges,first),b=edgeFrame(points,bulges,second),det=a.n[0]*b.n[1]-a.n[1]*b.n[0];
  if(Math.abs(det)<1e-6)throw Error('Scegli due lati non paralleli');
- const v=a.n[0]*a.a[0]+a.n[1]*a.a[1]+d1+(ref==='outer'?edgeSupport(h,a.n):0),w=b.n[0]*b.a[0]+b.n[1]*b.a[1]+d2+(ref==='outer'?edgeSupport(h,b.n):0);
+ const v=a.n[0]*a.a[0]+a.n[1]*a.a[1]+d1*edgeAxisFactor(a,axis1)+(ref==='outer'?edgeSupport(h,a.n):0),w=b.n[0]*b.a[0]+b.n[1]*b.a[1]+d2*edgeAxisFactor(b,axis2)+(ref==='outer'?edgeSupport(h,b.n):0);
  const x=(v*b.n[1]-a.n[1]*w)/det,y=(a.n[0]*w-v*b.n[0])/det;
- for(const f of [a,b]){const projection=(x-f.a[0])*f.t[0]+(y-f.a[1])*f.t[1];if(projection<-1e-5||projection>f.length+1e-5)throw Error('La proiezione cade oltre il lato selezionato')}
+ for(const [f,index,axis] of [[a,first,axis1],[b,second,axis2]]){const start=edgeDimension(points,bulges,index,{...h,x,y},axis).start;const projection=(start[0]-f.a[0])*f.t[0]+(start[1]-f.a[1])*f.t[1];if(projection<-1e-5||projection>f.length+1e-5)throw Error('La proiezione cade oltre il lato selezionato')}
  return {...h,x:+x.toFixed(3),y:+y.toFixed(3)};
 }
-return Object.freeze({edgeFrame,edgeDistance,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
+return Object.freeze({edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });
