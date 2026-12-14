@@ -62,4 +62,15 @@ test('parametric staircase glazing uses actual reference slope and custom split'
  assert.ok(withPart.some(a=>a.id===part.id&&a.attachTo!==cp.id));
 
 
+ const bstart=code.indexOf('function runBalustradeCad('),bend=code.indexOf('function buildFasciaBalustrade(',bstart);
+ const balcony=vm.runInNewContext(code.slice(bstart,bend)+';runBalustradeCad',{window:{VSGeometry:G},push,panelVector,Math});
+ const bp=(width,bolts=2)=>({width,height:1100,bolts,diameter:18,inset:100,drop:60,material:'clear'});
+ const bc={width:3040,depth:980,height:1100,thickness:12,layout:'linear',fix:'borchie',handrail:false,runs:{front:{gap:10,panels:[bp(1000),bp(1200),bp(810)]}}};
+ const bo=balcony(bc),bg=bo.filter(o=>o.balustradeBinding);
+ assert.equal(bg.length,3);assert.equal(bo.filter(o=>o.stairBolt).length,6);
+ assert.ok(bg.every(p=>G.validate(p.shape,p.holes).ok));
+ assert.ok(Math.abs(bg[1].balustradeBinding.t0-bg[0].balustradeBinding.t1-10)<.001);
+ const corner={...bc,layout:'corner',fix:'profilo',runs:{front:{gap:14,panels:[bp(1506,0),bp(1506,0)]},side:{gap:14,panels:[bp(966,0)]}}};
+ const co=balcony(corner);assert.equal(co.filter(p=>p.balustradeBinding).length,3);assert.equal(co.find(p=>p.balustradeBinding?.key==='side').ry,90);
+ assert.throws(()=>balcony({...bc,runs:{front:{gap:10,panels:[bp(1000)]}}}),/larghezze/);
 });
