@@ -167,6 +167,28 @@ export async function inventory(db,t,path,method,x){
  await db.batch([q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'consumo',?,?,?)",key,t,s.id,j.id,x.qty,unit,'Consumo effettivo da commessa'),...(cost>0?[q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",key,t,j.id,s.name+' × '+x.qty,cost)]:[])]);
  return res({ok:true,cost_cents:cost});
  }
+ const quick=path.match(/^stock\/quick\/([\w-]+)$/);
+ if(quick){
+ const s=await stock(quick[1]);if(!s)return bad('Articolo non trovato',404);
+ const balanceSql="SELECT COALESCE(SUM(CASE kind WHEN 'carico' THEN qty WHEN 'scarico' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END),0) on_hand,COALESCE(SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END),0) reserved FROM vs_stock_moves WHERE tenant_id=? AND stock_id=?";
+ const current=await q(balanceSql,t,s.id).first();
+ if(method==='GET')return res({item:{id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,location:s.location,width_mm:s.width_mm,height_mm:s.height_mm,thickness_mm:s.thickness_mm,...current}});
+ if(method==='POST'){
+ const key=text(x.request_id,80),action=x.action,reason=text(x.reason,500);
+ if(!key||!/^[\w-]+$/.test(key)||!['carico','scarico','inventario'].includes(action)||!Number.isSafeInteger(x.quantity)||x.quantity<0||x.quantity>1000000||!reason||!Number.isSafeInteger(x.expected_on_hand)||!Number.isSafeInteger(x.expected_reserved))return bad('Quantità, causale e giacenza di riferimento obbligatorie');
+ const label=(action==='inventario'?'Rettifica inventario: '+x.expected_on_hand+' → '+x.quantity+' pz · ': 'Movimento rapido · ')+reason;
+ const delta=action==='inventario'?x.quantity-x.expected_on_hand:action==='carico'?x.quantity:-x.quantity;
+ const kind=delta>0?'carico':'scarico',amount=Math.abs(delta);
+ const existing=await get('vs_stock_moves',key);
+ if(existing)return existing.stock_id===s.id&&existing.kind===kind&&existing.qty===amount&&existing.notes===label?res({ok:true,already:true}):bad('Identificativo già utilizzato',409);
+ if(current.on_hand!==x.expected_on_hand||current.reserved!==x.expected_reserved)return bad('Giacenza modificata da un altro operatore: aggiorna e ricontrolla',409);
+ if(action!=='inventario'&&!amount)return bad('Quantità maggiore di zero obbligatoria');
+ if(current.on_hand+delta<current.reserved)return bad('Quantità insufficiente: il materiale riservato deve essere preservato',409);
+ if(!amount)return res({ok:true,unchanged:true});
+ const result=await q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,kind,qty,unit_cost_cents,notes) SELECT ?,s.tenant_id,s.id,?,?,s.unit_cost_cents,? FROM vs_stock s CROSS JOIN ("+balanceSql+") b WHERE s.tenant_id=? AND s.id=? AND b.on_hand=? AND b.reserved=? AND b.on_hand+?>=b.reserved",key,kind,amount,label,t,s.id,t,s.id,x.expected_on_hand,x.expected_reserved,delta).run();
+ return result.meta.changes?res({ok:true}):bad('Giacenza modificata: aggiorna e ricontrolla',409);
+ }
+ }
  if(path==='stock/moves'&&method==='POST'){
   const s=await stock(x.stock_id),kind=x.kind,jid=x.job_id||null,key=text(x.request_id,80);
   if(!s||!qty(x.qty)||!key||!/^[\w-]+$/.test(key)||!['carico','scarico','riserva','rilascio','consumo'].includes(kind))return bad('Movimento non valido');
