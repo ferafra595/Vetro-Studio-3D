@@ -115,3 +115,32 @@ test('parametric staircase glazing uses actual reference slope and custom split'
  assert.throws(()=>door({...dc,panels:[dp(1000)]}),/corrispondono/);
 
 });
+
+test('CAD bridge preserves base geometry with mounted hardware and rejects invalid machining',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const code=fs.readFileSync('public/studio.js','utf8'),start=code.indexOf('commit(outline,holes,profile)'),end=code.indexOf('\n};',start);
+ assert.ok(start>=0&&end>start);
+ const shape=[[0,0],[1000,0],[1000,1000],[0,1000]];
+ const panel={id:'glass',kind:'glass',x:500,y:500,z:0,w:1000,h:1000,d:10,shape:structuredClone(shape),holes:[],doorBinding:{key:'front',index:0},cadProfile:{points:structuredClone(shape),bulges:[]}};
+ const part={id:'fitting',attachTo:'glass',technicalSpec:{holes:[{x:0,y:0,r:10}]},localX:200,localY:200};
+ const m={objects:[panel,part]},tech={x:200,y:200,r:10,technicalInstanceId:'fitting'};
+ let history=0;
+ const bridge=vm.runInNewContext('({'+code.slice(start,end)+'})',{window:{VSGeometry:G},model:()=>m,U:{selected:'glass'},technicalGlassShape:()=>({outline:shape}),technicalHoles:()=>[tech],technicalPatternValid:()=>null,structuredClone,Math,mm:n=>n,remember:()=>history++,refresh:()=>{},linkedAccessoryPosition:()=>{}});
+ assert.equal(bridge.commit(shape,[tech,{x:400,y:400,r:8}],null).ok,true);
+ assert.equal(panel.holes.length,1);assert.equal(panel.holes[0].x,400);
+ assert.deepEqual(panel.shape,shape);assert.ok(panel.cadProfile);assert.equal(part.localX,200);
+ const saved=JSON.stringify(m);
+ assert.equal(bridge.commit(shape,[{x:200,y:200,r:8}],null).ok,false);
+ assert.equal(bridge.commit([[0,0],[900,0],[900,1000],[0,1000]],[],null).ok,false);
+ assert.equal(JSON.stringify(m),saved);assert.equal(history,1);
+ const reopened=JSON.parse(saved);assert.equal(reopened.objects[0].doorBinding.key,'front');assert.equal(reopened.objects[1].attachTo,'glass');
+});
+test('edge lock recalculation retains the live source reference',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const code=fs.readFileSync('public/cad2d.js','utf8'),start=code.indexOf('function resolveEdgeLocks('),end=code.indexOf('function edgeLabel(',start);
+ assert.ok(start>=0&&end>start);
+ const source={x:100,y:100,r:8,edgePlacement:{first:3,second:0,d1:150,d2:120,ref:'center',axis1:'x',axis2:'y'}};
+ const s={pts:[[0,0],[1000,0],[1000,1000],[0,1000]],bulges:[],holes:[source]};
+ const resolve=vm.runInNewContext(code.slice(start,end)+';resolveEdgeLocks',{G:()=>G,s});
+ assert.equal(resolve(),'');assert.equal(s.holes[0],source);assert.equal(source.x,150);assert.equal(source.y,120);
+});
