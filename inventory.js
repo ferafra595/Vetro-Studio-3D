@@ -29,7 +29,7 @@ function materialNeeds(snapshot){
  if(m?.type==='glass_quote'){
  for(const [i,o] of (m.quoteData?.items||[]).entries()){
  const n=Number(o.qty),w=Number(o.width),h=Number(o.height),d=Number(o.thickness);
- if(o.system==='materiale'){add('quote-'+i,[o.description,o.notes].filter(Boolean).join(' · '),['lastra','consumabile','ferramenta'].includes(o.stockKind)?o.stockKind:'ferramenta',n,{code:text(o.materialCode,60),stockId:text(o.stockId,80),w:Number(o.stockWidth)||0,h:Number(o.stockHeight)||0,d:Number(o.stockThickness)||0});continue;}
+ if(o.system==='materiale'){add('quote-'+i,[o.description,o.notes].filter(Boolean).join(' · '),['lastra','consumabile','ferramenta'].includes(o.stockKind)?o.stockKind:'ferramenta',n,{code:text(o.materialCode,80),stockId:text(o.stockId,80),w:Number(o.stockWidth)||0,h:Number(o.stockHeight)||0,d:Number(o.stockThickness)||0});continue;}
  if(![w,h,d].every(v=>Number.isFinite(v)&&v>0))continue;
  // Complex configurations are commercial assemblies, not a confirmed cutting list.
  const simple=o.system==='lastra'&&Number(o.panels||1)===1;
@@ -40,7 +40,7 @@ function materialNeeds(snapshot){
  if(['glass','mirror'].includes(o.kind)){
  const w=Number(o.w),h=Number(o.h),d=Number(o.d);if(![w,h,d].every(v=>Number.isFinite(v)&&v>0))continue;
  add('obj-'+i,(o.name||'Lastra')+' · '+w+' × '+h+' × '+d+' mm','lastra',1,{w,h,d,material:o.kind==='mirror'?'specchio':o.finish||'',review:!!o.curve});
- }else if(['accessory','profile'].includes(o.kind))add('obj-'+i,o.name||'Ferramenta','ferramenta',1,{code:text(o.technicalCode,60),review:o.kind==='profile'});
+ }else if(['accessory','profile'].includes(o.kind))add('obj-'+i,o.name||'Ferramenta','ferramenta',1,{code:text(o.technicalCode,80),review:o.kind==='profile'});
  }
  return needs;
 }
