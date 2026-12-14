@@ -26,6 +26,37 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.evaluate(()=>navigate('stock'));await page.locator('#iv_search').waitFor();await page.locator('#iv_search').fill('MAN-01');assert.match(await page.locator('#iv_result_count').innerText(),/1 di 2/);await page.getByRole('button',{name:'Azzera filtri'}).click();assert.match(await page.locator('#iv_result_count').innerText(),/2 di 2/);
  await page.locator('.iv-more-actions summary').click();assert.equal(await page.locator('.iv-more-actions').getAttribute('open'),'');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'horizontal page overflow at '+viewport.width);
- assert.deepEqual(errors,[]);await page.close();console.log('PASS management UI '+viewport.width+'px');
+ assert.deepEqual(errors,[]);console.log('PASS management UI '+viewport.width+'px');
+ // Real CAD DOM, synthetic storage, no remote Three.js dependency for the 2D workflow.
+ let saved=null;
+ await page.route('**/api/projects**',async route=>{
+  const req=route.request(),u=new URL(req.url());
+  if(req.method()==='POST'||req.method()==='PATCH'){const body=req.postDataJSON();saved={...body,id:'cad-test',revision:(saved?.revision||0)+1};return route.fulfill({json:{id:saved.id,revision:saved.revision}})}
+  return route.fulfill({json:u.pathname.endsWith('/cad-test')?{item:saved}:{items:saved?[saved]:[]}});
+ });
+ page.on('dialog',d=>d.accept());
+ for(const [method,apply,binding,flag] of [['openStairCad','stApply','stairBinding','stairCad'],['openBalustradeCad','bpApply','balustradeBinding','balustradeCad'],['openStorefrontCad','sfApply','storefrontBinding','storefrontCad'],['openShowerCad','shApply','showerBinding','showerCad'],['openDoorCad','dpApply','doorBinding','doorCad']]){
+  await page.evaluate(()=>{S.current={id:null,title:'CAD browser test',client_id:'',status:'bozza',model:{...newModel('libero'),objects:[],studio:{category:'libero',template:null,settings:{},initialized:true}},revision:0};navigate('cad')});
+  await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
+  await page.evaluate(method=>VS[method](),method);
+  await page.locator('#'+apply).waitFor();
+  assert.equal(await page.locator('#'+apply).isEnabled(),true,method+' initial configuration: '+await page.locator('#modal').innerText());
+  await page.locator('#'+apply).click();
+  await page.locator('#cadRoot').waitFor();
+  assert.ok(await page.evaluate(binding=>S.current.model.objects.some(o=>o[binding]),binding));
+  assert.match(await page.locator('#cadAssignModel').innerText(),/Parametri/);
+  await page.locator('#cadAssignModel').click();
+  await page.locator('#'+apply).waitFor();
+  assert.equal(await page.locator('#'+apply).isEnabled(),true);
+  await page.evaluate(()=>closeModal());
+  await page.evaluate(()=>saveCurrent());
+  assert.ok(saved?.model?.studio?.[flag],method+' persisted settings');
+  const before=JSON.stringify(saved.model.objects);
+  await page.evaluate(()=>VS.loadCadProject('cad-test'));
+  await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),before,method+' reload geometry');
+  console.log('PASS CAD wizard '+method+' '+viewport.width+'px');
+ }
+ assert.deepEqual(errors,[]);await page.close();
  }
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve))}})().catch(e=>{console.error(e);process.exitCode=1});
