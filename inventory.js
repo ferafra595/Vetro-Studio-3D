@@ -52,6 +52,8 @@ const qty=v=>Number.isSafeInteger(v)&&v>0&&v<=1000000;
 const money=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10000000?Math.round(v*100):null;
 const dim=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100000;
 const date=v=>!v||(/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
+function sheetFits(s,w,h,d,rotate=true){return ['lastra','rimanenza'].includes(s.kind)&&s.thickness_mm===d&&((s.width_mm>=w&&s.height_mm>=h)||(rotate&&s.width_mm>=h&&s.height_mm>=w))}
+function sheetRank(a,b){return Number(b.on_hand-b.reserved>0)-Number(a.on_hand-a.reserved>0)||Number(b.kind==='rimanenza')-Number(a.kind==='rimanenza')||a.width_mm*a.height_mm-b.width_mm*b.height_mm||String(a.sku).localeCompare(String(b.sku))}
 export async function inventory(db,t,path,method,x){
  await inventoryReady(db);
  if(method==='GET'&&['stock','stock/quote-catalogue'].includes(path))await syncTechnicalStock(db,t);
@@ -65,10 +67,10 @@ export async function inventory(db,t,path,method,x){
  const j=await job(mm[1]);if(!j)return bad('Commessa non trovata',404);
  const needs=materialNeeds(j.quote_snapshot),items=await rows(balances,t),requests=await rows('SELECT * FROM vs_material_requests WHERE tenant_id=? AND job_id=?',t,j.id);
  const reservations=await rows("SELECT stock_id,SUM(CASE kind WHEN 'riserva' THEN qty WHEN 'rilascio' THEN -qty WHEN 'consumo' THEN -qty ELSE 0 END) reserved,SUM(CASE kind WHEN 'consumo' THEN qty ELSE 0 END) consumed FROM vs_stock_moves WHERE tenant_id=? AND job_id=? GROUP BY stock_id",t,j.id);
- const compatible=(n,s)=>n.kind==='lastra'?['lastra','rimanenza'].includes(s.kind)&&s.thickness_mm===n.d&&((s.width_mm>=n.w&&s.height_mm>=n.h)||(s.width_mm>=n.h&&s.height_mm>=n.w)):n.kind===s.kind;
+ const compatible=(n,s)=>n.kind==='lastra'?sheetFits(s,n.w,n.h,n.d):n.kind===s.kind;
  const norm=v=>String(v||'').trim().toLowerCase();
  const tracked=await rows("SELECT id,stock_id,qty FROM vs_stock_moves WHERE tenant_id=? AND job_id=? AND kind='riserva' AND id LIKE 'mat-%'",t,j.id);
- const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s)),match=!n.review?(candidates.find(s=>n.stockId&&s.id===n.stockId)||((n.kind!=='lastra'||n.stockId)&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,available:s.on_hand-s.reserved})),suggested:match?.id||null,reservation:tracked.find(v=>v.id==='mat-'+j.id+'-'+n.key)||null,request:requests.find(r=>r.source_key===n.key)||null}});
+ const suggested=needs.map(n=>{const candidates=items.filter(s=>compatible(n,s));if(n.kind==='lastra')candidates.sort(sheetRank);const match=!n.review?(candidates.find(s=>n.stockId&&s.id===n.stockId)||((n.kind!=='lastra'||n.stockId)&&n.code?candidates.find(s=>norm(s.sku)===norm(n.code)):null)):null;return {...n,candidates:candidates.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,w:s.width_mm,h:s.height_mm,d:s.thickness_mm,location:s.location,unit_cost_cents:s.unit_cost_cents,available:s.on_hand-s.reserved})),suggested:match?.id||null,reservation:tracked.find(v=>v.id==='mat-'+j.id+'-'+n.key)||null,request:requests.find(r=>r.source_key===n.key)||null}});
  if(method==='GET')return res({items:suggested,reservations,stock:items.map(s=>({id:s.id,sku:s.sku,name:s.name,unit_cost_cents:s.unit_cost_cents,available:s.on_hand-s.reserved})),closed:['completata','annullata'].includes(j.status)});
  if(method==='POST'){
  if(['completata','annullata'].includes(j.status))return bad('Commessa chiusa',409);
@@ -120,6 +122,12 @@ export async function inventory(db,t,path,method,x){
  if(x.supplier_id===null){await q('DELETE FROM vs_stock_suppliers WHERE tenant_id=? AND stock_id=?',t,s.id).run();return res({ok:true})}
  const f=await get('vs_suppliers',x.supplier_id),cost=money(x.unit_cost);if(!f||!f.active||cost===null)return bad('Fornitore attivo e costo validi obbligatori');
  await q("INSERT INTO vs_stock_suppliers(tenant_id,stock_id,supplier_id,supplier_code,unit_cost_cents) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,stock_id) DO UPDATE SET supplier_id=excluded.supplier_id,supplier_code=excluded.supplier_code,unit_cost_cents=excluded.unit_cost_cents",t,s.id,f.id,text(x.supplier_code,100),cost).run();return res({ok:true});
+ }
+ if(path==='stock/sheet-search'&&method==='POST'){
+ const w=x.width_mm,h=x.height_mm,d=x.thickness_mm,rotate=x.rotate!==false,material=text(x.material,200).toLowerCase();
+ if(![w,h,d].every(v=>dim(v)&&v>0))return bad('Misure e spessore obbligatori');
+ const items=(await rows(balances,t)).filter(s=>sheetFits(s,w,h,d,rotate)&&s.on_hand-s.reserved>0&&(!material||String(s.material).toLowerCase().includes(material))).sort(sheetRank);
+ return res({items:items.map(s=>({id:s.id,sku:s.sku,name:s.name,kind:s.kind,material:s.material,location:s.location,width_mm:s.width_mm,height_mm:s.height_mm,thickness_mm:s.thickness_mm,available:s.on_hand-s.reserved,unit_cost_cents:s.unit_cost_cents,rotation_required:!(s.width_mm>=w&&s.height_mm>=h),unused_area_mm2:s.width_mm*s.height_mm-w*h,utilization:Math.round(w*h/(s.width_mm*s.height_mm)*1000)/10}))});
  }
  if(path==='stock/reorder'&&method==='POST'){
  const s=await stock(x.stock_id),key=text(x.request_id,80);
