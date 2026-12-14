@@ -1,0 +1,27 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+test('hole patterns preserve geometry, spacing and original metadata',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const p=[[0,0],[1200,0],[1200,1000],[0,1000]],h={x:200,y:300,r:15,edgePlacement:{first:3,second:0}};
+ const copy=cfg=>G.duplicateHoles(p,[],h,cfg);
+ assert.deepEqual(copy({mode:'single',direction:'left',step:100}).map(h=>[h.x,h.y]),[[100,300]]);
+ assert.deepEqual(copy({mode:'series',direction:'up',step:200,count:4}).map(h=>[h.x,h.y]),[[200,500],[200,700],[200,900]]);
+ const grid=copy({mode:'grid',count:3,rows:2,step:150,vertical:100,gridX:'right',gridY:'down'});
+ assert.deepEqual(grid.map(h=>[h.x,h.y]),[[350,300],[500,300],[200,200],[350,200],[500,200]]);
+ assert.ok(G.validate(p,[h,...grid]).ok);
+ assert.deepEqual(copy({mode:'offset',dx:-100,dy:50}).map(h=>[h.x,h.y]),[[100,350]]);
+ assert.deepEqual(copy({mode:'mirror',mirrorAxis:'vertical'}).map(h=>[h.x,h.y]),[[1000,300]]);
+ assert.ok(copy({mode:'single',step:100})[0].edgePlacement===undefined);assert.ok(h.edgePlacement);
+ assert.equal(G.validate(p,[h,...copy({mode:'single',step:10})]).ok,false);
+ assert.equal(G.validate(p,[h,...copy({mode:'single',step:2000})]).ok,false);
+ assert.throws(()=>copy({mode:'series',count:2.5,step:100}));
+ const slot={x:200,y:300,r:10,type:'slot',length:80,angle:35};const mirrored=G.duplicateHoles(p,[],slot,{mode:'mirror'})[0];assert.equal(mirrored.angle,145);assert.equal(mirrored.length,80);
+ const slope=[[0,0],[1200,600],[1200,1200],[0,1200]],source={x:100,y:200,r:15};
+ const parallel=G.duplicateHoles(slope,[],source,{mode:'parallel',edge:0,metric:'horizontal',step:200,count:4});
+ assert.deepEqual(parallel.map(h=>[h.x,h.y]),[[300,300],[500,400],[700,500]]);
+ assert.ok(G.validate(slope,[source,...parallel]).ok);
+ const along=G.duplicateHoles(slope,[],source,{mode:'parallel',edge:0,metric:'edge',step:200,count:2})[0];
+ assert.ok(Math.abs(Math.hypot(along.x-source.x,along.y-source.y)-200)<.002);
+ const linked={...h,patternId:'series-1',patternIndex:0,pattern:{mode:'series',count:2,step:200,diameter:30}};
+ const norm=G.normalize(p,[linked,...copy({mode:'single',step:200})]);assert.deepEqual(norm.holes[0].pattern,linked.pattern);
+});
