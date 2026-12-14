@@ -179,3 +179,21 @@ test('mixed accepted quote: simple sheets appear in production and accessories i
  const approved=await call('/api/business/production/'+j.id+'/approve','POST',{revision:j.revision,project_id:j.project_id,panels:j.panels.map(p=>({id:p.id,operations:p.operations}))});assert.equal(approved.status,200,JSON.stringify(approved.data));
  const needs=await call('/api/business/stock/materials/'+j.id);assert.equal(needs.status,200);assert.equal(needs.data.items.find(n=>n.code==='MAN-01').quantity,3);
  }finally{db.sqlite.close()}});
+
+test('warehouse quick movements: count correction, retry and reserved stock protection',async()=>{const {db,call}=await fixture();try{
+ const s=await call('/api/business/stock','POST',{sku:'QR-TEST',name:'Maniglia test',kind:'ferramenta',unit_cost:5});assert.equal(s.status,200,JSON.stringify(s.data));
+ const path='/api/business/stock/quick/'+s.data.id;
+ const read=await call(path);assert.equal(read.status,200,JSON.stringify(read.data));assert.equal(read.data.item.on_hand,0);
+ const load={action:'carico',quantity:10,reason:'Carico test',request_id:'qr-load-1',expected_on_hand:0,expected_reserved:0};
+ assert.equal((await call(path,'POST',load)).status,200);
+ assert.equal((await call(path,'POST',load)).status,200);
+ assert.equal((await call(path)).data.item.on_hand,10);
+ assert.equal((await call(path,'POST',{...load,request_id:'qr-load-2'})).status,409);
+ const job=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(job.status,200);
+ const reserve=await call('/api/business/stock/moves','POST',{stock_id:s.data.id,kind:'riserva',qty:4,job_id:job.data.id,request_id:'qr-reserve-1'});assert.equal(reserve.status,200,JSON.stringify(reserve.data));
+ const count={action:'inventario',quantity:7,reason:'Conteggio inventario',request_id:'qr-count-1',expected_on_hand:10,expected_reserved:4};
+ assert.equal((await call(path,'POST',{...count,quantity:3})).status,409);
+ assert.equal((await call(path,'POST',count)).status,200);
+ const after=await call(path);assert.equal(after.data.item.on_hand,7);assert.equal(after.data.item.reserved,4);
+ assert.equal((await call(path,'GET',undefined,'session-b')).status,404);
+ }finally{db.sqlite.close()}});
