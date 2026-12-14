@@ -39,6 +39,8 @@ jobs:
           node --check public/dwg-export.js
           node --check public/dwg-export-worker.js
           node --check public/cut-planner.js
+      - name: Verifica posizionamento dai bordi
+        run: node --test tests/edge-placement.test.cjs
       - name: Test di sicurezza geometrica DWG
         run: node --test tests/dwg-import.test.cjs
       - name: Verifica la presenza delle librerie CAD locali
