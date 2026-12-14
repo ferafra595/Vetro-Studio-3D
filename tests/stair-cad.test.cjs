@@ -44,5 +44,22 @@ test('parametric staircase glazing uses actual reference slope and custom split'
  const revised={...custom,rise:180},fresh=run(revised);reconcile(fresh,revised,{stairCad:true,settings:custom},oldObjects);
  const kept=fresh.find(o=>o.id===oldPanel.id);assert.ok(kept.stairCustomized);assert.ok(kept.holes.some(h=>h.x===500&&h.y===500&&h.r===8));assert.equal(JSON.stringify(oldObjects),saved);
  assert.throws(()=>reconcile(run({...custom,layout:'L',cadGuards:{}}),{...custom,layout:'L'},{stairCad:true,settings:custom},oldObjects),/Cambio di struttura/);
+ const split={...custom,cadGuards:{[g.key]:{gap:10,panels:[spec(1700,2),spec(1700,2)]}}};
+ const changed=run(split);reconcile(changed,split,{stairCad:true,settings:custom},oldObjects);
+ const transferred=changed.filter(p=>p.stairBinding).flatMap(p=>p.holes).find(h=>!h.stairBoltId);
+ assert.ok(transferred&&Math.abs(transferred.x-500)<.001);
+ assert.equal(JSON.stringify(oldObjects),saved);
+ const complex=run(custom),cp=complex.find(p=>p.stairBinding);
+ const pattern={mode:'series',direction:'right',step:80,count:3,diameter:16};
+ const src={x:400,y:500,r:8,patternId:'series-test',patternIndex:0,pattern};
+ cp.holes.push(src,...G.duplicateHoles(cp.shape,[],src,pattern).map((h,i)=>({...h,patternId:'series-test',patternIndex:i+1})));
+ cp.stairCustomized=true;
+ const dest=run(split);reconcile(dest,split,{stairCad:true,settings:custom},complex);
+ const members=dest.filter(p=>p.stairBinding).flatMap(p=>p.holes).filter(h=>h.patternId==='series-test');
+ assert.equal(members.length,3);assert.ok(members.some(h=>h.patternIndex===0));
+ const part={id:'manual-accessory',attachTo:cp.id,kind:'accessory',name:'Accessorio libero',localX:650,localY:600,technicalSpec:{holes:[{x:0,y:0,r:5}],cutouts:[]}};
+ complex.push(part);const withPart=run(split);reconcile(withPart,split,{stairCad:true,settings:custom},complex);
+ assert.ok(withPart.some(a=>a.id===part.id&&a.attachTo!==cp.id));
+
 
 });
