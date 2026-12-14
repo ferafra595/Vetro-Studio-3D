@@ -872,7 +872,7 @@ function openCad(id=$id('vsCadPanel')?.value,fittingId=null){
 function assemblyTransform(id,values){
  const panel=glassPanels().find(p=>p.id===id);
  if(!panel)return {ok:false,error:'Lastra non trovata'};
- if(panel.stairBinding||panel.stairAuto||panel.balustradeBinding||panel.storefrontBinding||panel.showerBinding||panel.doorBinding)return {ok:false,error:'Lastra vincolata alla scala: modifica la suddivisione nel CAD guidato'};
+ if(panel.stairBinding||panel.stairAuto||panel.balustradeBinding||panel.storefrontBinding||panel.showerBinding||panel.doorBinding)return {ok:false,error:'Lastra vincolata al modello: modifica la suddivisione nel CAD guidato'};
  if(panel.curve||panel.foldRoot||panel.foldPartner||panel.openingType==='fold'||panel.openingType==='curve')return {ok:false,error:'Lastra curva o pieghevole: usa le impostazioni del modello'};
  const keys=['x','y','z','rx','ry','rz'];
  if(keys.some(k=>!Number.isFinite(values[k])))return {ok:false,error:'Inserisci coordinate e angoli numerici'};
@@ -3389,7 +3389,7 @@ function resizeTechnicalAnchors(panel){
 }
 function edit(id,key,val){
  const o=model().objects.find(o=>o.id===id);if(!o)return;
- if((o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Lastra vincolata: modifica misure e posizione dal CAD scala guidato');
+ if((o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Lastra vincolata: modifica misure e posizione dal CAD guidato del modello');
  if(isFixedEnvironment(o)){if(key!=='environmentColor'||!/^#[0-9a-f]{6}$/i.test(String(val)))return toast('Elemento fisso: puoi modificare solo il colore');remember();o.environmentColor=val;refresh(true);return true;}
  if((o.curve||o.trayRadius)&&['w','h','d','x','y','z','rx','ry','rz'].includes(key))return toast('Modifica le misure partendo dal modello semicircolare');
  const textField=key==='name'||key==='metalFinish';
@@ -3426,8 +3426,8 @@ function edit(id,key,val){
  refresh(true);
  return true;
 }
-function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)return toast('Modifica il numero di lastre o borchie dal CAD scala guidato');if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
-function remove(){if(!U.selected)return;if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD scala guidato');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');remember();model().objects=model().objects.filter(o=>o.id!==U.selected&&o.attachTo!==U.selected);U.selected=null;refresh(true)}
+function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
+function remove(){if(!U.selected)return;if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');remember();model().objects=model().objects.filter(o=>o.id!==U.selected&&o.attachTo!==U.selected);U.selected=null;refresh(true)}
 function applyModernScene(){remember();for(const o of model().objects){if(o.kind==='wall')o.environmentColor='#b7b7b7';if(['floor','balcony'].includes(o.kind))o.environmentColor='#c3bcae';if(o.kind==='stair')o.environmentColor='#b88c64'}refresh(true)}
 function finish(f){let o=model().objects.find(o=>o.id===U.selected);if(!isFixedEnvironment(o))return toast('Seleziona un elemento ambientale');const color=architecturalFinishes.find(([key])=>key===f)?.[2];if(color)edit(o.id,'environmentColor',color)}
 function shapeEditor(){
@@ -3694,8 +3694,8 @@ function cadManagePanel(action,id,data={}){
  if(!['create','duplicate','rename','delete','properties'].includes(action))return fail('Operazione non valida');
  if(action!=='create'&&!source)return fail('Lastra non trovata');
  const children=source?model().objects.filter(a=>a.attachTo===source.id):[],linked=children.length>0;
- if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&['delete','duplicate'].includes(action))return fail('Modifica il numero di lastre dal CAD scala guidato');
- if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&action==='properties'&&Number(data.thickness)!==source.d)return fail('Spessore vincolato alla configurazione scala');
+ if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&['delete','duplicate'].includes(action))return fail('Modifica il numero di lastre dal CAD guidato del modello');
+ if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&action==='properties'&&Number(data.thickness)!==source.d)return fail('Spessore vincolato alla configurazione del modello');
  if(action==='delete'&&linked&&data.confirmLinked!==true)return fail('Conferma anche l’eliminazione degli accessori collegati');
  if(action==='properties'&&linked&&(Number(data.thickness)!==source.d||(data.material&&data.material!==cadMaterial(source))))return fail('Spessore e materiale protetti: verifica la compatibilità con gli accessori prima di modificarli');
  if(action==='properties'&&source.curve&&Number(data.thickness)!==source.d)return fail('Modifica lo spessore della lastra curva dal modello originale');
@@ -3742,15 +3742,30 @@ window.VSCADBridge={
  panels:()=>glassPanels().map(({id,name})=>({id,name})),
  selected(excluded=null){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return null;const shape=technicalGlassShape(o,[],excluded);return {...structuredClone(o),shape:shape.outline,holes:technicalHoles(o,excluded),cutouts:shape.voids,derivedTechnicalOutline:shape.edgeNotch,technicalProfile:shape.edgeNotch?technicalContourProfile(o,shape.outline):null}},
  commit(outline,holes,profile){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return {ok:false,error:'Nessuna lastra selezionata'};
- if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding){const expected=o.shape||[];if(expected.length!==outline.length||expected.some((p,i)=>Math.hypot(p[0]-outline[i][0],p[1]-outline[i][1])>.01))return {ok:false,error:'Sagoma vincolata alla scala: modifica le misure dal CAD guidato. Le forature restano modificabili.'};}
- if(model().objects.some(a=>a.attachTo===o.id&&a.technicalSpec))return {ok:false,error:'Per modificare il profilo base rimuovi prima gli accessori tecnici; gli scassi sono calcolati automaticamente.'};
- const manualHoles=(holes||[]).filter(h=>!h.technicalInstanceId);const r=window.VSGeometry.normalize(outline,manualHoles);if(!r.ok)return r;
+ const bound=!!(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding);
+ const mounted=model().objects.filter(a=>a.attachTo===o.id&&a.technicalSpec);
+ const manualHoles=(holes||[]).filter(h=>!h.technicalInstanceId);
+ const same=(a,b)=>a.length===b.length&&a.every((p,i)=>Math.hypot(p[0]-b[i][0],p[1]-b[i][1])<=.01);
+ let r;
+ if(mounted.length){
+  // CAD displays the derived contour, but the saved base must never absorb the cutouts.
+  const derived=technicalGlassShape(o);
+  if(!same(derived.outline,outline))return {ok:false,error:'Sagoma con ferramenta montata: modifica le forature o rimuovi gli accessori prima di cambiare il contorno.'};
+  const candidate={...o,holes:manualHoles};
+  const check=window.VSGeometry.validate(derived.outline,[...manualHoles,...technicalHoles(o).filter(h=>h.technicalInstanceId)]);
+  if(!check.ok)return check;
+  for(const part of mounted){const error=technicalPatternValid(candidate,part.technicalSpec,part.localX,part.localY,part.id);if(error)return {ok:false,error:part.name+' · '+error}}
+  r={ok:true,holes:structuredClone(manualHoles),points:o.shape||[[0,0],[o.w,0],[o.w,o.h],[0,o.h]],width:o.w,height:o.h,bounds:{minX:0,minY:0}};
+ }else{
+  if(bound&&!same(o.shape||[],outline))return {ok:false,error:'Sagoma vincolata al modello: modifica le misure dal CAD guidato. Le forature restano modificabili.'};
+  r=window.VSGeometry.normalize(outline,manualHoles);if(!r.ok)return r;
+ }
  const boltIds=r.holes.map(h=>h.stairBoltId).filter(Boolean);
  if(r.holes.some(h=>h.stairLibraryItem&&(!h.stairBoltId||!(o.holes||[]).some(v=>v.stairBoltId===h.stairBoltId&&v.stairLibraryItem===h.stairLibraryItem&&Math.abs(v.r-h.r)<.001))))return {ok:false,error:'Il diametro della borchia da libreria è vincolato alla scheda tecnica'};if(new Set(boltIds).size!==boltIds.length||r.holes.some(h=>h.stairBoltId&&(h.type==='slot'||!model().objects.some(a=>a.id===h.stairBoltId&&a.attachTo===o.id&&a.stairBolt))))return {ok:false,error:'Riferimento borchia non valido'};
  remember();const left=o.x-o.w/2,bottom=o.y-o.h/2;
  o.x=mm(left+r.bounds.minX+r.width/2);o.y=mm(bottom+r.bounds.minY+r.height/2);o.w=mm(r.width);o.h=mm(r.height);o.shape=r.points;o.holes=r.holes;for(const a of model().objects)if(a.attachTo===o.id&&a.technicalSpec){a.localX=mm(a.localX-r.bounds.minX);a.localY=mm(a.localY-r.bounds.minY);linkedAccessoryPosition(a);}
- if(profile&&Array.isArray(profile.points)){o.cadProfile={points:profile.points.map(v=>[v[0]-r.bounds.minX,v[1]-r.bounds.minY]),bulges:[...(profile.bulges||[])],constraints:{...(profile.constraints||{})}}}
- else delete o.cadProfile;
+ if(!mounted.length&&profile&&Array.isArray(profile.points)){o.cadProfile={points:profile.points.map(v=>[v[0]-r.bounds.minX,v[1]-r.bounds.minY]),bulges:[...(profile.bulges||[])],constraints:{...(profile.constraints||{})}}}
+ else if(!mounted.length)delete o.cadProfile;
  if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding){o.stairCustomized=true;model().objects=model().objects.filter(a=>!(a.attachTo===o.id&&a.stairBolt&&!boltIds.includes(a.id)));for(const h of o.holes){if(!h.stairBoltId)continue;const a=model().objects.find(a=>a.id===h.stairBoltId);const [x,y,z]=panelVector(o,h.x-o.w/2,h.y-o.h/2,o.d/2+.8);Object.assign(a,{x:mm(o.x+x),y:mm(o.y+y),z:mm(o.z+z)})}}
  refresh(true);return {ok:true};},
 };
