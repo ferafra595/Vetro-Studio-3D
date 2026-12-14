@@ -47,3 +47,17 @@ test('CRM weighted forecast excludes won and lost opportunities',()=>{const d=de
 test('CRM roles deny production and allow commercial staff',()=>{assert.equal(allowed('commerciale','/api/business/crm/deals','POST'),true);assert.equal(allowed('produzione','/api/business/crm/deals','GET'),false);assert.equal(allowed('magazzino','/api/business/crm/clients/x','GET'),false);});
 
 test('basic commercial lifecycle is enabled on Professional',()=>{const p=planPolicy('professional');assert.equal(planAllows(p,'/api/business/offers','POST'),true);assert.equal(planAllows(p,'/api/business/jobs','POST'),true);assert.equal(planAllows(p,'/api/business/jobs/x','PATCH'),true);assert.equal(planAllows(p,'/api/business/operations','POST'),false)});
+
+import {inspectBackup,technicalKey} from '../backup.js';
+test('backup inspection rejects malformed, empty and cross-tenant payloads',()=>{
+ const base={format:'vetrostudio-data',version:2,tenantId:'ta'};
+ for(const data of [null,[],{},true,'invalid',{clients:[{id:'a',tenant_id:'tb'}]},{users:[]}])assert.throws(()=>inspectBackup({...base,data},'ta'));
+ assert.throws(()=>inspectBackup({...base,data:{clients:[]}},'tb'));
+ const good=inspectBackup({...base,data:{clients:[{id:'a',tenant_id:'ta'}],projects:[{id:'p',tenant_id:'ta',client_id:'a'}]}},'ta');
+ assert.equal(good.valid,true);assert.ok(good.missingTables.includes('vs_stock'));
+ const orphan=inspectBackup({...base,data:{clients:[],projects:[{id:'p',tenant_id:'ta',client_id:'a'}]}},'ta');
+ assert.equal(orphan.valid,false);assert.equal(orphan.issues[0].target,'clients');
+ assert.equal(technicalKey('ta','a','dwg'),'technical/ta/a/dwg');
+ assert.throws(()=>technicalKey('ta','../tb','dwg'));
+ assert.throws(()=>technicalKey('ta','a','exe'));
+});
