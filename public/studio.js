@@ -3058,7 +3058,39 @@ window.VSTechBridge={mounted(ownerId){
    status:'approved',glass_min:0,glass_max:100,price:o.technicalUnitPrice,cut_spec:structuredClone(o.technicalSpec),mountEdge:o.mountEdge||'free'}
  }));
 },selected(){const o=model().objects.find(v=>v.id===U.selected&&['glass','mirror'].includes(v.kind));return o?structuredClone(o):null},validate:(item,x,y)=>{const {ok,error}=technicalPlacement(item,x,y);return {ok,error}},orient:orientTechnicalItem,validateBatch:placements=>{const {ok,error}=prepareTechnicalBatch(placements);return {ok,error}},placeBatch:placeTechnicalBatch,place:placeTechnicalAccessory};
+// Shared project objects: CAD never keeps an independent copy of a panel.
+function cadManagePanel(action,id,data={}){
+ const panels=glassPanels(),source=panels.find(p=>p.id===id);
+ const fail=error=>({ok:false,error});
+ if(!['create','duplicate','rename','delete','properties'].includes(action))return fail('Operazione non valida');
+ if(action!=='create'&&!source)return fail('Lastra non trovata');
+ const linked=source&&model().objects.some(a=>a.attachTo===source.id);
+ if(action==='delete'&&linked)return fail('Rimuovi prima gli accessori collegati alla lastra');
+ if(action==='duplicate'&&linked)return fail('Duplica prima la lastra senza accessori collegati, per non perdere lavorazioni tecniche');
+ if(action==='properties'&&linked)return fail('Modifica spessore e materiale dal 3D dopo la verifica degli accessori');
+ if(action==='create'||action==='properties'){
+  const d=Number(data.thickness),name=String(data.name||'').trim().slice(0,120);
+  if(!name||!Number.isFinite(d)||d<1||d>100)return fail('Nome e spessore valido (1–100 mm) obbligatori');
+  if(action==='create'&&(![data.width,data.height].every(v=>Number.isFinite(v)&&v>0&&v<=30000)))return fail('Misure non valide (massimo 30000 mm)');
+ }
+ if(action==='rename'&&!String(data.name||'').trim())return fail('Nome obbligatorio');
+ remember();
+ let result=source;
+ if(action==='create'){
+  const right=panels.length?Math.max(...panels.map(p=>N(p.x)+N(p.w)/2)):0;
+  result=object('glass',String(data.name).trim().slice(0,120),right+100+data.width/2,data.height/2,0,data.width,data.height,data.thickness);
+  model().objects.push(result);
+ }else if(action==='duplicate'){
+  result=structuredClone(source);result.id=uid();result.name=source.name+' (copia)';result.x=Math.max(...panels.map(p=>N(p.x)+N(p.w)/2))+100+N(result.w)/2;
+  model().objects.push(result);
+ }else if(action==='rename')source.name=String(data.name).trim().slice(0,120);
+ else if(action==='properties'){source.name=String(data.name).trim().slice(0,120);source.d=mm(data.thickness)}
+ else if(action==='delete'){model().objects=model().objects.filter(o=>o.id!==id);result=glassPanels()[0]||null;}
+ U.selected=result?.id||null;refresh(true);return {ok:true,id:U.selected};
+}
 window.VSCADBridge={
+ managePanel:cadManagePanel,
+ panelInfo:id=>{const p=glassPanels().find(v=>v.id===id);return p?{id:p.id,name:p.name,w:p.w,h:p.h,d:p.d,curve:!!p.curve}:null},
  fittings(panelId){return model().objects.filter(o=>o.attachTo===panelId&&o.technicalSpec).map(o=>({
   id:o.id,name:o.name,label:fittingLabel(o),x:o.localX,y:o.localY,edge:o.mountEdge,dimensions:fittingDimensions(o),
   points:(o.technicalSpec.cutouts||[]).flat()
