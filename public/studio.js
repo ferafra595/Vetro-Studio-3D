@@ -2453,6 +2453,39 @@ function curveTravel(panel,opening){
  }
  return limit;
 }
+// Conservative swept bounding-box test for upright parametric swing leaves.
+const swingLimits=new Map();
+function swingClearance(moving,blockers,pivot,side,maxAngle=Math.PI*.43){
+ const intersects=(a,b)=>['x','y','z'].every(k=>Math.min(a.max[k],b.max[k])-Math.max(a.min[k],b.min[k])>.5);
+ const rotated=(box,angle)=>{
+  const cs=Math.cos(angle),sn=Math.sin(angle),xs=[],zs=[];
+  for(const x of [box.min.x,box.max.x])for(const z of [box.min.z,box.max.z]){
+   const dx=x-pivot.x,dz=z-pivot.z;xs.push(pivot.x+dx*cs+dz*sn);zs.push(pivot.z-dx*sn+dz*cs);
+  }
+  return {min:{x:Math.min(...xs),y:box.min.y,z:Math.min(...zs)},max:{x:Math.max(...xs),y:box.max.y,z:Math.max(...zs)}};
+ };
+ // Existing contacts are reported separately; they cannot establish a safe sweep.
+ if(moving.some(a=>blockers.some(b=>intersects(a,b))))return {angle:0,initial:true};
+ const radius=Math.max(1,...moving.flatMap(b=>[b.min,b.max].map(p=>Math.hypot(p.x-pivot.x,p.z-pivot.z))));
+ const steps=Math.max(80,Math.min(2000,Math.ceil(radius*maxAngle/2)));
+ const collides=t=>moving.some(a=>blockers.some(b=>intersects(rotated(a,side*t),b)));
+ let last=0;
+ for(let i=1;i<=steps;i++){const t=maxAngle*i/steps;if(collides(t)){let lo=last,hi=t;for(let j=0;j<12;j++){const mid=(lo+hi)/2;if(collides(mid))hi=mid;else lo=mid}return {angle:Math.max(0,lo-2/radius),initial:false}}last=t}
+ return {angle:maxAngle,initial:false};
+}
+function updateSwingLimits(){
+ swingLimits.clear();const Three=T(),objects=model().objects;
+ for(const panel of glassPanels()){
+  const opening=doorOpening(panel);
+  if(opening?.type!=='swing'||!(panel.doorBinding||panel.showerBinding||panel.storefrontBinding)||Math.abs(N(panel.rx))>.01||Math.abs(N(panel.rz))>.01)continue;
+  const frame=new Three.Matrix4(),parts=doorParts(panel);
+  const pivot=calibratedDoorPivot(panel,parts,hingePlates.has(panel.id)?doorHingePivot(panel,opening.side):new Three.Vector3(panel.x,panel.y,panel.z).add(new Three.Vector3(...panelVector(panel,opening.side*panel.w/2,0,0))));
+  // Hinges have stationary mating surfaces; do not treat their entire mesh as a moving obstacle.
+  const moving=parts.filter(o=>o.accessoryType!=='cerniera').flatMap(o=>doorBounds(o,frame));
+  const blockers=objects.filter(o=>!parts.includes(o)&&['wall','glass','mirror','profile','accessory'].includes(o.kind)).flatMap(o=>doorBounds(o,frame));
+  if(moving.length)swingLimits.set(panel.id,swingClearance(moving,blockers,pivot,opening.side));
+ }
+}
 function updateSlideLimits(){
  slideLimits.clear();
  const Three=T(),objects=model().objects;
@@ -2538,7 +2571,7 @@ function drawScene(){
     addDoorHinges(panel,opening.side,group);
   }
  }
- updateSlideLimits();
+ updateSlideLimits();updateSwingLimits();
  highlight();
 }
 function doorOpening(panel){
@@ -2560,6 +2593,7 @@ function toggleDoor(id){
  if(!panel||!doorOpening(panel))return;
  id=panel.id;
  const preview=doorPreviews.get(id)||{value:0,target:0};
+ if(!preview.target){const limit=swingLimits.get(id);if(limit&&limit.angle<.001)return toast('Apertura bloccata: possibile interferenza geometrica');if(limit&&limit.angle<Math.PI*.43-.001)toast('Apertura limitata a circa '+Math.floor(limit.angle*180/Math.PI)+'°: possibile interferenza');if(doorOpening(panel)?.type==='slide'&&slideLimits.get(id)<=0)return toast('Scorrimento bloccato: corsa disponibile nulla');if([...doorPreviews].some(([other,s])=>other!==id&&(s.value>0||s.target)))return toast('Chiudi l’altra anta prima di verificare questa apertura');}
  preview.target=preview.target?0:1;
  doorPreviews.set(id,preview);
  renderProps();
@@ -2620,9 +2654,10 @@ function previewDoors(dt){
   const side=new Three.Vector3(1,0,0).applyEuler(angle);
   const nominalPivot=hingePlates.has(id)?doorHingePivot(panel,opening.side):position.clone().addScaledVector(side,opening.side*panel.w/2);
   const pivot=opening.type==='swing'?calibratedDoorPivot(panel,doorParts(panel),nominalPivot):nominalPivot;
-  const rotation=new Three.Quaternion().setFromAxisAngle(new Three.Vector3(0,1,0).applyEuler(angle),opening.side*progress*Math.PI*.43);
+  const swingAngle=opening.type==='swing'?(swingLimits.get(id)?.angle??Math.PI*.43):Math.PI*.43;
+  const rotation=new Three.Quaternion().setFromAxisAngle(new Three.Vector3(0,1,0).applyEuler(angle),opening.side*progress*swingAngle);
   const shift=side.clone().multiplyScalar(slideDirection(panel,opening)*(slideLimits.get(id)??panel.slideTravel??panel.w*.92)*progress);
-  const hingeAngle=opening.side*progress*Math.PI*.43;
+  const hingeAngle=opening.side*progress*swingAngle;
   for(const {mobile,x,z} of hingePlates.get(id)||[]){
    mobile.position.set(x*Math.cos(hingeAngle)+z*Math.sin(hingeAngle),0,-x*Math.sin(hingeAngle)+z*Math.cos(hingeAngle));
    mobile.rotation.y=hingeAngle;
