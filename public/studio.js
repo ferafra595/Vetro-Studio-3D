@@ -1520,7 +1520,7 @@ function placeTechnicalBatch(placements){
   const data={
    ...position,accessoryType:item.category,technicalCode:item.code,
    technicalSpec:structuredClone(position.technicalSpec),technicalUpdatedAt:item.updated_at,mountEdge:item.mountEdge,
-   technicalUnitPrice:Math.max(0,N(item.price))
+   technicalUnitPrice:Math.max(0,N(item.price)),standardAccessory:!!item.standard||String(item.id).startsWith('standard:')
   };
   const o=existingId?model().objects.find(o=>o.id===existingId):object(kind,item.name,0,0,0,N(item.dimensions?.w,50),N(item.dimensions?.h,65),N(item.dimensions?.d,35),data);
   if(existingId)Object.assign(o,upgrade?data:{...position,technicalSpec:data.technicalSpec,mountEdge:item.mountEdge});
@@ -2055,6 +2055,24 @@ function createMesh(o){
        add(new Three.CylinderGeometry(3,3,1.4,12),diameter*.28,y,face+6.5).rotation.x=Math.PI/2;
       }
      }
+   }else if(type==='maniglia'&&String(o.technicalId).startsWith('standard:')&&o.technicalSpec?.holes?.length===2&&(!o.mountEdge||o.mountEdge==='free')){
+     const [a,b]=o.technicalSpec.holes;
+     // Standard grips follow their actual drilling centres, including horizontal versions.
+     const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy),radius=10;
+     const grip=add(new Three.CylinderGeometry(radius,radius,length+30,40),(a.x+b.x)/2,(a.y+b.y)/2,32);
+     grip.rotation.z=-Math.atan2(dx,dy);
+     const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
+     for(const h of [a,b]){
+      add(new Three.CylinderGeometry(11,11,2,40),h.x,h.y,1,seal).rotation.x=Math.PI/2;
+      add(new Three.CylinderGeometry(13,13,4,40),h.x,h.y,4).rotation.x=Math.PI/2;
+      add(new Three.CylinderGeometry(7,7,28,32),h.x,h.y,17).rotation.x=Math.PI/2;
+     }
+   }else if(type==='pomolo'){
+     const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
+     add(new Three.CylinderGeometry(17,17,2,40),0,0,1,seal).rotation.x=Math.PI/2;
+     add(new Three.CylinderGeometry(17,17,4,40),0,0,4).rotation.x=Math.PI/2;
+     add(new Three.CylinderGeometry(9,11,16,40),0,0,14).rotation.x=Math.PI/2;
+     add(new Three.CylinderGeometry(17,15,20,48),0,0,30).rotation.x=Math.PI/2;
    }else if(type==='maniglia'){
      const owner=standardDoorHandleOwner(o);
      const length=Math.max(130,o.h||220);
@@ -3354,10 +3372,10 @@ function initStudio(){
   let glass=null;
   for(const hit of ray.intersectObjects(group.children,true)){
    if(!hit.object.isMesh)continue;
-   const id=hit.object.userData?.studioId||hit.object.parent?.userData?.studioId;
+   let node=hit.object;while(node&&!node.userData?.studioId)node=node.parent;const id=node?.userData?.studioId;
    const object=objects.find(entry=>entry.id===id);
    if(!object)continue;
-   if(object.kind==='glass'){glass??=id;continue;}
+   if(object.kind==='glass'||object.kind==='mirror'){glass??=id;continue;}
    // Glass leaves are transparent. Allow selection of mounted hardware behind them.
    if(object.kind==='accessory'&&object.attachTo)return id;
    return glass??id;
@@ -3729,7 +3747,7 @@ function cost(k,v){model()[k]=N(v);updatePricing();saveState();queueAutosave()}
 window.VSTechBridge={mounted(ownerId){
  return model().objects.filter(o=>o.attachTo===ownerId&&o.technicalId&&o.technicalSpec).map(o=>({
   existingId:o.id,x:o.localX,y:o.localY,anchor:o.verticalAnchor,item:{id:o.technicalId,name:o.name,code:o.technicalCode,category:o.accessoryType,
-   status:'approved',glass_min:0,glass_max:100,standard:!!o.standardAccessory,dimensions:{w:o.w,h:o.h,d:o.d},price:o.technicalUnitPrice,cut_spec:structuredClone(o.technicalSpec),mountEdge:o.mountEdge||'free'}
+   status:'approved',glass_min:0,glass_max:100,standard:!!o.standardAccessory||String(o.technicalId).startsWith('standard:'),dimensions:{w:o.w,h:o.h,d:o.d},price:o.technicalUnitPrice,cut_spec:structuredClone(o.technicalSpec),mountEdge:o.mountEdge||'free'}
  }));
 },selected(){const o=model().objects.find(v=>v.id===U.selected&&['glass','mirror'].includes(v.kind));return o?structuredClone(o):null},validate:(item,x,y)=>{const {ok,error}=technicalPlacement(item,x,y);return {ok,error}},orient:orientTechnicalItem,validateBatch:placements=>{const {ok,error}=prepareTechnicalBatch(placements);return {ok,error}},placeBatch:placeTechnicalBatch,place:placeTechnicalAccessory};
 // Shared project objects: CAD never keeps an independent copy of a panel.
@@ -3784,6 +3802,11 @@ window.VSCADBridge={
   id:o.id,name:o.name,label:fittingLabel(o),x:o.localX,y:o.localY,edge:o.mountEdge,dimensions:fittingDimensions(o),
   points:(o.technicalSpec.cutouts||[]).flat()
  }));},
+ removeFitting(id){
+  const part=model().objects.find(o=>o.id===id&&o.technicalSpec&&o.attachTo===U.selected);
+  if(!part)return {ok:false,error:'Accessorio non disponibile sulla lastra selezionata'};
+  remember();model().objects=model().objects.filter(o=>o.id!==id&&o.attachTo!==id);refresh(true);return {ok:true};
+ },
  moveFitting:moveFittingTo,
  resizeHeight:(id,height)=>edit(id,'h',height),
  panels:()=>glassPanels().map(({id,name})=>({id,name})),
