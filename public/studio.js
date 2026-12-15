@@ -1854,13 +1854,19 @@ function createMesh(o){
  }
  else if(o.drainDetail)geo=showerTraySurface(Three,o);
  else if(o.curve||o.trayRadius)geo=curvedShowerGeometry(Three,o);
- else if(glass&&o.shape?.length>=3){
-  const profile=new Three.Shape();
-  for(const [index,[x,y]] of o.shape.entries()){
-   profile[index?'lineTo':'moveTo'](x-o.w/2,y-o.h/2);
+ else if(glass){
+  // Use the same manufactured outline and machining as CAD 2D and DXF.
+  const derived=technicalGlassShape(o),profile=new Three.Shape();
+  const path=(target,points)=>{for(const [i,[x,y]] of points.entries())target[i?'lineTo':'moveTo'](x-o.w/2,y-o.h/2);target.closePath()};
+  path(profile,derived.outline);
+  for(const polygon of derived.voids){const cut=new Three.Path();path(cut,polygon);profile.holes.push(cut)}
+  for(const h of technicalHoles(o)){
+   const cut=new Three.Path();
+   if(h.type==='slot'&&h.length>2*h.r)path(cut,window.VSGeometry.slotOutline(h,32));
+   else cut.absarc(h.x-o.w/2,h.y-o.h/2,h.r,0,Math.PI*2,true);
+   profile.holes.push(cut);
   }
-  profile.closePath();
-  geo=new Three.ExtrudeGeometry(profile,{depth:Math.max(1,o.d),bevelEnabled:false});
+  geo=new Three.ExtrudeGeometry(profile,{depth:Math.max(1,o.d),bevelEnabled:false,curveSegments:32});
   geo.translate(0,0,-o.d/2);
  }
  else if(o.beveled)geo=beveledFinishGeometry(Three,o);
@@ -2101,10 +2107,20 @@ function createMesh(o){
      wheel.rotation.x=Math.PI/2;
    }else if(type==='cerniera'&&o.technicalSpec){
      const glass=glassPanels().find(panel=>panel.id===o.attachTo);
-     const thickness=N(glass?.d,8);
-     for(const side of [-1,1])add(new Three.BoxGeometry(32,72,5),10,0,side*(thickness/2+2.5));
-     add(new Three.BoxGeometry(9,72,thickness+10),-10,0,0);
-     add(new Three.BoxGeometry(50,90,4),-19,0,0).rotation.y=Math.PI/2;
+     const thickness=N(glass?.d,8),standard=String(o.technicalId).startsWith('standard:');
+     const pts=standard?(o.technicalSpec.cutouts||[]).flat():[];
+     const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+     const depth=pts.length?Math.min(500,Math.max(15,Math.min(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys)))):32;
+     const height=pts.length?Math.min(540,Math.max(45,Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))+20):72;
+     const gasket=new Three.MeshStandardMaterial({color:0x242728,roughness:.88});
+     for(const side of [-1,1]){
+      add(roundedSection(Three,depth+10,height,5,2),depth/2,0,side*(thickness/2+3.5));
+      add(roundedSection(Three,depth+6,height-6,1,1),depth/2,0,side*(thickness/2+.5),gasket);
+      for(const y of [-height*.29,height*.29])add(new Three.CylinderGeometry(3.2,3.2,1.3,12),depth*.65,y,side*(thickness/2+6.6)).rotation.x=Math.PI/2;
+     }
+     add(new Three.CylinderGeometry(6,6,height+4,32),-7,0,0);
+     for(const y of [-height/2-2,height/2+2])add(new Three.CylinderGeometry(7,7,2,32),-7,y,0);
+     add(roundedSection(Three,30,height+10,5,2),-25,0,0);
    }else if(type==='cerniera'){
      add(new Three.BoxGeometry(35,70,9),-24,0,0);add(new Three.BoxGeometry(35,70,9),24,0,0);add(new Three.CylinderGeometry(6,6,76,20),0,0,9);
    }else if(type==='barra'){
