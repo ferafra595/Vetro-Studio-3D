@@ -174,7 +174,7 @@ function runStairs(c,describe=null){
     for(let j=0;j<qty;j++){
      const localX=qty===1?pw/2:edge+(pw-2*edge)*j/(qty-1),t=t0+localX,cy=y0+slope*t-drop,q=shift(start,dir,t);
      if(cy-lowest(t)<27||cy-lower(t)<26)throw Error(name+' · lastra '+(i+1)+': borchia '+(j+1)+' fuori dalla fascia di fissaggio; modifica quota o margine');
-     const bolt=push(a,'accessory',item?item.name:'Borchia indicativa · '+name,q.x,cy,q.z,46,46,28,{accessoryType:'borchia',attachTo:glass.id,ry:angle,group:name,metalFinish:'satin',standOff:offset+glassT/2+.8,stairGenerated:true,stairBolt:true,...(item?{stairLibraryItem:item.id,technicalUnitPrice:Math.max(0,N(item.price)),technicalCode:item.code,technicalUpdatedAt:item.updated_at}: {})});
+     const bolt=push(a,'accessory',item?item.name:'Borchia indicativa · '+name,q.x,cy,q.z,46,46,28,{accessoryType:'borchia',attachTo:glass.id,ry:angle,group:name,metalFinish:'satin',standOff:offset+glassT/2+.8,stairGenerated:true,stairBolt:true,...(item?{stairLibraryItem:item.id,technicalUnitPrice:Math.max(0,N(item.price)),standardAccessory:!!item.standard,technicalCode:item.code,technicalUpdatedAt:item.updated_at}: {})});
      proposed.push({x:localX,y:cy-base,r:diam/2,stairBoltId:bolt.id,...(item?{stairLibraryItem:item.id}: {})});
     }
     const check=window.VSGeometry.validate(shape,proposed);if(!check.ok)throw Error(name+' · lastra '+(i+1)+': '+check.error);
@@ -1522,7 +1522,7 @@ function placeTechnicalBatch(placements){
    technicalSpec:structuredClone(position.technicalSpec),technicalUpdatedAt:item.updated_at,mountEdge:item.mountEdge,
    technicalUnitPrice:Math.max(0,N(item.price))
   };
-  const o=existingId?model().objects.find(o=>o.id===existingId):object(kind,item.name,0,0,0,50,65,35,data);
+  const o=existingId?model().objects.find(o=>o.id===existingId):object(kind,item.name,0,0,0,N(item.dimensions?.w,50),N(item.dimensions?.h,65),N(item.dimensions?.d,35),data);
   if(existingId)Object.assign(o,upgrade?data:{...position,technicalSpec:data.technicalSpec,mountEdge:item.mountEdge});
   linkedAccessoryPosition(o);
   return o;
@@ -2551,7 +2551,7 @@ function drawScene(){
  const objects=model().objects;
  for(const o of objects){
   if(o.technicalSpec)linkedAccessoryPosition(o);
-  if(o.accessoryType==='maniglia')seatDoorHandle(o);
+  if(o.accessoryType==='maniglia'&&!o.technicalSpec)seatDoorHandle(o);
   if(o.kind==='accessory')seatStandardFastener(o);
   let mesh;
   if(V.bathroom?.visible&&o.kind==='wall'&&['Parete sinistra','Parete destra'].includes(o.name)&&!N(o.rx)&&!N(o.rz)){
@@ -2562,7 +2562,7 @@ function drawScene(){
   }else mesh=createMesh(o);
   mesh.position.z+=closedTrackOffset(o);
   group.add(mesh);renderMeshes.set(o.id,mesh);
-  if(o.technicalId||o.stairLibraryItem)loadTechnicalGLB(o,mesh);
+  if((o.technicalId&&!o.standardAccessory&&!String(o.technicalId).startsWith('standard:'))||o.stairLibraryItem)loadTechnicalGLB(o,mesh);
  }
  if(['doccia','porta','vetrina'].includes(model().studio.category)){
   for(const panel of glassPanels()){
@@ -3729,7 +3729,7 @@ function cost(k,v){model()[k]=N(v);updatePricing();saveState();queueAutosave()}
 window.VSTechBridge={mounted(ownerId){
  return model().objects.filter(o=>o.attachTo===ownerId&&o.technicalId&&o.technicalSpec).map(o=>({
   existingId:o.id,x:o.localX,y:o.localY,anchor:o.verticalAnchor,item:{id:o.technicalId,name:o.name,code:o.technicalCode,category:o.accessoryType,
-   status:'approved',glass_min:0,glass_max:100,price:o.technicalUnitPrice,cut_spec:structuredClone(o.technicalSpec),mountEdge:o.mountEdge||'free'}
+   status:'approved',glass_min:0,glass_max:100,standard:!!o.standardAccessory,dimensions:{w:o.w,h:o.h,d:o.d},price:o.technicalUnitPrice,cut_spec:structuredClone(o.technicalSpec),mountEdge:o.mountEdge||'free'}
  }));
 },selected(){const o=model().objects.find(v=>v.id===U.selected&&['glass','mirror'].includes(v.kind));return o?structuredClone(o):null},validate:(item,x,y)=>{const {ok,error}=technicalPlacement(item,x,y);return {ok,error}},orient:orientTechnicalItem,validateBatch:placements=>{const {ok,error}=prepareTechnicalBatch(placements);return {ok,error}},placeBatch:placeTechnicalBatch,place:placeTechnicalAccessory};
 // Shared project objects: CAD never keeps an independent copy of a panel.
