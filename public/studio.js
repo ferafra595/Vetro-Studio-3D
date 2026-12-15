@@ -2025,6 +2025,13 @@ function createMesh(o){
     const g=new Three.LatheGeometry(profile.map(([r,h])=>new Three.Vector2(r,h)),48);
     const m=add(g,x,y,z,surface);if(axis==='z')m.rotation.x=Math.PI/2;return m;
    };
+   const owner=glassPanels().find(panel=>panel.id===o.attachTo);
+   const standard=String(o.technicalId||'').startsWith('standard:');
+   const glassT=N(owner?.d,10);
+   // All standard component datums are relative to the front face of the glass.
+   const washer=(x,y,z,r,t=1.5,surface=metal)=>{
+    const part=add(new Three.CylinderGeometry(r,r,t,48),x,y,z,surface);part.rotation.x=Math.PI/2;return part;
+   };
    const screw=(x,y,z,r=3,side=1)=>{
     const dark=new Three.MeshStandardMaterial({color:0x303438,roughness:.48,metalness:.65});
     const head=turned([[0,-.8],[r*.83,-.8],[r,-.3],[r,.3],[r*.83,.8],[0,.8]],x,y,z);
@@ -2040,7 +2047,17 @@ function createMesh(o){
       piece.rotation.x=Math.PI/2;
       return piece;
      };
-     if(type==='borchia'){
+     if(type==='borchia'&&standard){
+      const h=o.technicalSpec?.holes?.[0]||{x:0,y:0,r:9},radius=diameter/2,stand=Math.max(8,N(o.d,28));
+      const x=N(h.x),y=N(h.y),rear=-glassT;
+      washer(x,y,1,radius*.92,2,gasket).name='Guarnizione frontale';
+      washer(x,y,rear-1,radius*.92,2,gasket).name='Guarnizione posteriore';
+      turned([[0,-3],[radius-1,-3],[radius,-2],[radius,2],[radius-1,3],[0,3]],x,y,5).name='Disco frontale';
+      washer(x,y,-glassT/2,Math.max(1,N(h.r,9)-.6),glassT).name='Perno passante';
+      turned([[0,-stand/2],[radius*.78,-stand/2],[radius*.82,-stand/2+1],[radius*.82,stand/2-1],[radius*.78,stand/2],[0,stand/2]],x,y,rear-2-stand/2).name='Distanziale posteriore';
+      washer(x,y,rear-stand-3,radius*.92,2).name='Rosetta di appoggio';
+      screw(x,y,8.5,radius*.22);
+     }else if(type==='borchia'){
       const radius=diameter/2,stem=Math.max(8,N(o.standOff,N(o.d,28)*.5));
       if(o.standOff){
        const sleeve=ring(radius*.63,radius*.69,stem,-stem/2-1);
@@ -2071,16 +2088,19 @@ function createMesh(o){
      }
    }else if(type==='maniglia'&&String(o.technicalId).startsWith('standard:')&&o.technicalSpec?.holes?.length===2&&(!o.mountEdge||o.mountEdge==='free')){
      const [a,b]=o.technicalSpec.holes;
+     const gripDepth=32;
      // Standard grips follow their actual drilling centres, including horizontal versions.
      const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy),radius=10;
      const half=length/2+15;
-     const grip=turned([[0,-half],[radius-1.6,-half],[radius,-half+2],[radius,half-2],[radius-1.6,half],[0,half]],(a.x+b.x)/2,(a.y+b.y)/2,32,metal,'y');
+     const grip=turned([[0,-half],[radius-1.6,-half],[radius,-half+2],[radius,half-2],[radius-1.6,half],[0,half]],(a.x+b.x)/2,(a.y+b.y)/2,gripDepth,metal,'y');
      grip.rotation.z=-Math.atan2(dx,dy);
      const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
      for(const h of [a,b]){
       add(new Three.CylinderGeometry(11,11,2,40),h.x,h.y,1,seal).rotation.x=Math.PI/2;
       turned([[0,-2],[11,-2],[13,-1],[13,1],[11,2],[0,2]],h.x,h.y,4);
       turned([[0,-14],[8,-14],[7,-12],[7,12],[8,14],[0,14]],h.x,h.y,17);
+      washer(h.x,h.y,-glassT/2,Math.max(1,N(h.r,6)-.5),glassT).name='Perno passante';
+      washer(h.x,h.y,-glassT-1,11,2,seal);washer(h.x,h.y,-glassT-4,13,4);screw(h.x,h.y,-glassT-7,4,-1);
      }
    }else if(type==='pomolo'){
      const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
@@ -2088,6 +2108,7 @@ function createMesh(o){
      add(new Three.CylinderGeometry(17,17,4,40),0,0,4).rotation.x=Math.PI/2;
      add(new Three.CylinderGeometry(9,11,16,40),0,0,14).rotation.x=Math.PI/2;
      turned([[0,-10],[13,-10],[16,-8],[17,-5],[17,5],[16,8],[13,10],[0,10]],0,0,30);
+     if(standard){washer(0,0,-glassT/2,Math.max(1,N(o.technicalSpec?.holes?.[0]?.r,6)-.5),glassT);washer(0,0,-glassT-1,16,2,seal);washer(0,0,-glassT-4,17,4);screw(0,0,-glassT-7,4,-1);}
    }else if(type==='maniglia'){
      const owner=standardDoorHandleOwner(o);
      const length=Math.max(130,o.h||220);
@@ -2119,8 +2140,10 @@ function createMesh(o){
      const thickness=N(glass?.d,8),standard=String(o.technicalId).startsWith('standard:');
      const pts=standard?(o.technicalSpec.cutouts||[]).flat():[];
      const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
-     const depth=pts.length?Math.min(500,Math.max(15,Math.min(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys)))):32;
-     const height=pts.length?Math.min(540,Math.max(45,Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))+20):72;
+     const horizontal=['top','bottom'].includes(o.mountEdge);
+     const spanX=pts.length?Math.max(...xs)-Math.min(...xs):32,spanY=pts.length?Math.max(...ys)-Math.min(...ys):52;
+     const depth=Math.max(15,horizontal?spanY:spanX);
+     const height=Math.max(45,(horizontal?spanX:spanY)+20);
      const gasket=new Three.MeshStandardMaterial({color:0x242728,roughness:.88});
      for(const side of [-1,1]){
       add(roundedSection(Three,depth+10,height,5,2),depth/2,0,side*(thickness/2+3.5));
@@ -2152,10 +2175,11 @@ function createMesh(o){
     hardware.add(...group.children);
     const owner=glassPanels().find(panel=>panel.id===o.attachTo);
     const clamped=['cerniera','morsetto'].includes(o.accessoryType)&&owner;
-    for(const child of hardware.children)child.position.z-=clamped?owner.d/2:bounds.min.z;
+    const faceDatum=standard&&['borchia','maniglia','pomolo'].includes(o.accessoryType);
+    for(const child of hardware.children)child.position.z-=faceDatum?0:clamped?owner.d/2:bounds.min.z;
     if(clamped&&o.accessoryType==='cerniera')group.userData.hingeFit='reference';
     const mount=orientHardware(Three,o.mountEdge,hardware);
-    const [dx,dy]=glassContactOffset(o);
+    const [dx,dy]=standard?[0,0]:glassContactOffset(o);
     mount.position.set(dx+N(o.mountX),dy+N(o.mountY),N(o.mountZ));
     group.add(mount);
    }
@@ -2509,7 +2533,7 @@ function swingClearance(moving,blockers,pivot,side,maxAngle=Math.PI*.43){
  };
  // Existing contacts are reported separately; they cannot establish a safe sweep.
  if(moving.some(a=>blockers.some(b=>intersects(a,b))))return {angle:0,initial:true};
- const radius=Math.max(1,...moving.flatMap(b=>[b.min,b.max].map(p=>Math.hypot(p.x-pivot.x,p.z-pivot.z))));
+ const radius=Math.max(1,...moving.flatMap(b=>[b.min.x,b.max.x].flatMap(x=>[b.min.z,b.max.z].map(z=>Math.hypot(x-pivot.x,z-pivot.z)))));
  const steps=Math.max(80,Math.min(2000,Math.ceil(radius*maxAngle/2)));
  const collides=t=>moving.some(a=>blockers.some(b=>intersects(rotated(a,side*t),b)));
  let last=0;
