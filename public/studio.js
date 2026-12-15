@@ -746,7 +746,9 @@ function renderProps(){
  ${o.openingType==='slide'?`<label class="label">Verso di scorrimento<select class="field" onchange="VS.setOpening('${o.id}','openingSide',Number(this.value))"><option value="-1">Sinistra</option><option value="1" ${o.openingSide===1?'selected':''}>Destra</option></select></label>`:''}`:'';
  const fit=renderMeshes.get(o.id)?.userData.hingeFit;
  const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
- const mounting=o.technicalSpec?`<p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
+ const assetStatus=renderMeshes.get(o.id)?.userData.assetStatus;
+ const assetLabel=o.technicalId&&!String(o.technicalId).startsWith('standard:')?(assetStatus==='original'?'Modello GLB originale caricato':assetStatus==='loading'?'Caricamento modello originale…':assetStatus==='fallback'?'GLB non disponibile: modello indicativo':'Anteprima modello indicativo'):'';
+ const mounting=o.technicalSpec?`<p class="small">${esc(assetLabel)}</p><p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
  el.innerHTML=`<label class="label">Nome<input class="field" value="${esc(o.name)}" onchange="VS.edit('${o.id}','name',this.value)"></label>
  ${fitting}
  <div class="vsFieldGrid" ${o.technicalSpec?'hidden':''}>${fields([['w','Larghezza (mm)'],['h','Altezza (mm)'],['d',panel?'Spessore (mm)':'Profondità (mm)']])}</div>
@@ -2331,14 +2333,14 @@ function finishGS304(model){
  const Three=T();
  model.traverse(mesh=>{
   if(!mesh.isMesh)return;
-  const name=mesh.name;
-  const plate=/P[123]$/i.test(name),screw=/DIN/i.test(name);
+  const name=String(mesh.name||mesh.parent?.name||'').replace(/_\d+$/,'');
+  const plate=/GS[-_ ]304.*P[123]$/i.test(name),screw=/DIN/i.test(name);
   const gasket=/tesnenie/i.test(name),insert=/plast/i.test(name);
   if(!plate&&!screw&&!gasket&&!insert)return;
   for(const original of Array.isArray(mesh.material)?mesh.material:[mesh.material])original.dispose();
   if(plate)mesh.material=hardwareMaterial(Three,{metalFinish:'satin'});
   else if(screw)mesh.material=new Three.MeshStandardMaterial({color:0x74787b,metalness:.91,roughness:.26});
-  else mesh.material=new Three.MeshStandardMaterial({color:gasket?0x464b47:0x2c3030,roughness:.82});
+  else mesh.material=new Three.MeshStandardMaterial({color:gasket?0x263e49:0x242728,metalness:0,roughness:.82});
   mesh.userData.calibratedHardware=true;
  });
 }
@@ -2370,7 +2372,8 @@ async function loadTechnicalGLB(o,placeholder){
  if(!window.THREE?.GLTFLoader||!V?.studio||!(o.technicalId||o.stairLibraryItem))return;
  const key=o.technicalId||o.stairLibraryItem;
  try{
-  if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{const r=await fetch('/api/technical-accessories/'+key+'/files/glb',{credentials:'same-origin'});if(!r.ok)return null;const bytes=await r.arrayBuffer();return await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,'',v=>resolve(v.scene),reject))})());
+  placeholder.userData.assetStatus='loading';
+  if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{const r=await fetch('/api/technical-accessories/'+encodeURIComponent(key)+'/files/glb',{credentials:'same-origin',cache:'no-cache'});if(!r.ok)throw Error('GLB HTTP '+r.status);const bytes=await r.arrayBuffer();return await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,'',v=>resolve(v.scene),reject))})());
   const obj=await techGLBCache.get(key);if(!obj||!placeholder.parent||!V?.studio)return;
   const child=obj.clone(true);
   const mount=new THREE.Group();
@@ -2397,7 +2400,7 @@ async function loadTechnicalGLB(o,placeholder){
   const depth=hinge?-center.z-owner.d/2:-box.min.z;
   mount.position.set(-center.x,-center.y,depth);
   if(hinge)placeholder.userData.hingeFit=slot||gasket?.fits?'glb':'glb-review';
-  if(calibrated)finishGS304(child);
+  finishGS304(child);
   const oriented=orientHardware(THREE,o.mountEdge,mount);
   let [dx,dy]=glassContactOffset(o);
   if(calibrated){
@@ -2407,7 +2410,7 @@ async function loadTechnicalGLB(o,placeholder){
   }
   oriented.position.set(dx+N(o.mountX),dy+N(o.mountY),N(o.mountZ));
   placeholder.traverse(mesh=>{mesh.geometry?.dispose();for(const m of Array.isArray(mesh.material)?mesh.material:[mesh.material])m?.dispose();});
-  placeholder.clear();placeholder.add(oriented);
+  placeholder.clear();placeholder.add(oriented);placeholder.userData.assetStatus='original';
   placeholder.traverse(n=>{if(n.isMesh)n.userData.studioId=o.id});
   if(calibrated&&doorOpening(owner)?.type==='swing'){
    placeholder.position.set(N(o.x),N(o.y),N(o.z));
@@ -2417,7 +2420,7 @@ async function loadTechnicalGLB(o,placeholder){
    placeholder.userData.hingeFit='gs304';
   }
   updateSlideLimits();highlight();if(U.selected===o.id)renderProps();
- }catch(e){console.warn('GLB accessorio non disponibile:',e)}
+ }catch(e){techGLBCache.delete(key);placeholder.userData.assetStatus='fallback';console.warn('GLB accessorio non disponibile:',e);if(U.selected===o.id)renderProps()}
 }
 function disposeModel(group){
  for(const child of [...group.children]){
