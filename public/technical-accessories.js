@@ -8,7 +8,7 @@ const categories=[['cerniera','Cerniere'],['maniglia','Maniglie'],['borchia','Bo
 const files=['dwg','step','dxf','glb'];
 const request=async(url,method='GET',value)=>{const opts={method,credentials:'same-origin'};if(value!==undefined){opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(value)}const r=await fetch('/api'+url,opts);const d=await r.json().catch(()=>({error:'Risposta server non valida'}));if(!r.ok)throw Error(d.error||'Errore server');return d};
 function notify(message){if(typeof toast==='function')toast(message);else alert(message)}
-const safeJson=x=>{try{return JSON.parse(x)}catch{return {holes:[],cutouts:[],origin:[0,0]}}};
+const safeJson=x=>{if(x&&typeof x==='object')return structuredClone(x);try{return JSON.parse(x)||{holes:[],cutouts:[],origin:[0,0]}}catch{return {holes:[],cutouts:[],origin:[0,0]}}};
 function library(){return `<style>.techLayout{display:grid;grid-template-columns:minmax(200px,290px) minmax(0,1fr);gap:16px}.techLayout .panel{max-width:none}.techLayout #techDetail .grid2{gap:12px}@media(max-width:900px){.techLayout{grid-template-columns:1fr}}.techLayout input[type=file]{font-size:12px}</style><div class="panel"><div class="flex wrap"><div><h2>Libreria tecnica accessori <span class="tag" id="taVersion" style="font-size:11px">R13 · DWG reale e DXF corretto</span></h2><p class="muted">Archivia i file originali e importa un pacchetto di lavorazioni e modello 3D. Ogni importazione deve essere verificata e approvata prima dell’utilizzo.</p></div><button class="btn primary" onclick="VSTech.create()">+ Nuovo accessorio</button></div><p class="small">I file appartengono alla singola vetreria. Una lavorazione importata rimane <b>Da verificare</b> finché non viene approvata. L'approvazione non sostituisce i controlli di produzione.</p><div class="techLayout"><div id="techList"></div><div id="techDetail"><p class="muted">Seleziona un accessorio.</p></div></div></div>`}
 async function refresh(){try{S.items=(await request('/technical-accessories')).items;render()}catch(e){const list=$('techList');if(list)list.textContent=e.message;notify(e.message)}}
 function render(){const list=$('techList');if(!list)return;list.innerHTML=S.items.map(x=>`<button class="btn" style="width:100%;text-align:left;display:block;margin:7px 0;white-space:normal" onclick="VSTech.open('${x.id}')"><strong>${E(x.code)} — ${E(x.name)}</strong><span class="small" style="display:block">${E(x.category)} · ${x.status==='approved'?'Approvato':'Da verificare'}</span></button>`).join('')||'<p>Nessun accessorio ancora caricato.</p>'}
@@ -276,7 +276,7 @@ function renderPicker(items){
  return `<div class="techPlacement"><h3>Posiziona accessorio</h3>
  <label class="label" for="pickTech">Scegli accessorio standard o da libreria tecnica</label><p class="small">Standard: lavorazioni indicative da verificare sulla ferramenta reale. Libreria tecnica: geometria della scheda approvata.</p>
  <select class="field" id="pickTech" onchange="VSTech.updatePicker()">${[true,false].map(standard=>`<optgroup label="${standard?'Accessori standard':'Libreria tecnica'}">${items.filter(t=>!!t.standard===standard).map(t=>`<option value="${E(t.id)}">${E(t.code)} · ${E(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>
- <div class="grid2"><label>X dal bordo sinistro (mm)<input class="field" type="number" step="any" id="pickX" oninput="VSTech.changePlacement()"></label>
+ <div id="pickStandardCut"></div><div class="grid2"><label>X dal bordo sinistro (mm)<input class="field" type="number" step="any" id="pickX" oninput="VSTech.changePlacement()"></label>
  <label>Quota verticale (mm)<input class="field" type="number" step="any" id="pickY" oninput="VSTech.changePlacement()"></label></div>
  <label class="label" for="pickEdge">Aggancio</label><select class="field" id="pickEdge" onchange="VSTech.changePlacement()">
  <option value="free">Libero</option><option value="auto">Bordo più vicino</option><option value="left">Sinistro</option><option value="right">Destro</option><option value="bottom">Inferiore</option><option value="top">Superiore</option></select>
@@ -296,13 +296,13 @@ function renderPicker(items){
  <div class="actions techPlacementActions"><button id="pickCancel" class="btn" hidden onclick="VSTech.cancelPlacement()">Annulla posizione</button><button id="pickAdd" class="btn" disabled onclick="VSTech.queuePlacement()">Aggiungi alla lista</button>
  <button id="pickApply" class="btn primary" disabled onclick="VSTech.place()">Applica accessori</button></div></div>`;
 }
-async function picker(beforeOpen,onDone){
+async function picker(beforeOpen,onDone,focusId=null){
  const owner=window.VSTechBridge?.selected();
  if(!owner)return notify('Seleziona prima una lastra');
  try{
   let items=[];try{items=(await request('/technical-accessories')).items||[]}catch(e){notify('Libreria tecnica non disponibile: puoi usare gli accessori standard')}
   if(window.VSTechBridge.selected()?.id!==owner.id)return;
-  const compatible=[...standardAccessories(),...items].filter(t=>t.status==='approved'&&owner.d>=Number(t.glass_min)&&owner.d<=Number(t.glass_max));
+  const compatible=[...standardAccessories(),...items].filter(t=>t.status==='approved'&&owner.d>=Number(t.glass_min??0)&&owner.d<=Number(t.glass_max??100));
   const existing=window.VSTechBridge.mounted(owner.id);
   if(!compatible.length&&!existing.length)return notify('Nessun accessorio approvato compatibile con lo spessore della lastra');
   if(typeof beforeOpen==='function'&&beforeOpen()===false)return;
@@ -313,10 +313,10 @@ async function picker(beforeOpen,onDone){
   draftActive=false;editingIndex=null;
   pickerOwnerId=owner.id;
   pickerContext=onDone;
-  openModal(renderPicker(compatible));
+  openModal(renderPicker(compatible),()=>{modalReturn=null;closeModal();if(typeof onDone==='function')onDone()});
   $('pickX').value=Number((owner.w/2).toFixed(3));
   $('pickY').value=Number((owner.h/2).toFixed(3));
-  if(compatible.length)await updatePicker();else previewPlacement();
+  if(focusId&&mounted.some(e=>e.existingId===focusId))editPlacement(mounted.findIndex(e=>e.existingId===focusId),true);else if(compatible.length)await updatePicker();else previewPlacement();
  }catch(e){notify(e.message)}
 }
 async function updatePicker(){
@@ -330,10 +330,20 @@ async function updatePicker(){
   const standard=standardAccessories().find(t=>t.id===id);
   const {item}=standard?{item:standard}:await request('/technical-accessories/'+encodeURIComponent(id));
   if($('pickTech')!==select||select.value!==id||editingIndex!==null)return;
-  pickerItem={...item,cut_spec:safeJson(item.cut_spec)};
+  pickerItem={...item,cut_spec:safeJson(item.cut_spec)};renderStandardCut();
   $('pickEdge').value=pickerItem.cut_spec.edgeNotch?'auto':'free';
   draftActive=true;previewPlacement();
  }catch(e){if($('pickTech')===select&&select.value===id)$('pickNotchHint').textContent=e.message}
+}
+function renderStandardCut(){
+ const el=$('pickStandardCut');if(!el)return;
+ const spec=pickerItem?.cut_spec;
+ if(!pickerItem?.standard||!spec?.edgeNotch||spec.cutouts?.length!==1){el.innerHTML='';return}
+ const points=spec.cutouts[0],xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+ el.innerHTML='<div class="grid2"><label>Profondità scasso (mm)<input class="field" id="pickCutDepth" type="number" min="1" max="500" step="0.1"></label><label>Altezza scasso (mm)<input class="field" id="pickCutHeight" type="number" min="1" max="500" step="0.1"></label></div><p class="small">Scasso standard modificabile. Verifica le misure sulla cerniera reale.</p>';
+ $('pickCutDepth').value=Math.max(...xs)-Math.min(...xs);$('pickCutHeight').value=Math.max(...ys)-Math.min(...ys);
+ const change=()=>{const d=$('pickCutDepth').valueAsNumber,h=$('pickCutHeight').valueAsNumber;if(!(d>=1&&d<=500&&h>=1&&h<=500)){ $('pickApply').disabled=$('pickAdd').disabled=true;return }pickerItem={...pickerItem,cut_spec:{...spec,cutouts:[[[0,-h/2],[d,-h/2],[d,h/2],[0,h/2]]]}};draftActive=true;previewPlacement()};
+ $('pickCutDepth').oninput=$('pickCutHeight').oninput=change;
 }
 function distributionGroups(placements){
  const groups=[];
@@ -485,7 +495,7 @@ function editPlacement(index,existing=false){
  const fromTop=entry.anchor?.edge==='top';
  $('pickVerticalRef').value=fromTop?'top':'bottom';
  $('pickY').value=fromTop?window.VSTechBridge.selected().h-entry.y:entry.y;
- draftActive=false;
+ draftActive=true;renderStandardCut();
  previewPlacement();
  ($('pickX').readOnly?$('pickY'):$('pickX')).focus();
 }
@@ -545,7 +555,7 @@ function place(){
  if(!res.ok)return notify(res.error);
  pickerItem=null;
  pickerQueue=[];
- closeModal();
+ modalReturn=null;closeModal();
  if(typeof pickerContext==='function')pickerContext();
  notify(placements.length===1?'Accessorio applicato':placements.length+' accessori applicati');
 }
