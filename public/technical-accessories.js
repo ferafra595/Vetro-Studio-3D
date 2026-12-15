@@ -272,11 +272,16 @@ function standardAccessories(){
   make('clamp','Morsetto senza foratura','morsetto',45,50,30)
  ];
 }
-function renderPicker(items){
+function pickerAvailability(item,thickness){
+ if(item.status!=='approved')return 'Da verificare · approva le lavorazioni in Libreria tecnica';
+ if(thickness<Number(item.glass_min??0)||thickness>Number(item.glass_max??100))return 'Spessore incompatibile ('+item.glass_min+'–'+item.glass_max+' mm)';
+ return '';
+}
+function renderPicker(items,thickness){
  return `<div class="techPlacement"><h3>Posiziona accessorio</h3>
  <label class="label" for="pickTech">Scegli accessorio standard o da libreria tecnica</label><p class="small">Standard: lavorazioni indicative da verificare sulla ferramenta reale. Libreria tecnica: geometria della scheda approvata.</p>
- <select class="field" id="pickTech" onchange="VSTech.updatePicker()">${[true,false].map(standard=>`<optgroup label="${standard?'Accessori standard':'Libreria tecnica'}">${items.filter(t=>!!t.standard===standard).map(t=>`<option value="${E(t.id)}">${E(t.code)} · ${E(t.name)}</option>`).join('')}</optgroup>`).join('')}</select>
- <div id="pickStandardCut"></div><div class="grid2"><label>X dal bordo sinistro (mm)<input class="field" type="number" step="any" id="pickX" oninput="VSTech.changePlacement()"></label>
+ <select class="field" id="pickTech" onchange="VSTech.updatePicker()">${[true,false].map(standard=>`<optgroup label="${standard?'Accessori standard':'Libreria tecnica'}">${items.filter(t=>!!t.standard===standard).map(t=>`<option value="${E(t.id)}">${E(t.code)} · ${E(t.name)}${pickerAvailability(t,thickness)?' — '+E(pickerAvailability(t,thickness)):''}</option>`).join('')||(!standard?'<option disabled>Nessuna scheda presente</option>':'')}</optgroup>`).join('')}</select>
+ <p id="pickLibraryState" class="small" role="status"></p><div id="pickStandardCut"></div><div class="grid2"><label>X dal bordo sinistro (mm)<input class="field" type="number" step="any" id="pickX" oninput="VSTech.changePlacement()"></label>
  <label>Quota verticale (mm)<input class="field" type="number" step="any" id="pickY" oninput="VSTech.changePlacement()"></label></div>
  <label class="label" for="pickEdge">Aggancio</label><select class="field" id="pickEdge" onchange="VSTech.changePlacement()">
  <option value="free">Libero</option><option value="auto">Bordo più vicino</option><option value="left">Sinistro</option><option value="right">Destro</option><option value="bottom">Inferiore</option><option value="top">Superiore</option></select>
@@ -302,7 +307,7 @@ async function picker(beforeOpen,onDone,focusId=null){
  try{
   let items=[];try{items=(await request('/technical-accessories')).items||[]}catch(e){notify('Libreria tecnica non disponibile: puoi usare gli accessori standard')}
   if(window.VSTechBridge.selected()?.id!==owner.id)return;
-  const compatible=[...standardAccessories(),...items].filter(t=>t.status==='approved'&&owner.d>=Number(t.glass_min??0)&&owner.d<=Number(t.glass_max??100));
+  const compatible=[...standardAccessories(),...items];
   const existing=window.VSTechBridge.mounted(owner.id);
   if(!compatible.length&&!existing.length)return notify('Nessun accessorio approvato compatibile con lo spessore della lastra');
   if(typeof beforeOpen==='function'&&beforeOpen()===false)return;
@@ -313,7 +318,7 @@ async function picker(beforeOpen,onDone,focusId=null){
   draftActive=false;editingIndex=null;
   pickerOwnerId=owner.id;
   pickerContext=onDone;
-  openModal(renderPicker(compatible),()=>{modalReturn=null;closeModal();if(typeof onDone==='function')onDone()});
+  openModal(renderPicker(compatible,owner.d),()=>{modalReturn=null;closeModal();if(typeof onDone==='function')onDone()});
   $('pickX').value=Number((owner.w/2).toFixed(3));
   $('pickY').value=Number((owner.h/2).toFixed(3));
   if(focusId&&mounted.some(e=>e.existingId===focusId))editPlacement(mounted.findIndex(e=>e.existingId===focusId),true);else if(compatible.length)await updatePicker();else previewPlacement();
@@ -325,15 +330,18 @@ async function updatePicker(){
  editingIndex=null;
  if(!id)return;
  pickerItem=null;
+ $('pickLibraryState').textContent='Caricamento scheda…';renderStandardCut();
  previewPlacement();
  try{
   const standard=standardAccessories().find(t=>t.id===id);
   const {item}=standard?{item:standard}:await request('/technical-accessories/'+encodeURIComponent(id));
   if($('pickTech')!==select||select.value!==id||editingIndex!==null)return;
   pickerItem={...item,cut_spec:safeJson(item.cut_spec)};renderStandardCut();
+  const reason=pickerAvailability(pickerItem,window.VSTechBridge.selected()?.d);
+  $('pickLibraryState').textContent=reason||(!pickerItem.standard?'Scheda approvata · lavorazioni originali':'Accessorio standard · quote indicative');
   $('pickEdge').value=pickerItem.cut_spec.edgeNotch?'auto':'free';
   draftActive=true;previewPlacement();
- }catch(e){if($('pickTech')===select&&select.value===id)$('pickNotchHint').textContent=e.message}
+ }catch(e){if($('pickTech')===select&&select.value===id){$('pickLibraryState').textContent='Impossibile caricare la scheda: '+e.message;$('pickNotchHint').textContent=e.message}}
 }
 function renderStandardCut(){
  const el=$('pickStandardCut');if(!el)return;
