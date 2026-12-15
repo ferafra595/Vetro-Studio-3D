@@ -2020,6 +2020,17 @@ function createMesh(o){
    const type=o.accessoryType||'borchia';const group=new Three.Group();group.position.copy(mesh.position);group.rotation.copy(mesh.rotation);group.userData.studioId=o.id;
    const metal=material;
    const add=(g,x,y,z,surface=metal)=>{const m=new Three.Mesh(g,surface);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;m.userData.studioId=o.id;m.userData.hardwareFinish=true;group.add(m);return m};
+   // Turned metal components with rounded shoulders and machined grooves.
+   const turned=(profile,x,y,z,surface=metal,axis='z')=>{
+    const g=new Three.LatheGeometry(profile.map(([r,h])=>new Three.Vector2(r,h)),48);
+    const m=add(g,x,y,z,surface);if(axis==='z')m.rotation.x=Math.PI/2;return m;
+   };
+   const screw=(x,y,z,r=3,side=1)=>{
+    const dark=new Three.MeshStandardMaterial({color:0x303438,roughness:.48,metalness:.65});
+    const head=turned([[0,-.8],[r*.83,-.8],[r,-.3],[r,.3],[r*.83,.8],[0,.8]],x,y,z);
+    head.name='Testa vite lavorata';
+    add(new Three.CylinderGeometry(r*.43,r*.43,.24,6),x,y,z+side*.84,dark).rotation.x=Math.PI/2;
+   };
    if(type==='borchia'||type==='morsetto'){
      const glass=glassPanels().find(panel=>panel.id===o.attachTo);
      const thickness=N(glass?.d,10),diameter=Math.max(22,Math.min(72,N(o.w,50)));
@@ -2039,11 +2050,8 @@ function createMesh(o){
        ring(radius*.76,radius*.76,1.8,-2.2,gasket);
       }else ring(radius*.78,radius*.78,stem,-stem/2-1);
       ring(radius*.91,radius*.91,1.6,0,gasket);
-      ring(radius,radius*.94,4.6,3.1);
-      ring(radius*.23,radius*.23,1,5.7);
-      const recess=new Three.MeshStandardMaterial({color:0x24292c,roughness:.55,metalness:.56});
-      const socket=add(new Three.CylinderGeometry(radius*.12,radius*.12,.4,6),0,0,6.3,recess);
-      socket.rotation.x=Math.PI/2;
+      turned([[0,0],[radius*.92,0],[radius,.7],[radius,4],[radius*.96,4.8],[radius*.9,5.1],[0,5.1]],0,0,1.2).name='Testa borchia tornita';
+      screw(0,0,6.35,radius*.23);
      }else{
       const height=Math.max(23,N(o.h,45));
       const face=thickness/2;
@@ -2058,27 +2066,28 @@ function createMesh(o){
       add(roundedSection(Three,diameter*.9,height*.88,1,.35),0,0,-face-.5,gasket);
       add(roundedSection(Three,6,height,thickness+12,1),-diameter/2+3,0,0);
       for(const y of [-height*.26,height*.26]){
-       add(new Three.CylinderGeometry(3,3,1.4,12),diameter*.28,y,face+6.5).rotation.x=Math.PI/2;
+       screw(diameter*.28,y,face+6.5,3);
       }
      }
    }else if(type==='maniglia'&&String(o.technicalId).startsWith('standard:')&&o.technicalSpec?.holes?.length===2&&(!o.mountEdge||o.mountEdge==='free')){
      const [a,b]=o.technicalSpec.holes;
      // Standard grips follow their actual drilling centres, including horizontal versions.
      const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy),radius=10;
-     const grip=add(new Three.CylinderGeometry(radius,radius,length+30,40),(a.x+b.x)/2,(a.y+b.y)/2,32);
+     const half=length/2+15;
+     const grip=turned([[0,-half],[radius-1.6,-half],[radius,-half+2],[radius,half-2],[radius-1.6,half],[0,half]],(a.x+b.x)/2,(a.y+b.y)/2,32,metal,'y');
      grip.rotation.z=-Math.atan2(dx,dy);
      const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
      for(const h of [a,b]){
       add(new Three.CylinderGeometry(11,11,2,40),h.x,h.y,1,seal).rotation.x=Math.PI/2;
-      add(new Three.CylinderGeometry(13,13,4,40),h.x,h.y,4).rotation.x=Math.PI/2;
-      add(new Three.CylinderGeometry(7,7,28,32),h.x,h.y,17).rotation.x=Math.PI/2;
+      turned([[0,-2],[11,-2],[13,-1],[13,1],[11,2],[0,2]],h.x,h.y,4);
+      turned([[0,-14],[8,-14],[7,-12],[7,12],[8,14],[0,14]],h.x,h.y,17);
      }
    }else if(type==='pomolo'){
      const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
      add(new Three.CylinderGeometry(17,17,2,40),0,0,1,seal).rotation.x=Math.PI/2;
      add(new Three.CylinderGeometry(17,17,4,40),0,0,4).rotation.x=Math.PI/2;
      add(new Three.CylinderGeometry(9,11,16,40),0,0,14).rotation.x=Math.PI/2;
-     add(new Three.CylinderGeometry(17,15,20,48),0,0,30).rotation.x=Math.PI/2;
+     turned([[0,-10],[13,-10],[16,-8],[17,-5],[17,5],[16,8],[13,10],[0,10]],0,0,30);
    }else if(type==='maniglia'){
      const owner=standardDoorHandleOwner(o);
      const length=Math.max(130,o.h||220);
@@ -2116,7 +2125,7 @@ function createMesh(o){
      for(const side of [-1,1]){
       add(roundedSection(Three,depth+10,height,5,2),depth/2,0,side*(thickness/2+3.5));
       add(roundedSection(Three,depth+6,height-6,1,1),depth/2,0,side*(thickness/2+.5),gasket);
-      for(const y of [-height*.29,height*.29])add(new Three.CylinderGeometry(3.2,3.2,1.3,12),depth*.65,y,side*(thickness/2+6.6)).rotation.x=Math.PI/2;
+      for(const y of [-height*.29,height*.29])screw(depth*.65,y,side*(thickness/2+6.6),3.2,side);
      }
      add(new Three.CylinderGeometry(6,6,height+4,32),-7,0,0);
      for(const y of [-height/2-2,height/2+2])add(new Three.CylinderGeometry(7,7,2,32),-7,y,0);
@@ -2142,9 +2151,9 @@ function createMesh(o){
     const hardware=new Three.Group();
     hardware.add(...group.children);
     const owner=glassPanels().find(panel=>panel.id===o.attachTo);
-    const clamped=o.accessoryType==='cerniera'&&owner;
+    const clamped=['cerniera','morsetto'].includes(o.accessoryType)&&owner;
     for(const child of hardware.children)child.position.z-=clamped?owner.d/2:bounds.min.z;
-    if(clamped)group.userData.hingeFit='reference';
+    if(clamped&&o.accessoryType==='cerniera')group.userData.hingeFit='reference';
     const mount=orientHardware(Three,o.mountEdge,hardware);
     const [dx,dy]=glassContactOffset(o);
     mount.position.set(dx+N(o.mountX),dy+N(o.mountY),N(o.mountZ));
