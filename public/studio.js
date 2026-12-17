@@ -1526,9 +1526,18 @@ function placeTechnicalBatch(placements){
   };
   const o=existingId?model().objects.find(o=>o.id===existingId):object(kind,item.name,0,0,0,N(item.dimensions?.w,50),N(item.dimensions?.h,65),N(item.dimensions?.d,35),data);
   if(existingId)Object.assign(o,upgrade?data:{...position,technicalSpec:data.technicalSpec,mountEdge:item.mountEdge});
+  if(data.standardAccessory){
+   if(['satin','chrome','black','brass'].includes(item.metalFinish))o.metalFinish=item.metalFinish;
+   if(item.category==='maniglia'&&item.hardware){
+    const {gripWidth,gripDepth,variant}=item.hardware;
+    if(Number.isFinite(gripWidth)&&gripWidth>=12&&gripWidth<=40&&Number.isFinite(gripDepth)&&gripDepth>=35&&gripDepth<=100&&gripDepth>=gripWidth+15&&['round','square'].includes(variant)){
+     o.hardware={gripWidth,gripDepth,variant};o.d=gripDepth;
+    }
+   }
+  }
   if(data.standardAccessory&&item.category==='maniglia'&&data.technicalSpec.holes?.length===2){
    const [a,b]=data.technicalSpec.holes,span=Math.hypot(b.x-a.x,b.y-a.y)+30;
-   o.w=Math.abs(b.x-a.x)>Math.abs(b.y-a.y)?span:25;o.h=Math.abs(b.x-a.x)>Math.abs(b.y-a.y)?25:span;
+   const width=Math.max(25,N(o.hardware?.gripWidth,20));o.w=Math.abs(b.x-a.x)>Math.abs(b.y-a.y)?span:width;o.h=Math.abs(b.x-a.x)>Math.abs(b.y-a.y)?width:span;
   }
   linkedAccessoryPosition(o);
   return o;
@@ -1562,7 +1571,8 @@ function curvedShowerGeometry(Three,o){
 const metalFinishes={
  satin:{label:'Acciaio satinato',color:0x8a9196,metalness:.91,roughness:.32},
  chrome:{label:'Cromato',color:0xb6b9be,metalness:1,roughness:.16},
- black:{label:'Nero opaco',color:0x242629,metalness:.68,roughness:.43}
+ black:{label:'Nero opaco',color:0x242629,metalness:.68,roughness:.43},
+ brass:{label:'Ottone satinato',color:0xb69a60,metalness:.9,roughness:.35}
 };
 let brushedRoughness;
 function hardwareMaterial(Three,o){
@@ -2094,17 +2104,20 @@ function createMesh(o){
      }
    }else if(type==='maniglia'&&String(o.technicalId).startsWith('standard:')&&o.technicalSpec?.holes?.length===2&&(!o.mountEdge||o.mountEdge==='free')){
      const [a,b]=o.technicalSpec.holes;
-     const gripDepth=32;
-     // Standard grips follow their actual drilling centres, including horizontal versions.
-     const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy),radius=10;
+     // Standard grips follow drilling centres. Legacy default shape stays unchanged.
+     const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy),radius=N(o.hardware?.gripWidth,20)/2;
+     const gripDepth=o.hardware?N(o.hardware.gripDepth,45)-radius:32;
      const half=length/2+15;
-     const grip=turned([[0,-half],[radius-1.6,-half],[radius,-half+2],[radius,half-2],[radius-1.6,half],[0,half]],(a.x+b.x)/2,(a.y+b.y)/2,gripDepth,metal,'y');
+     let grip;
+     if(o.hardware?.variant==='square')grip=add(new Three.BoxGeometry(radius*2,half*2,radius*2),(a.x+b.x)/2,(a.y+b.y)/2,gripDepth,metal);
+     else grip=turned([[0,-half],[radius-1.6,-half],[radius,-half+2],[radius,half-2],[radius-1.6,half],[0,half]],(a.x+b.x)/2,(a.y+b.y)/2,gripDepth,metal,'y');
      grip.rotation.z=-Math.atan2(dx,dy);
      const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
      for(const h of [a,b]){
       add(new Three.CylinderGeometry(11,11,2,40),h.x,h.y,1,seal).rotation.x=Math.PI/2;
       turned([[0,-2],[11,-2],[13,-1],[13,1],[11,2],[0,2]],h.x,h.y,4);
-      turned([[0,-14],[8,-14],[7,-12],[7,12],[8,14],[0,14]],h.x,h.y,17);
+      const postLength=Math.max(4,gripDepth-4),postHalf=postLength/2;
+      turned([[0,-postHalf],[8,-postHalf],[7,-Math.max(0,postHalf-2)],[7,Math.max(0,postHalf-2)],[8,postHalf],[0,postHalf]],h.x,h.y,4+postHalf);
       washer(h.x,h.y,-glassT/2,Math.max(1,N(h.r,6)-.5),glassT).name='Perno passante';
       washer(h.x,h.y,-glassT-1,11,2,seal);washer(h.x,h.y,-glassT-4,13,4);screw(h.x,h.y,-glassT-7,4,-1);
      }
@@ -3816,7 +3829,7 @@ function cost(k,v){model()[k]=N(v);updatePricing();saveState();queueAutosave()}
 window.VSTechBridge={mounted(ownerId){
  return model().objects.filter(o=>o.attachTo===ownerId&&o.technicalId&&o.technicalSpec).map(o=>({
   existingId:o.id,x:o.localX,y:o.localY,anchor:o.verticalAnchor,item:{id:o.technicalId,name:o.name,code:o.technicalCode,category:o.accessoryType,
-   status:'approved',glass_min:0,glass_max:100,standard:!!o.standardAccessory||String(o.technicalId).startsWith('standard:'),dimensions:{w:o.w,h:o.h,d:o.d},price:o.technicalUnitPrice,cut_spec:structuredClone(o.technicalSpec),mountEdge:o.mountEdge||'free'}
+   status:'approved',glass_min:0,glass_max:100,standard:!!o.standardAccessory||String(o.technicalId).startsWith('standard:'),dimensions:{w:o.w,h:o.h,d:o.d},hardware:o.hardware?structuredClone(o.hardware):undefined,metalFinish:o.metalFinish,price:o.technicalUnitPrice,cut_spec:structuredClone(o.technicalSpec),mountEdge:o.mountEdge||'free'}
  }));
 },selected(){const o=model().objects.find(v=>v.id===U.selected&&['glass','mirror'].includes(v.kind));return o?structuredClone(o):null},validate:(item,x,y)=>{const {ok,error}=technicalPlacement(item,x,y);return {ok,error}},orient:orientTechnicalItem,validateBatch:placements=>{const {ok,error}=prepareTechnicalBatch(placements);return {ok,error}},placeBatch:placeTechnicalBatch,place:placeTechnicalAccessory};
 // Shared project objects: CAD never keeps an independent copy of a panel.
