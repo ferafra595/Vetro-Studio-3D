@@ -25,10 +25,21 @@ const labels={scala:'Scale',parapetto:'Parapetti e ringhiere',doccia:'Box doccia
 let U={tab:'objects',right:true,drawer:true,selected:null,mode:'orbit',snap:true,theme:'modern',cameraTarget:null,mouse:null,shape:null,undo:[],redo:[],timer:null,autosave:null,loading:false};
 const object=(kind,name,x,y,z,w,h,d,ext={})=>({id:uid(),kind,name,x:mm(x),y:mm(y),z:mm(z),w:mm(w),h:mm(h),d:mm(d),ry:0,rx:0,rz:0,...ext});
 function model(){let m=S.current.model;m.objects??=[];m.studio??={category:'doccia',template:'D01',settings:{}};return m}
-function remember(){if(!S.current)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));if(U.undo.length>80)U.undo.shift();U.redo=[]}
-function restore(json){doorPreviews.clear();let state=JSON.parse(json);const selected=U.selected;model().objects=state.objects;model().studio=state.studio;if(state.type!==undefined)model().type=state.type;U.selected=state.objects.some(o=>o.id===selected)?selected:null;refresh(true)}
-function undo(){if(!U.undo.length)return;U.redo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));restore(U.undo.pop())}
-function redo(){if(!U.redo.length)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));restore(U.redo.pop())}
+function historySnapshot(){const m=model();return JSON.stringify({objects:m.objects,studio:m.studio,type:m.type})}
+function remember(){if(!S.current)return;U.undo.push(historySnapshot());if(U.undo.length>80)U.undo.shift();U.redo=[]}
+function restore(json){doorPreviews.clear();const state=JSON.parse(json),m=model(),selected=U.selected;m.objects=state.objects;m.studio=state.studio;if(Object.hasOwn(state,'type'))m.type=state.type;else delete m.type;U.cat=m.studio.category in catalog?m.studio.category:'doccia';U.selected=state.objects.some(o=>o.id===selected)?selected:null;refresh(true);if(S.view==='cad'&&!$id('cadRoot')&&$id('page'))$id('page').innerHTML=cadPage()}
+function undo(){if(!S.current||!U.undo.length||$id('cadRoot'))return false;U.redo.push(historySnapshot());restore(U.undo.pop());return true}
+function redo(){if(!S.current||!U.redo.length||$id('cadRoot'))return false;U.undo.push(historySnapshot());restore(U.redo.pop());return true}
+// Parent-first traversal. Reject cycles before recording history or changing any object.
+function attachmentTree(objects,id){
+ const children=new Map(),seen=new Set([id]),queue=[id],descendants=[];
+ for(const o of objects){if(!o.attachTo)continue;if(!children.has(o.attachTo))children.set(o.attachTo,[]);children.get(o.attachTo).push(o)}
+ for(let i=0;i<queue.length;i++)for(const child of children.get(queue[i])||[]){
+  if(seen.has(child.id))return {error:'Collegamento ciclico o identificativo duplicato nell’assemblaggio'};
+  seen.add(child.id);queue.push(child.id);descendants.push(child)
+ }
+ return {descendants,ids:seen}
+}
 function push(a,kind,name,x,y,z,w,h,d,ext={}){a.push(object(kind,name,x,y,z,w,h,d,ext));return a[a.length-1]}
 const VEC=(x,z)=>({x,z}),shift=(p,d,a)=>VEC(p.x+d.x*a,p.z+d.z*a);
 function runStairs(c,describe=null){
@@ -658,7 +669,7 @@ function resetPresentation(){
 }
 function choose(cat,code){if(model().studio.customAssignment&&!confirm('Cambiare modello sostituirà le lastre personalizzate. Usa Applica a modello 3D per conservarle. Continuare?'))return;const entry=catalog[cat]?.find(t=>t[0]===code);if(!entry)return;doorPreviews.clear();remember();const result=build(cat,entry);model().objects=result.objects;model().studio=result.studio;model().type=cat;resetPresentation();U.selected=null;U.tab='objects';U.drawer=true;refresh(true);frameModel();if(V?.bathroom?.visible)roomView()}
 function blank(){remember();model().objects=[];model().studio={category:'libero',template:null,settings:{}};U.selected=null;refresh(true)}
-function refresh(modelChanged=false){if(modelChanged)drawScene();renderSidebar();renderProps();updatePricing();updateTitle();queueAutosave()}
+function refresh(modelChanged=false){if(modelChanged)drawScene();renderSidebar();renderProps();updatePricing();updateTitle();const undoButton=$id('cadProjectUndo'),redoButton=$id('cadProjectRedo');if(undoButton)undoButton.disabled=!U.undo.length;if(redoButton)redoButton.disabled=!U.redo.length;queueAutosave()}
 function queueAutosave(){
  clearTimeout(U.timer);const project=S.current,id=project?.id;if(!id)return;
  U.timer=setTimeout(async()=>{
@@ -848,7 +859,7 @@ function cadPage(){
  if(S.me?.capabilities?.enterprise===false)return '<div class="panel">CAD 2D riservato al piano Enterprise.</div>';
  initProject();
  const panels=glassPanels(),active=model().objects.find(o=>o.id===U.selected),selected=panels.find(o=>o.id===(active?.attachTo||active?.id));
- return `<div class="panel"><div class="flex wrap"><div><h2>${esc(S.current.title)}</h2><p class="small">CAD 2D · Tutte le lastre · ${S.current.id?'Revisione '+S.current.revision:'Nuovo progetto'}</p></div><div class="actions"><button class="btn primary" onclick="VS.addCadPanel()">＋ Aggiungi lastra</button><button class="btn" onclick="VS.newCadProject()">Nuovo progetto 2D</button><button class="btn" onclick="VS.openCadArchive()">Apri progetto salvato</button><button class="btn" onclick="VS.show3D()">Apri 3D</button><button class="btn primary" onclick="VS.openAssembly()">Assembla 3D</button><button class="btn" onclick="VS.openModelAssignment()">Applica a modello 3D</button><button class="btn" onclick="saveCurrent()">Salva progetto</button></div></div>
+ return `<div class="panel"><div class="flex wrap"><div><h2>${esc(S.current.title)}</h2><p class="small">CAD 2D · Tutte le lastre · ${S.current.id?'Revisione '+S.current.revision:'Nuovo progetto'}</p></div><div class="actions"><button class="btn primary" onclick="VS.addCadPanel()">＋ Aggiungi lastra</button><button class="btn" onclick="VS.newCadProject()">Nuovo progetto 2D</button><button class="btn" onclick="VS.openCadArchive()">Apri progetto salvato</button><button class="btn" onclick="VS.show3D()">Apri 3D</button><button class="btn primary" onclick="VS.openAssembly()">Assembla 3D</button><button class="btn" onclick="VS.openModelAssignment()">Applica a modello 3D</button><button class="btn" id="cadProjectUndo" onclick="VS.undo()" title="Annulla modifica progetto" ${U.undo.length?'':'disabled'}>Annulla</button><button class="btn" id="cadProjectRedo" onclick="VS.redo()" title="Ripristina modifica progetto" ${U.redo.length?'':'disabled'}>Ripristina</button><button class="btn" onclick="saveCurrent()">Salva progetto</button></div></div>
  ${cadOverview()}
  <details class="cadOverviewPlan"><summary>Posizione nel montaggio 3D · vista dall’alto</summary>${cadPlan(panels)}</details>
  <select id="vsCadPanel" hidden>${panels.map(o=>`<option value="${esc(o.id)}" ${o.id===selected?.id?'selected':''}>${esc(o.name)}</option>`).join('')}</select>
@@ -889,31 +900,31 @@ function assemblyTransform(id,values){
  const keys=['x','y','z','rx','ry','rz'];
  if(keys.some(k=>!Number.isFinite(values[k])))return {ok:false,error:'Inserisci coordinate e angoli numerici'};
  const before=structuredClone(panel),next={...panel,...Object.fromEntries(keys.map(k=>[k,mm(values[k])]))};
- const objects=model().objects,updates=[],seen=new Set([id]),queue=[id],children=[];
- while(queue.length){
-  const parent=queue.shift();
-  for(const part of objects.filter(o=>o.attachTo===parent)){
-   if(seen.has(part.id))return {ok:false,error:'Collegamento ciclico nell’assemblaggio'};
-   if(part.stairBinding||part.stairAuto||part.balustradeBinding||part.storefrontBinding||part.showerBinding||part.doorBinding||part.curve||part.foldRoot||part.foldPartner)return {ok:false,error:'Elemento collegato vincolato a un modello: modifica dal CAD guidato'};
-   seen.add(part.id);queue.push(part.id);children.push(part);
-  }
- }
+ const tree=attachmentTree(model().objects,id),updates=[];
+ if(tree.error)return {ok:false,error:tree.error};
+ const children=tree.descendants;
+ if(children.some(part=>part.stairBinding||part.stairAuto||part.balustradeBinding||part.storefrontBinding||part.showerBinding||part.doorBinding||part.curve||part.foldRoot||part.foldPartner))return {ok:false,error:'Elemento collegato vincolato a un modello: modifica dal CAD guidato'};
  const Three=T(),rotationChanged=keys.slice(3).some(k=>N(before[k])!==N(next[k]));
  if(rotationChanged&&children.some(o=>!o.technicalSpec)&&!Three)return {ok:false,error:'Motore 3D non disponibile'};
  const quat=o=>new Three.Quaternion().setFromEuler(new Three.Euler(N(o.rx)*Math.PI/180,N(o.ry)*Math.PI/180,N(o.rz)*Math.PI/180,'XYZ'));
+ const originals=new Map([[id,before],...children.map(p=>[p.id,p])]),poses=new Map([[id,next]]);
  for(const part of children){
-  if(part.technicalSpec)continue;
-  const local=panelVector(before,N(part.x)-N(before.x),N(part.y)-N(before.y),N(part.z)-N(before.z),true);
-  const world=panelVector(next,...local);
-  const change={x:mm(next.x+world[0]),y:mm(next.y+world[1]),z:mm(next.z+world[2])};
-  if(rotationChanged){const q=quat(next).multiply(quat(before).invert()).multiply(quat(part)),e=new Three.Euler().setFromQuaternion(q,'XYZ');Object.assign(change,{rx:mm(e.x*180/Math.PI),ry:mm(e.y*180/Math.PI),rz:mm(e.z*180/Math.PI)})}
-  updates.push([part,change]);
+  const oldParent=originals.get(part.attachTo),newParent=poses.get(part.attachTo);
+  let change;
+  if(part.technicalSpec){
+   const [x,y,z]=panelVector(newParent,part.localX-newParent.w/2,part.localY-newParent.h/2,newParent.d/2);
+   change={x:mm(newParent.x+x),y:mm(newParent.y+y),z:mm(newParent.z+z),rx:N(newParent.rx),ry:N(newParent.ry),rz:N(newParent.rz)};
+  }else{
+   const local=panelVector(oldParent,N(part.x)-N(oldParent.x),N(part.y)-N(oldParent.y),N(part.z)-N(oldParent.z),true);
+   const world=panelVector(newParent,...local);
+   change={x:mm(newParent.x+world[0]),y:mm(newParent.y+world[1]),z:mm(newParent.z+world[2])};
+   if(rotationChanged){const q=quat(newParent).multiply(quat(oldParent).invert()).multiply(quat(part)),e=new Three.Euler().setFromQuaternion(q,'XYZ');Object.assign(change,{rx:mm(e.x*180/Math.PI),ry:mm(e.y*180/Math.PI),rz:mm(e.z*180/Math.PI)})}
+  }
+  if(Object.values(change).some(v=>!Number.isFinite(v)))return {ok:false,error:'Coordinate non valide in un elemento collegato'};
+  updates.push([part,change]);poses.set(part.id,{...part,...change});
  }
  remember();doorPreviews.clear();Object.assign(panel,next);
- for(const part of children){
-  if(part.technicalSpec)linkedAccessoryPosition(part);
-  else Object.assign(part,updates.find(([p])=>p===part)[1]);
- }
+ for(const [part,change] of updates)Object.assign(part,change);
  U.selected=id;refresh(true);return {ok:true};
 }
 // Assign manufacturing panels to template slots without rescaling their local geometry.
@@ -3648,7 +3659,7 @@ function edit(id,key,val){
  return true;
 }
 function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(['glass','mirror'].includes(o.kind)){const result=cadManagePanel('duplicate',o.id);if(!result.ok)toast(result.error);return result.ok;}if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
-function remove(){if(!U.selected)return;const selected=model().objects.find(o=>o.id===U.selected);if(selected&&['glass','mirror'].includes(selected.kind)){if(model().objects.some(o=>o.attachTo===selected.id)&&!confirm('Eliminare anche tutti gli accessori collegati alla lastra?'))return false;const result=cadManagePanel('delete',selected.id,{confirmLinked:true});if(!result.ok)toast(result.error);return result.ok;}if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');remember();model().objects=model().objects.filter(o=>o.id!==U.selected&&o.attachTo!==U.selected);U.selected=null;refresh(true)}
+function remove(){if(!U.selected)return;const selected=model().objects.find(o=>o.id===U.selected);if(selected&&['glass','mirror'].includes(selected.kind)){if(model().objects.some(o=>o.attachTo===selected.id)&&!confirm('Eliminare anche tutti gli accessori collegati alla lastra?'))return false;const result=cadManagePanel('delete',selected.id,{confirmLinked:true});if(!result.ok)toast(result.error);return result.ok;}if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');const tree=attachmentTree(model().objects,U.selected);if(tree.error)return toast(tree.error);if(tree.descendants.length&&!confirm('Eliminare anche tutti gli elementi collegati?'))return false;remember();model().objects=model().objects.filter(o=>!tree.ids.has(o.id));U.selected=null;refresh(true);return true}
 function applyModernScene(){remember();for(const o of model().objects){if(o.kind==='wall')o.environmentColor='#b7b7b7';if(['floor','balcony'].includes(o.kind))o.environmentColor='#c3bcae';if(o.kind==='stair')o.environmentColor='#b88c64'}refresh(true)}
 function finish(f){let o=model().objects.find(o=>o.id===U.selected);if(!isFixedEnvironment(o))return toast('Seleziona un elemento ambientale');const color=architecturalFinishes.find(([key])=>key===f)?.[2];if(color)edit(o.id,'environmentColor',color)}
 function shapeEditor(){
@@ -3914,7 +3925,10 @@ function cadManagePanel(action,id,data={}){
  const fail=error=>({ok:false,error});
  if(!['create','duplicate','rename','delete','properties'].includes(action))return fail('Operazione non valida');
  if(action!=='create'&&!source)return fail('Lastra non trovata');
- const children=source?model().objects.filter(a=>a.attachTo===source.id):[],linked=children.length>0;
+ const tree=source?attachmentTree(model().objects,id):null;
+ if(tree?.error)return fail(tree.error);
+ const linked=!!tree?.descendants.length;
+ if(source&&(source.foldRoot||source.foldPartner||source.openingType==='fold')&&['delete','duplicate'].includes(action))return fail('Lastra pieghevole: modifica il gruppo dal modello originale');
  if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&['delete','duplicate'].includes(action))return fail('Modifica il numero di lastre dal CAD guidato del modello');
  if((source?.stairBinding||source?.stairAuto||source?.balustradeBinding||source?.storefrontBinding||source?.showerBinding||source?.doorBinding)&&action==='properties'&&Number(data.thickness)!==source.d)return fail('Spessore vincolato alla configurazione del modello');
  if(action==='delete'&&linked&&data.confirmLinked!==true)return fail('Conferma anche l’eliminazione degli accessori collegati');
@@ -3935,19 +3949,24 @@ function cadManagePanel(action,id,data={}){
   model().objects.push(result);
  }else if(action==='duplicate'){
   result=structuredClone(source);result.id=uid();result.name=source.name+' (copia)';result.x=Math.max(...panels.map(p=>N(p.x)+N(p.w)/2))+100+N(result.w)/2;
-  const offset=result.x-source.x,ids=new Map([[source.id,result.id]]),patternIds=new Map();
-  for(const h of result.holes||[])if(h.patternId){if(!patternIds.has(h.patternId))patternIds.set(h.patternId,uid());h.patternId=patternIds.get(h.patternId)}
-  // Preserve every attachment, including nested descendants, with independent identifiers.
-  const descendants=[],queue=[source.id],seen=new Set(queue);
-  while(queue.length){const parent=queue.shift();for(const a of model().objects.filter(v=>v.attachTo===parent&&!seen.has(v.id))){seen.add(a.id);queue.push(a.id);descendants.push(a);ids.set(a.id,uid())}}
-  const copies=descendants.map(a=>({...structuredClone(a),id:ids.get(a.id),attachTo:ids.get(a.attachTo),x:mm(N(a.x)+offset)}));
-  // Template animation references cannot be inherited by a free copy.
-  for(const v of [result,...copies]){delete v.doorMotion;delete v.doorGroup;delete v.motionGroup}
+  const offset=result.x-source.x,ids=new Map([[source.id,result.id]]);
+  for(const a of tree.descendants)ids.set(a.id,uid());
+  const copies=tree.descendants.map(a=>({...structuredClone(a),id:ids.get(a.id),attachTo:ids.get(a.attachTo),x:mm(N(a.x)+offset)}));
+  delete result.attachTo;
+  // Regenerate pattern IDs on every copied panel and remap internal hardware references.
+  for(const v of [result,...copies]){
+   const patternIds=new Map();
+   for(const h of v.holes||[]){
+    if(h.patternId){if(!patternIds.has(h.patternId))patternIds.set(h.patternId,uid());h.patternId=patternIds.get(h.patternId)}
+    if(ids.has(h.stairBoltId))h.stairBoltId=ids.get(h.stairBoltId);
+   }
+   delete v.doorMotion;delete v.doorGroup;delete v.motionGroup
+  }
   model().objects.push(result,...copies);
-  for(const a of copies)if(a.technicalSpec&&a.attachTo===result.id)linkedAccessoryPosition(a);
+  for(const a of copies)if(a.technicalSpec)linkedAccessoryPosition(a);
  }else if(action==='rename')source.name=String(data.name).trim().slice(0,120);
  else if(action==='properties'){source.name=String(data.name).trim().slice(0,120);source.d=mm(data.thickness);if(data.material){source.kind=data.material==='mirror'?'mirror':'glass';source.glassMaterial=data.material}}
- else if(action==='delete'){const ids=new Set([id]);let changed=true;while(changed){changed=false;for(const o of model().objects)if(ids.has(o.attachTo)&&!ids.has(o.id)){ids.add(o.id);changed=true}}model().objects=model().objects.filter(o=>!ids.has(o.id));result=glassPanels()[0]||null;}
+ else if(action==='delete'){model().objects=model().objects.filter(o=>!tree.ids.has(o.id));result=glassPanels()[0]||null;}
  U.selected=result?.id||null;refresh(true);return {ok:true,id:U.selected};
 }
 window.VSCADBridge={
@@ -3961,7 +3980,7 @@ window.VSCADBridge={
  removeFitting(id){
   const part=model().objects.find(o=>o.id===id&&o.technicalSpec&&o.attachTo===U.selected);
   if(!part)return {ok:false,error:'Accessorio non disponibile sulla lastra selezionata'};
-  remember();model().objects=model().objects.filter(o=>o.id!==id&&o.attachTo!==id);refresh(true);return {ok:true};
+  const tree=attachmentTree(model().objects,id);if(tree.error)return {ok:false,error:tree.error};remember();model().objects=model().objects.filter(o=>!tree.ids.has(o.id));refresh(true);return {ok:true};
  },
  moveFitting:moveFittingTo,
  resizeHeight:(id,height)=>edit(id,'h',height),
@@ -4075,7 +4094,7 @@ style.textContent+=`
 .vsCadHead h3{margin:0 0 6px}.vsCadTools,.vsCadActions{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:12px 0}.vsCadTools label{font-size:12px}.vsCadTools select{width:auto;min-width:105px;padding:7px}.vsCadDrawing{height:min(53vh,460px);background:#eaf0f3;border:1px solid #cddce2;border-radius:12px;overflow:hidden}.vsCadDrawing svg{width:100%;height:100%;touch-action:none}.vsCadStatus{margin:8px 0;padding:9px 12px;border-radius:7px;font-size:12px}.vsCadOk{background:#e9f6f1;color:#146c57}.vsCadError{background:#fff0ed;color:#a13b26}.vsCadTabs{display:grid;grid-template-columns:1fr 1fr;gap:16px}.vsCadTabs h4{margin:5px 0}.vsCadField{display:flex;gap:6px;align-items:center;margin:5px 0}.vsCadField b{width:28px;font-size:11px}.vsCadField label{font-size:10px;color:#667f8a;flex:1}.vsCadField input{width:100%;padding:6px;font-size:12px;border:1px solid #c9dbe1;border-radius:6px}.vsCadField button{background:#fff;border:1px solid #dde6e8;border-radius:6px;cursor:pointer}.modal>div:has(.vsCadDrawing){width:min(1020px,98vw);max-height:94vh}@media(max-width:700px){.vsCadTabs{grid-template-columns:1fr}.vsCadDrawing{height:330px}}
 `;
 document.head.append(style);
-document.addEventListener('keydown',e=>{if(!document.body.classList.contains('vsActive'))return;if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}else if(e.key==='Delete'&&U.selected){e.preventDefault();remove()}});const oldNavigate=navigate;navigate=function(v){if(v!=='designer'){document.body.classList.remove('vsActive');disposeStudio();}else document.body.classList.add('vsActive');return oldNavigate(v)};
+document.addEventListener('keydown',e=>{if($id('cadRoot')||(!document.body.classList.contains('vsActive')&&S.view!=='cad'))return;if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}else if(e.key==='Delete'&&U.selected&&document.body.classList.contains('vsActive')){e.preventDefault();remove()}});const oldNavigate=navigate;navigate=function(v){if(v!=='designer'){document.body.classList.remove('vsActive');disposeStudio();}else document.body.classList.add('vsActive');return oldNavigate(v)};
 
 // Read-only export context: reuse the existing geometry engine synchronously, then restore editor state.
 window.VS.productionExport=function(payload,panelId,format,printWindow=null){
