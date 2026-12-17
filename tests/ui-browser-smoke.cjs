@@ -96,6 +96,25 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  const rotated=await page.evaluate(()=>S.current.model.objects.find(o=>o.technicalId==='standard:handle'));
  assert.equal(rotated.ry,90);assert.equal(rotated.localX,resized.localX);assert.deepEqual(rotated.technicalSpec,resized.technicalSpec);
  console.log('PASS CAD shared resize, rejected transaction and rigid pose '+viewport.width+'px');
+ // The project history must restore the whole assembly, not merely its selected panel.
+ const history=await page.evaluate(()=>{
+  window.VSCAD2D.close();
+  const original=JSON.stringify(S.current.model.objects);
+  VS.select('p-test');
+  VS.duplicate();
+  const duplicated=JSON.stringify(S.current.model.objects);
+  const copies=S.current.model.objects.filter(o=>o.kind==='glass'&&o.id!=='p-test');
+  const copy=copies[0];
+  const parts=S.current.model.objects.filter(o=>o.attachTo===copy?.id);
+  VS.undo();const undo=JSON.stringify(S.current.model.objects)===original;
+  VS.redo();const redo=JSON.stringify(S.current.model.objects)===duplicated;
+  VS.undo();
+  VS.openCad('p-test');
+  return {count:copies.length,parts:parts.length,undo,redo};
+ });
+ assert.equal(history.count,1);assert.equal(history.parts,2);assert.ok(history.undo&&history.redo);
+ console.log('PASS CAD assembly duplication and project undo/redo '+viewport.width+'px');
+
  await page.evaluate(()=>saveCurrent());const savedObjects=JSON.stringify(saved.model.objects);
  await page.evaluate(()=>{window.VSCAD2D.close();return VS.loadCadProject('cad-test')});
  await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
