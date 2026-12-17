@@ -757,10 +757,10 @@ function renderProps(){
  const openingFields=o.kind==='glass'?`<label class="label">Apertura<select class="field" onchange="VS.setOpening('${o.id}','openingType',this.value)"><option value="">Da modello</option>${[['fixed','Fissa'],['swing','Battente'],['slide','Scorrevole']].map(([value,label])=>`<option value="${value}" ${value===o.openingType?'selected':''}>${label}</option>`).join('')}</select></label>
  ${o.openingType==='slide'?`<label class="label">Verso di scorrimento<select class="field" onchange="VS.setOpening('${o.id}','openingSide',Number(this.value))"><option value="-1">Sinistra</option><option value="1" ${o.openingSide===1?'selected':''}>Destra</option></select></label>`:''}`:'';
  const fit=renderMeshes.get(o.id)?.userData.hingeFit;
- const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(fit==='manual'?'Montaggio calibrato in libreria · verifica asse di apertura.':fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
+ const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(o.sharedMount?'Anteprima schematica di entrambi i lati: non è il modello del produttore.':fit==='manual'?'Montaggio calibrato in libreria · verifica asse di apertura.':fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
  const assetStatus=renderMeshes.get(o.id)?.userData.assetStatus;
- const assetLabel=o.technicalId&&!String(o.technicalId).startsWith('standard:')?(assetStatus==='original'?'Modello GLB originale caricato':assetStatus==='loading'?'Caricamento modello originale…':assetStatus==='fallback'?'GLB non disponibile: modello indicativo':'Anteprima modello indicativo'):'';
- const mounting=o.technicalSpec?`<p class="small">${esc(assetLabel)}</p><p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
+ const assetLabel=o.sharedMount?'Modello condiviso indicativo':o.technicalId&&!String(o.technicalId).startsWith('standard:')?(assetStatus==='original'?'Modello GLB originale caricato':assetStatus==='loading'?'Caricamento modello originale…':assetStatus==='fallback'?'GLB non disponibile: modello indicativo':'Anteprima modello indicativo'):'';
+ const mounting=o.sharedMount?`<p class="small">${esc(assetLabel)} · ${esc(hingeFit)}</p>`:o.technicalSpec?`<p class="small">${esc(assetLabel)}</p><p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
  el.innerHTML=`<label class="label">Nome<input class="field" value="${esc(o.name)}" onchange="VS.edit('${o.id}','name',this.value)"></label>
  ${fitting}
  ${o.technicalSpec&&o.accessoryType==='cerniera'&&['left','right'].includes(o.mountEdge)?`<button class="btn" onclick="VS.openSharedFitting('${o.id}')">${o.sharedMount?'Scollega seconda lastra':'Collega seconda lastra'}</button>`:''}
@@ -1402,7 +1402,7 @@ const cutCoordinate=n=>Math.round(n*10000)/10000;
 function sharedFittings(panelId,objects=model().objects){return objects.filter(o=>o.sharedMount&&(o.attachTo===panelId||o.sharedMount.panelId===panelId))}
 function mountOnPanel(o,panelId){
  if(o.attachTo===panelId)return o;
- if(o.sharedMount?.panelId===panelId)return {...o,...o.sharedMount,attachTo:panelId,secondary:true};
+ if(o.sharedMount?.panelId===panelId){const sheet=o.sharedMount.config?.sheet;return {...o,...o.sharedMount,attachTo:panelId,secondary:true,...(sheet?{technicalId:sheet.id,technicalCode:sheet.code,technicalUpdatedAt:sheet.updated_at}:{})}};
  return null;
 }
 function panelMounts(panelId,objects=model().objects){return objects.map(o=>mountOnPanel(o,panelId)).filter(o=>o?.kind==='accessory'&&o.technicalSpec)}
@@ -1410,23 +1410,67 @@ function sharedPanelEligible(p){
  const rectangle=!p?.shape?.length||p.shape.length===4&&p.shape.every(([x,y])=>[0,p.w].some(v=>Math.abs(v-x)<.01)&&[0,p.h].some(v=>Math.abs(v-y)<.01));
  return rectangle&&p?.kind==='glass'&&!p.attachTo&&!p.curve&&!p.foldRoot&&!p.foldPartner&&!p.stairBinding&&!p.stairAuto&&!p.balustradeBinding&&!p.storefrontBinding&&!p.showerBinding&&!p.doorBinding&&!doorOpening(p)&&!N(p.rx)&&!N(p.rz);
 }
-function sharedMountPlan(part,targetId,gap,confirmed,y=part?.localY,objects=model().objects){
+// Closed-position edge geometry, measured between glass mid-plane vertical edges.
+function sharedEdgePoint(panel,edge,y=panel.h/2){
+ const v=panelVector(panel,edge==='right'?panel.w/2:-panel.w/2,y-panel.h/2,0);
+ return [panel.x+v[0],panel.y+v[1],panel.z+v[2]];
+}
+function sharedGlassOverlap(a,b){
+ const axes=p=>{const [x,,z]=panelVector(p,1,0,0),[nx,,nz]=panelVector(p,0,0,1);return [[x,z],[nx,nz]]};
+ const aa=axes(a),bb=axes(b),dot=(u,v)=>u[0]*v[0]+u[1]*v[1];
+ const extent=(p,basis,axis)=>p.w/2*Math.abs(dot(basis[0],axis))+p.d/2*Math.abs(dot(basis[1],axis));
+ const delta=[b.x-a.x,b.z-a.z];
+ return [...aa,...bb].every(axis=>extent(a,aa,axis)+extent(b,bb,axis)-Math.abs(dot(delta,axis))>.01);
+}
+function sharedSideSheet(item){
+ if(!item||item.status!=='approved'||item.category!=='cerniera'||!item.id)throw Error('Secondo lato: seleziona una scheda cerniera approvata');
+ const min=Number(item.glass_min),max=Number(item.glass_max),spec=typeof item.cut_spec==='string'?JSON.parse(item.cut_spec):item.cut_spec;
+ if(!Number.isFinite(min)||!Number.isFinite(max)||min<=0||max<min||!spec||!Array.isArray(spec.holes)||!Array.isArray(spec.cutouts)||!spec.holes.length&&!spec.cutouts.length)throw Error('Scheda del secondo lato incompleta');
+ if(spec.holes.some(h=>![h.x,h.y,h.r].every(Number.isFinite)||h.r<=0)||spec.cutouts.some(poly=>!Array.isArray(poly)||poly.length<3||poly.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite))))throw Error('Quote della seconda scheda non valide');
+ return {id:String(item.id),code:String(item.code||''),category:'cerniera',status:'approved',glass_min:min,glass_max:max,cut_spec:structuredClone(spec),updated_at:item.updated_at||null};
+}
+function sharedMountPlan(part,targetId,gap,confirmed,y=part?.localY,objects=model().objects,config=part?.sharedMount?.config||null){
  const fail=error=>({ok:false,error});
- if(!confirmed)return fail('Conferma da scheda tecnica la lavorazione speculare e il giunto');
+ if(!confirmed)return fail('Conferma da scheda tecnica lavorazioni, spessori, angolo e giunto');
  if(!part?.technicalSpec||(!part.technicalSpec.holes?.length&&!part.technicalSpec.cutouts?.length)||part.accessoryType!=='cerniera'||!['left','right'].includes(part.mountEdge))return fail('Seleziona una cerniera tecnica montata su un bordo verticale');
  if(!Number.isFinite(gap)||gap<0||gap>100||!Number.isFinite(y))return fail('Inserisci giunto e quota validi (mm)');
  const a=objects.find(o=>o.id===part.attachTo),b=objects.find(o=>o.id===targetId);
  if(a===b||!sharedPanelEligible(a)||!sharedPanelEligible(b)||model().studio.category!=='libero')return fail('Supportate due lastre fisse, piane e libere, nello stesso progetto libero');
- if(Math.abs(a.d-b.d)>.01)return fail('Spessori differenti: serve una scheda dedicata');
+ if(![a,b].every(p=>['x','y','z','w','h','d'].every(k=>Number.isFinite(p[k]))&&(p.ry===undefined||Number.isFinite(p.ry))&&p.w>0&&p.h>0&&p.d>0))return fail('Posizione o dimensioni delle lastre non valide');
+ const angle=config?.angle??0,offsetY=config?.offsetY??0;
+ if(![0,45,90,135].includes(angle)||!Number.isFinite(offsetY)||Math.abs(offsetY)>1000)return fail('Angolo o dislivello del secondo datum non valido');
+ let sheet=null;
+ if(config?.sheet)try{sheet=sharedSideSheet(config.sheet)}catch(e){return fail(e.message)}
+ if(sheet){if(b.d<sheet.glass_min||b.d>sheet.glass_max)return fail('Spessore della seconda lastra incompatibile con la sua scheda')}
+ else if(Math.abs(a.d-b.d)>.01)return fail('Spessori differenti: seleziona la scheda approvata per il secondo lato');
  const rotation=((N(b.ry)-N(a.ry)+180)%360+360)%360-180;
  const [dx,dy,dz]=panelVector(a,b.x-a.x,b.y-a.y,b.z-a.z,true);
- if(Math.abs(rotation)>.01||Math.abs(dz)>.1)return fail('Lastre non complanari o con rotazioni differenti');
- const side=part.mountEdge==='right'?1:-1,actualGap=side*dx-(a.w+b.w)/2;
- if(Math.abs(actualGap-gap)>.1)return fail('Giunto effettivo '+mm(actualGap)+' mm diverso dalla quota indicata');
- const edge=side===1?'left':'right',spec=orientTechnicalItem({cut_spec:part.technicalSpec},'right').cut_spec;
- const aX=part.localX,bX=cutCoordinate((side===1?0:b.w)+((part.mountEdge==='right'?a.w:0)-aX));
- const bY=cutCoordinate(y-a.h/2-dy+b.h/2);
+ if(Math.abs(Math.abs(rotation)-angle)>.05)return fail('Rotazione effettiva '+mm(Math.abs(rotation))+'° diversa dall’angolo indicato');
+ const side=part.mountEdge==='right'?1:-1,opposite=side===1?'left':'right';
+ const edge=config?.edge||opposite;
+ if(!['left','right'].includes(edge)||angle===0&&edge!==opposite)return fail('Bordo secondario non compatibile');
+ if(angle>0&&!config?.edge)return fail('Per una cerniera angolare scegli il bordo secondario');
+ if(angle===0){
+  if(Math.abs(dz)>.1)return fail('Lastre non complanari');
+  const actualGap=side*dx-(a.w+b.w)/2;
+  if(Math.abs(actualGap-gap)>.1)return fail('Giunto effettivo '+mm(actualGap)+' mm diverso dalla quota indicata');
+ }else{
+  const ea=sharedEdgePoint(a,part.mountEdge),eb=sharedEdgePoint(b,edge),vx=eb[0]-ea[0],vz=eb[2]-ea[2];
+  const distance=Math.hypot(vx,vz);
+  if(Math.abs(distance-gap)>.1)return fail('Distanza tra assi dei bordi '+mm(distance)+' mm diversa dalla quota indicata');
+  const va=panelVector(a,side,0,0),vb=panelVector(b,edge==='right'?1:-1,0,0);
+  if(va[0]*vx+va[2]*vz<-.1||vb[0]*vx+vb[2]*vz>.1)return fail('I bordi selezionati non si fronteggiano');
+ }
+ if(sharedGlassOverlap(a,b))return fail('Interferenza: gli spessori delle lastre si sovrappongono');
+ const spec=sheet?orientTechnicalItem(sheet,edge).cut_spec:edge===part.mountEdge?structuredClone(part.technicalSpec):orientTechnicalItem({cut_spec:part.technicalSpec},'right').cut_spec;
+ const aX=part.localX;
+ const coords=(spec.cutouts||[]).flat().map(p=>p[0]),extent=coords.length?(edge==='right'?Math.max(...coords):Math.min(...coords)):0;
+ const mirroredOffset=edge===part.mountEdge?aX-(part.mountEdge==='right'?a.w:0):(part.mountEdge==='right'?a.w:0)-aX;
+ const bX=cutCoordinate((edge==='right'?b.w:0)+(sheet?-extent:mirroredOffset));
+ const bY=cutCoordinate(y-a.h/2-dy+b.h/2+offsetY);
  if(![aX,bX,bY].every(Number.isFinite)||y<0||y>a.h||bY<0||bY>b.h)return fail('Quota di fissaggio fuori dall’ingombro delle lastre');
+ const bottom=Math.max(a.y-a.h/2,b.y-b.h/2),top=Math.min(a.y+a.h/2,b.y+b.h/2),ya=a.y-a.h/2+y,yb=b.y-b.h/2+bY;
+ if(top<=bottom||Math.min(ya,yb)<bottom-.01||Math.max(ya,yb)>top+.01)return fail('I datum della cerniera devono rientrare nella zona verticale comune');
  for(const [panel,pattern,x,localY] of [[a,part.technicalSpec,aX,y],[b,spec,bX,bY]]){
   const error=technicalPatternValid(panel,pattern,x,localY,part.id);
   if(error)return fail(panel.name+' · '+error);
@@ -1436,12 +1480,15 @@ function sharedMountPlan(part,targetId,gap,confirmed,y=part?.localY,objects=mode
    try{for(const a of added)for(const b of existing){const overlap=window.polygonClipping.intersection([a],[b]);if(overlap.some(poly=>poly.some(ring=>Math.abs(window.VSGeometry.signedArea(ring))>.0001)))return fail(panel.name+' · Scasso sovrapposto a un’altra lavorazione')}}catch(e){return fail(panel.name+' · Impossibile verificare gli scassi sovrapposti')}
   }
  }
- return {ok:true,mount:{panelId:b.id,localX:bX,localY:bY,technicalSpec:structuredClone(spec),mountEdge:edge,gap,confirmed:true}};
+ const mount={panelId:b.id,localX:bX,localY:bY,technicalSpec:structuredClone(spec),mountEdge:edge,gap,confirmed:true};
+ // Legacy straight symmetric mounts retain their original serialized representation.
+ if(config)mount.config={angle,edge,offsetY,sheet};
+ return {ok:true,mount};
 }
-function linkSharedFitting(id,targetId,gap,confirmed){
+function linkSharedFitting(id,targetId,gap,confirmed,config=null){
  const part=model().objects.find(o=>o.id===id);
  if(part?.sharedMount)return {ok:false,error:'Accessorio già collegato a due lastre'};
- const plan=sharedMountPlan(part,targetId,gap,confirmed);
+ const plan=sharedMountPlan(part,targetId,gap,confirmed,part?.localY,model().objects,config);
  if(!plan.ok)return plan;
  remember();part.sharedMount=plan.mount;doorPreviews.clear();refresh(true);return {ok:true};
 }
@@ -1493,9 +1540,18 @@ function openSharedFitting(id,panelId=null){
  }
  if(model().studio.category!=='libero'||!sharedPanelEligible(glassPanels().find(p=>p.id===part.attachTo)))return toast('Disponibile per lastre rettangolari fisse nel progetto libero');
  const candidates=glassPanels().filter(p=>p.id!==part.attachTo&&sharedPanelEligible(p));
- if(!candidates.length)return toast('Aggiungi una seconda lastra fissa e complanare');
- openModal(`<div class="vsAssembly"><h3>Collega seconda lastra</h3><p class="small">Cerniera in linea con lavorazioni speculari. Entrambe le lastre devono essere fisse, dello stesso spessore e già posizionate con il giunto corretto.</p><form id="vsSharedForm"><label>Seconda lastra<select class="field" name="panel">${candidates.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label><label>Giunto da scheda tecnica (mm)<input class="field" name="gap" type="number" step="0.1" min="0" max="100" required></label><label><input name="confirmed" type="checkbox" required> Ho verificato la scheda della cerniera: il secondo lato richiede lavorazioni speculari e questo giunto.</label><p class="small">Anteprima 3D indicativa: nessuna verifica di portata o certificazione del montaggio.</p><p id="vsSharedError" role="status" class="danger"></p><button class="btn primary" type="submit">Collega lastra</button></form></div>`);
- $id('vsSharedForm').onsubmit=e=>{e.preventDefault();const f=e.currentTarget.elements,r=linkSharedFitting(id,f.panel.value,f.gap.valueAsNumber,f.confirmed.checked);if(!r.ok){$id('vsSharedError').textContent=r.error;return}closeModal();reopen();toast('Accessorio condiviso collegato')};
+ if(!candidates.length)return toast('Aggiungi una seconda lastra fissa');
+ openModal(`<div class="vsAssembly"><h3>Collega seconda lastra</h3><p class="small">Posiziona prima le lastre nel 3D. Per un angolo misura il giunto tra gli assi dei due bordi verticali (a metà spessore), non tra le facce.</p><form id="vsSharedForm"><label>Seconda lastra<select class="field" name="panel">${candidates.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label><div class="vsFieldGrid"><label>Rotazione relativa<select class="field" name="angle"><option value="0">0° · in linea</option><option value="45">45°</option><option value="90">90°</option><option value="135">135°</option></select></label><label>Bordo seconda lastra<select class="field" name="edge"><option value="">Automatico in linea</option><option value="left">Sinistro</option><option value="right">Destro</option></select></label><label>Giunto da scheda tecnica (mm)<input class="field" name="gap" type="number" step="0.1" min="0" max="100" required></label></div><label>Lavorazioni lato B<select class="field" name="sheet"><option value="">Stesso schema orientato (spessore uguale)</option></select></label><p class="small" id="vsSharedLibrary">Caricamento schede approvate…</p><label>Dislivello datum B (mm)<input class="field" name="offsetY" type="number" value="0" step="0.1" min="-1000" max="1000" required></label><label><input name="confirmed" type="checkbox" required> Ho verificato la scheda del componente reale: lavorazioni di entrambi i lati, spessori, rotazione e giunto corrispondono alla ferramenta.</label><p class="small">Anteprima 3D indicativa: non certifica la compatibilità fisica, la portata o il montaggio.</p><p id="vsSharedError" role="status" class="danger"></p><button class="btn primary" type="submit">Collega lastra</button></form></div>`);
+ const form=$id('vsSharedForm'),sheets=new Map();
+ api('/technical-accessories').then(r=>{
+  if($id('vsSharedForm')!==form)return;
+  for(const item of r.items||[]){try{const sheet=sharedSideSheet(item);sheets.set(sheet.id,sheet);form.elements.sheet.add(new Option(sheet.code+' · '+item.name+' ('+sheet.glass_min+'–'+sheet.glass_max+' mm)',sheet.id))}catch(e){/* Other categories or draft sheets are not valid side templates. */}}
+  $id('vsSharedLibrary').textContent=sheets.size?'Se diverso, seleziona lo schema approvato del secondo lato dello stesso componente.':'Nessuna scheda cerniera approvata disponibile per il secondo lato.';
+ }).catch(()=>{if($id('vsSharedForm')===form)$id('vsSharedLibrary').textContent='Libreria non disponibile: resta utilizzabile lo schema simmetrico.'});
+ form.onsubmit=e=>{e.preventDefault();const f=e.currentTarget.elements,angle=Number(f.angle.value),edge=f.edge.value,offsetY=f.offsetY.valueAsNumber,sheet=sheets.get(f.sheet.value)||null,config=angle||edge||offsetY||sheet?{angle,edge:edge||null,offsetY,sheet}:null;
+  const r=linkSharedFitting(id,f.panel.value,f.gap.valueAsNumber,f.confirmed.checked,config);
+  if(!r.ok){$id('vsSharedError').textContent=r.error;return}closeModal();reopen();toast('Accessorio condiviso collegato')};
+
 }
 function technicalHoles(o,excludedId=null,pending=[]){
  const result=(o.holes||[]).map(h=>({...h}));
@@ -2783,6 +2839,27 @@ function addDoorHinges(panel,side,group){
  }
  hingePlates.set(panel.id,plates);
 }
+function sharedHingeReference(o){
+ const Three=T(),a=model().objects.find(p=>p.id===o.attachTo),b=model().objects.find(p=>p.id===o.sharedMount?.panelId);
+ if(!a||!b)return createMesh(o);
+ const group=new Three.Group();group.position.set(o.x,o.y,o.z);group.userData.studioId=o.id;group.userData.hingeFit='shared-reference';group.userData.assetStatus='shared-reference';
+ const metal=hardwareMaterial(Three,o);
+ const add=(geometry,point,angle=0)=>{
+  const mesh=new Three.Mesh(geometry,metal);mesh.position.set(point[0]-o.x,point[1]-o.y,point[2]-o.z);mesh.rotation.y=angle*Math.PI/180;mesh.userData.studioId=o.id;mesh.userData.hardwareFinish=true;mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);return mesh;
+ };
+ const mounts=[[a,o],[b,o.sharedMount]],height=Math.max(30,Math.min(100,N(o.h,65))),width=32,plate=5,centers=[];
+ for(const [panel,mount] of mounts){
+  const edge=mount.mountEdge,sign=edge==='left'?1:-1,anchor=sharedEdgePoint(panel,edge,mount.localY);
+  centers.push(anchor);
+  for(const face of [-1,1]){
+   const [x,y,z]=panelVector(panel,sign*width/2,0,face*(panel.d/2+plate/2));
+   add(roundedSection(Three,width,height,plate,2),[anchor[0]+x,anchor[1]+y,anchor[2]+z],N(panel.ry));
+  }
+ }
+ const midpoint=centers[0].map((v,i)=>(v+centers[1][i])/2);
+ add(new Three.CylinderGeometry(5,5,height,24),midpoint);
+ return group;
+}
 function drawScene(){
  if(!V?.studio)return;
  applyStudioLighting();
@@ -2800,10 +2877,10 @@ function drawScene(){
    const drop=Math.max(0,N(o.y)-N(o.h)/2-V.bathroom.position.y);
    mesh=createMesh({...o,h:N(o.h)+drop});
    mesh.geometry.translate(0,-drop/2,0);
-  }else mesh=createMesh(o);
+  }else mesh=o.sharedMount?sharedHingeReference(o):createMesh(o);
   mesh.position.z+=closedTrackOffset(o);
   group.add(mesh);renderMeshes.set(o.id,mesh);
-  if((o.technicalId&&!o.standardAccessory&&!String(o.technicalId).startsWith('standard:'))||o.stairLibraryItem)loadTechnicalGLB(o,mesh);
+  if(!o.sharedMount&&((o.technicalId&&!o.standardAccessory&&!String(o.technicalId).startsWith('standard:'))||o.stairLibraryItem))loadTechnicalGLB(o,mesh);
  }
  if(['doccia','porta','vetrina'].includes(model().studio.category)){
   for(const panel of glassPanels()){
@@ -4183,7 +4260,7 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
   if(!window.VSGeometry.validate(shape.outline,holes).ok)return toast('Scheda bloccata: geometria non valida per '+panel.name);
   const accessories=panelMounts(panel.id);
   const holeRows=holes.map((h,n)=>`<tr><td>${n+1}</td><td>${N(h.x)}</td><td>${N(h.y)}</td><td>${mm(h.r*2)}</td><td>${h.type==='slot'?'Asola · '+N(h.length)+' mm · '+N(h.angle)+'°':'Foro'}</td></tr>`).join('');
-  const fittings=accessories.map(a=>`<li>${esc(a.technicalCode||'')} · ${esc(a.name)} · X ${N(a.localX)}, Y ${N(a.localY)} mm · ${a.technicalSpec.cutouts?.length||0} scassi</li>`).join('');
+  const fittings=accessories.map(a=>`<li>${esc(a.technicalCode||'')} · ${esc(a.name)}${a.sharedMount?' · condivisa '+N(a.sharedMount.config?.angle)+'° · lato '+(a.secondary?'B':'A'):''} · X ${N(a.localX)}, Y ${N(a.localY)} mm · ${a.technicalSpec.cutouts?.length||0} scassi</li>`).join('');
   const points=poly=>poly.map(([x,y])=>[N(x),-N(y)].join(',')).join(' ');
   const innerCuts=shape.voids.map(poly=>`<polygon points="${points(poly)}" fill="white" stroke="#333" vector-effect="non-scaling-stroke"/>`).join('');
   const drillMarks=holes.map(h=>h.type==='slot'

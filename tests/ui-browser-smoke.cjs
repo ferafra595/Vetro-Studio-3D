@@ -148,6 +148,37 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.waitForFunction(()=>!S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMount);
  assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes.length),0);
  console.log('PASS shared hinge UI, duplication and unlink '+viewport.width+'px');
+ // Angled setup with a distinct approved machining sheet for the second glass.
+ await page.route('**/api/technical-accessories**',async route=>{
+  const sheet={id:'hinge-side-b',code:'HINGE-B',name:'Schema lato B',category:'cerniera',status:'approved',glass_min:10,glass_max:14,cut_spec:JSON.stringify({holes:[{x:82,y:10,r:8}],cutouts:[[[0,-15],[22,-15],[22,15],[0,15]]],edgeNotch:true})};
+  return route.fulfill({json:{items:[sheet]}});
+ });
+ await page.evaluate(()=>{
+  VSCAD2D.close();
+  const b=S.current.model.objects.find(o=>o.id==='b');
+  Object.assign(b,{x:1010,z:-500,ry:90,d:12});
+  VS.openCad('a','shared-hinge');
+ });
+ await page.locator('#cadSharedFitting').click();
+ await page.locator('#vsSharedForm [name=angle]').selectOption('90');
+ await page.locator('#vsSharedForm [name=edge]').selectOption('left');
+ await page.locator('#vsSharedForm [name=gap]').fill('10');
+ await page.locator('#vsSharedForm [name=sheet] option[value=hinge-side-b]').waitFor({state:'attached'});
+ await page.locator('#vsSharedForm [name=sheet]').selectOption('hinge-side-b');
+ await page.locator('#vsSharedForm [name=offsetY]').fill('25');
+ await page.locator('#vsSharedForm [name=confirmed]').check();
+ await page.locator('#vsSharedForm button[type=submit]').click();
+ await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMount?.config?.angle===90);
+ await page.evaluate(()=>{VSCAD2D.close();VS.openCad('b','shared-hinge')});
+ const side=await page.evaluate(()=>VSCADBridge.selected());
+ assert.equal(side.holes[0].x,82);assert.equal(side.holes[0].y,435);assert.equal(side.holes[0].r,8);
+ await page.evaluate(()=>saveCurrent());
+ const angledSaved=JSON.stringify(saved.model.objects);
+ await page.evaluate(()=>{VSCAD2D.close();return VS.loadCadProject('cad-test')});
+ await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),angledSaved);
+ console.log('PASS angular and asymmetric hinge UI/save/reopen '+viewport.width+'px');
+
 
  assert.deepEqual(errors,[]);await page.close();
  }

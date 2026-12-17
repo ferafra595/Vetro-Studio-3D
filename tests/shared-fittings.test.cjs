@@ -48,3 +48,45 @@ test('duplicate whole connected group remaps shared references and preserves mac
  const b=f.m.objects.find(o=>o.id===copy.sharedMount.panelId);assert.equal(api.technicalHoles(b)[0].x,60);assert.equal(api.panelDeliveryIssue(b),null);assert.equal(api.pricingModel().accessories,130);
  assert.ok(api.undo());assert.equal(JSON.stringify(f.m),before);
 });
+
+const angular=(angle,gx,gz,thickness=10)=>objects=>{
+ const b=objects[1],rad=angle*Math.PI/180;
+ Object.assign(b,{ry:angle,x:1000+gx+500*Math.cos(rad),z:gz-500*Math.sin(rad),d:thickness});
+};
+test('90 degree aligned edges, mirrored machining, synchronized move, DXF and duplicate',()=>{
+ const f=setup(angular(90,8,0)),{api}=f;
+ const r=api.linkSharedFitting('hinge','b',8,true,{angle:90,edge:'left',offsetY:0});
+ assert.ok(r.ok,r.error);assert.equal(f.hinge.sharedMount.config.angle,90);
+ assert.equal(api.technicalHoles(f.b)[0].x,60);assert.equal(api.technicalGlassShape(f.b).removedArea,1200);
+ assert.equal(api.panelDeliveryIssue(f.a),null);assert.equal(api.panelDeliveryIssue(f.b),null);
+ assert.equal(api.moveSharedFitting(f.hinge,'b',0,450),null);assert.equal(f.hinge.localY,500);assert.equal(f.hinge.sharedMount.localY,450);
+ api.exportDXF('b');assert.match(f.downloaded.data,/\n10\n60\n20\n450\n/);
+ const copy=api.duplicateSharedAssembly('a');assert.ok(copy.ok,copy.error);assert.equal(api.pricingModel().accessories,130);
+ const newHinge=f.m.objects.find(o=>o.sharedMount&&o.id!=='hinge');
+ const newB=f.m.objects.find(o=>o.id===newHinge.sharedMount.panelId);assert.equal(api.panelDeliveryIssue(newB),null);
+});
+test('45 and 135 degree examples are valid, invalid gap or interpenetration is atomic',()=>{
+ for(const [angle,gx,gz] of [[45,18,0],[135,8,-18]]){
+  const f=setup(angular(angle,gx,gz)),r=f.api.linkSharedFitting('hinge','b',Math.round(Math.hypot(gx,gz)*10)/10,true,{angle,edge:'left',offsetY:0});
+  assert.ok(r.ok,r.error);assert.equal(f.api.panelDeliveryIssue(f.b),null);
+ }
+ for(const [mod,gap,options] of [[angular(90,4,0),4,{angle:90,edge:'left'}],[angular(90,8,0),7,{angle:90,edge:'left'}],[angular(90,8,0),8,{angle:45,edge:'left'}],[angular(90,8,0),8,{angle:90,edge:'right'}],[angular(90,8,0),8,{angle:90}]]){
+  const f=setup(mod),before=JSON.stringify(f.m);assert.equal(f.api.linkSharedFitting('hinge','b',gap,true,options).ok,false);assert.equal(JSON.stringify(f.m),before);assert.equal(f.U.undo.length,0);
+ }
+});
+const secondSheet={id:'side-b-approved',code:'HINGE-B',category:'cerniera',status:'approved',glass_min:10,glass_max:14,cut_spec:{holes:[{x:82,y:10,r:8}],cutouts:[[[0,-15],[22,-15],[22,15],[0,15]]],edgeNotch:true}};
+test('different thickness and non-symmetric approved side B snapshot with separate datum',()=>{
+ const f=setup(angular(90,10,0,12)),{api}=f;
+ const r=api.linkSharedFitting('hinge','b',10,true,{angle:90,edge:'left',offsetY:25,sheet:secondSheet});
+ assert.ok(r.ok,r.error);assert.equal(f.hinge.sharedMount.config.sheet.id,secondSheet.id);assert.equal(api.technicalHoles(f.a)[0].r,6);
+ const hole=api.technicalHoles(f.b)[0];assert.equal(hole.x,82);assert.equal(hole.y,385);assert.equal(hole.r,8);
+ assert.equal(api.technicalGlassShape(f.b).removedArea,660);assert.equal(api.pricingModel().accessories,65);
+ assert.equal(api.panelDeliveryIssue(f.b),null);
+ // Persisted snapshot and movement remain independent of current library contents.
+ assert.equal(api.moveSharedFitting(f.hinge,'b',0,425),null);assert.equal(api.technicalHoles(f.b)[0].y,435);assert.equal(api.panelDeliveryIssue(f.b),null);
+});
+test('different thickness without approved matching sheet or invalid second datum is rejected',()=>{
+ for(const options of [{angle:90,edge:'left'},{angle:90,edge:'left',sheet:{...secondSheet,status:'draft'}},{angle:90,edge:'left',sheet:{...secondSheet,glass_max:11}},{angle:90,edge:'left',offsetY:1000,sheet:secondSheet}]){
+  const f=setup(angular(90,10,0,12)),before=JSON.stringify(f.m);assert.equal(f.api.linkSharedFitting('hinge','b',10,true,options).ok,false);assert.equal(JSON.stringify(f.m),before);
+ }
+});
