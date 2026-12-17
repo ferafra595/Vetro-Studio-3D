@@ -3,6 +3,22 @@
 'use strict';
 let active=null, generation=0;
 const finishes={original:null,satin:{color:0xb8bec3,metalness:.92,roughness:.34},chrome:{color:0xe1e4e6,metalness:1,roughness:.12},black:{color:0x202326,metalness:.65,roughness:.46},rubber:{color:0x283238,metalness:0,roughness:.88},plastic:{color:0x333639,metalness:0,roughness:.65}};
+function patchGlb(bytes,calibration,changes=[]){
+ if(!(bytes instanceof ArrayBuffer)||bytes.byteLength<28)throw Error('GLB non valido');
+ const header=new DataView(bytes);if(header.getUint32(0,true)!==0x46546c67||header.getUint32(4,true)!==2||header.getUint32(8,true)!==bytes.byteLength||header.getUint32(16,true)!==0x4e4f534a||header.getUint32(12,true)>bytes.byteLength-20)throw Error('Intestazione GLB non valida');
+ if(calibration.enabled&&!['front','center','back'].includes(calibration.plane))throw Error('Piano di montaggio non valido');
+ if(calibration.enabled&&calibration.values.length!==6)throw Error('Calibrazione incompleta');
+   const dv=new DataView(bytes),length=dv.getUint32(12,true),doc=JSON.parse(new TextDecoder().decode(bytes.slice(20,20+length)));
+   const values=calibration.values;
+   if(calibration.enabled&&(!values.every(Number.isFinite)||values.slice(0,3).some(v=>Math.abs(v)>100000)||values.slice(3).some(v=>Math.abs(v)>360)))throw Error('Coordinate o rotazioni di calibrazione non valide');
+   doc.asset.extras={...doc.asset.extras};
+   if(calibration.enabled)doc.asset.extras.vsMountCalibration={version:1,anchor:values.slice(0,3),rotation:values.slice(3),plane:calibration.plane};else delete doc.asset.extras.vsMountCalibration;
+   const nodes=doc.nodes||[],byName=new Map();
+   for(const {name,finish} of changes){const f=finishes[finish];if(!f)continue;const match=nodes.filter(n=>n.name===name&&Number.isInteger(n.mesh));if(match.length!==1)throw Error('Componente non identificabile in modo univoco: '+name);const index=match[0].mesh;if(byName.has(index)||nodes.filter(n=>n.mesh===index).length!==1)throw Error('Mesh condivisa: finitura individuale non supportata');byName.set(index,f)}
+   for(const [index,f] of byName)for(const primitive of doc.meshes[index].primitives){const old=doc.materials?.[primitive.material]||{};doc.materials=doc.materials||[];const color={r:((f.color>>16)&255)/255,g:((f.color>>8)&255)/255,b:(f.color&255)/255};const pbr={...old.pbrMetallicRoughness,baseColorFactor:[color.r,color.g,color.b,old.pbrMetallicRoughness?.baseColorFactor?.[3]??1],metallicFactor:f.metalness,roughnessFactor:f.roughness};primitive.material=doc.materials.push({...old,pbrMetallicRoughness:pbr,extras:{...old.extras,vsManualFinish:true}})-1}
+   const encoded=new TextEncoder().encode(JSON.stringify(doc)),padded=(encoded.length+3)&~3,tail=new Uint8Array(bytes,20+length),out=new Uint8Array(20+padded+tail.length),v=new DataView(out.buffer);out.set(new Uint8Array(bytes,0,20));v.setUint32(8,out.length,true);v.setUint32(12,padded,true);out.fill(32,20,20+padded);out.set(encoded,20);out.set(tail,20+padded);
+   return out;
+}
 function close(){
  generation++;const a=active;active=null;if(!a)return;
  cancelAnimationFrame(a.frame);a.observer.disconnect();a.renderer.dispose();
@@ -82,18 +98,10 @@ async function open(id,host){
   const save=host.querySelector('[data-save]'),status=host.querySelector('[data-status]');
   save.onclick=async()=>{if(!confirm('Salvare finiture e riferimento di montaggio? Le lavorazioni non cambiano. Verifica il montaggio prima della produzione.'))return;save.disabled=true;selects.forEach(s=>s.disabled=true);try{
    // Patch only the material JSON in the original GLB; preserve all binary geometry and node transforms.
-   const dv=new DataView(bytes),length=dv.getUint32(12,true),doc=JSON.parse(new TextDecoder().decode(bytes.slice(20,20+length)));
-   const values=fields.map(f=>f.valueAsNumber);
-   if(enable.checked&&(!values.every(Number.isFinite)||values.slice(0,3).some(v=>Math.abs(v)>100000)||values.slice(3).some(v=>Math.abs(v)>360)))throw Error('Coordinate o rotazioni di calibrazione non valide');
-   doc.asset.extras={...doc.asset.extras};
-   if(enable.checked)doc.asset.extras.vsMountCalibration={version:1,anchor:values.slice(0,3),rotation:values.slice(3),plane:plane.value};else delete doc.asset.extras.vsMountCalibration;
-   const nodes=doc.nodes||[],byName=new Map();
-   for(const [i,mesh] of meshes.entries()){const f=finishes[selects[i].value];if(!f)continue;const match=nodes.filter(n=>n.name===mesh.name&&Number.isInteger(n.mesh));if(match.length!==1)throw Error('Componente non identificabile in modo univoco: '+mesh.name);const index=match[0].mesh;if(byName.has(index))throw Error('Mesh condivisa: finitura individuale non supportata');if(nodes.filter(n=>n.mesh===index).length!==1)throw Error('Mesh istanziata: finitura individuale non supportata');byName.set(index,f)}
-   for(const [index,f] of byName)for(const primitive of doc.meshes[index].primitives){const old=doc.materials?.[primitive.material]||{};doc.materials=doc.materials||[];const color=new T.Color(f.color);const pbr={...old.pbrMetallicRoughness,baseColorFactor:[color.r,color.g,color.b,old.pbrMetallicRoughness?.baseColorFactor?.[3]??1],metallicFactor:f.metalness,roughnessFactor:f.roughness};primitive.material=doc.materials.push({...old,pbrMetallicRoughness:pbr,extras:{...old.extras,vsManualFinish:true}})-1}
-   const encoded=new TextEncoder().encode(JSON.stringify(doc)),padded=(encoded.length+3)&~3,tail=new Uint8Array(bytes,20+length),out=new Uint8Array(20+padded+tail.length),v=new DataView(out.buffer);out.set(new Uint8Array(bytes,0,20));v.setUint32(8,out.length,true);v.setUint32(12,padded,true);out.fill(32,20,20+padded);out.set(encoded,20);out.set(tail,20+padded);
+   const out=patchGlb(bytes,{enabled:enable.checked,values:fields.map(f=>f.valueAsNumber),plane:plane.value},meshes.map((mesh,i)=>({name:mesh.name,finish:selects[i].value})));
    const result=await fetch('/api/technical-accessories/'+encodeURIComponent(id)+'/files/glb',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream'},body:out});if(!result.ok)throw Error('Salvataggio non riuscito (HTTP '+result.status+')');window.VS?.invalidateTechnicalAsset?.(id);status.textContent='Finiture e montaggio salvati. Quote e geometrie invariate.';save.disabled=true;return;
   }catch(e){status.textContent=e.message;save.disabled=false;selects.forEach(s=>s.disabled=false)}};
  }catch(e){if(token===generation&&host.isConnected){close();host.textContent='Anteprima non disponibile: '+e.message}}
 }
-window.VSTechPreview={open,close};
+window.VSTechPreview={open,close,patchGlb};
 })();
