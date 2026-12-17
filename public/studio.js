@@ -3528,22 +3528,57 @@ canvas.addEventListener('wheel',e=>{e.preventDefault();orbit.dist=Math.max(250,M
 function select(id){U.selected=id;highlight();renderProps();renderSidebar()}
 function add(kind){if(['wall','floor','stair','balcony'].includes(kind))return toast('Gli elementi ambientali sono definiti dal modello');remember();let data={glass:[1000,1700,10],wall:[1900,2300,150],floor:[2000,90,1500],stair:[950,50,285],balcony:[2600,130,1100],profile:[50,1200,35],mirror:[800,1400,6]}[kind]||[900,1200,10],o=object(kind,{glass:'Lastra',wall:'Muro',floor:'Pavimento',stair:'Gradino',balcony:'Balcone',profile:'Profilo',mirror:'Specchio'}[kind],0,data[1]/2,0,...data);if(['wall','floor','balcony','stair'].includes(kind))o.finish=kind==='stair'?'wood':kind==='floor'?'stone':'concrete';model().objects.push(o);U.selected=o.id;refresh(true)}
 function accessory(kind){let owner=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!owner)return toast('Seleziona prima un vetro');remember();let o=object('accessory',kind,owner.x+owner.w*.28,owner.y,owner.z+owner.d/2+25,50,kind==='maniglia'?220:65,35,{accessoryType:kind,attachTo:owner.id});model().objects.push(o);U.selected=o.id;refresh(true)}
-function resizeTechnicalAnchors(panel){
- const changed=model().objects.filter(o=>o.attachTo===panel.id&&o.technicalSpec&&o.verticalAnchor);
- if(!changed.length)return null;
- const excluded=new Set(changed.map(o=>o.id));
- const pending=[];
- for(const o of changed){
-  const ref=o.verticalAnchor;
-  if(ref.edge==='uniform'&&panel.h<=ref.top+ref.bottom)return 'La lastra è troppo bassa per mantenere le distanze dai bordi';
-  const y=ref.edge==='uniform'?ref.bottom+(panel.h-ref.bottom-ref.top)*ref.fraction:ref.edge==='top'?panel.h-ref.distance:ref.distance;
-  if(y<0||y>panel.h)return 'Una quota della ferramenta supera l’altezza della lastra';
-  const error=technicalPatternValid(panel,o.technicalSpec,o.localX,y,excluded,pending);
-  if(error)return o.name+' · '+error;
-  pending.push({...o,id:null,sourceId:o.id,localY:cutCoordinate(y)});
+// Plan a complete resize before changing any project objects.
+function planTechnicalResize(panel){
+ const parts=model().objects.filter(o=>o.attachTo===panel.id&&o.technicalSpec);
+ const excluded=new Set(parts.map(o=>o.id)),pending=[];
+ for(const o of parts){
+  const next={...o},edge=o.mountEdge,ref=o.verticalAnchor;
+  const horizontal=['left','right'].includes(edge),vertical=['bottom','top'].includes(edge);
+  if(horizontal||vertical){
+   const far=edge==='right'||edge==='top',axis=horizontal?0:1;
+   const coords=(o.technicalSpec.cutouts||[]).flat().map(p=>p[axis]);
+   const extent=coords.length?(far?Math.max(...coords):Math.min(...coords)):0;
+   next[horizontal?'localX':'localY']=cutCoordinate((far?(horizontal?panel.w:panel.h):0)-extent);
+  }
+  if(!vertical&&ref){
+   if(ref.edge==='uniform'&&panel.h<=ref.top+ref.bottom)return {error:'Lastra troppo bassa per mantenere le distanze dai bordi'};
+   next.localY=cutCoordinate(ref.edge==='uniform'?ref.bottom+(panel.h-ref.bottom-ref.top)*ref.fraction:ref.edge==='top'?panel.h-ref.distance:ref.distance);
+  }
+  if(![next.localX,next.localY].every(Number.isFinite)||next.localX<0||next.localX>panel.w||next.localY<0||next.localY>panel.h)return {error:o.name+' · fissaggio fuori dall’ingombro'};
+  const error=technicalPatternValid(panel,o.technicalSpec,next.localX,next.localY,excluded,pending);
+  if(error)return {error:o.name+' · '+error};
+  pending.push({...next,id:null,sourceId:o.id});
  }
- for(const candidate of pending)model().objects.find(o=>o.id===candidate.sourceId).localY=candidate.localY;
- return null;
+ try{
+  const outline=technicalGlassShape(panel,[],excluded,pending);
+  const check=window.VSGeometry.validate(outline.outline,technicalHoles(panel,excluded,pending));
+  if(!check.ok)return {error:check.error};
+ }catch(e){return {error:e.message}}
+ return {pending};
+}
+function resizePanelDimension(o,key,value){
+ const candidate=structuredClone(o),axis=key==='w'?0:1,coordinate=axis===0?'x':'y',ratio=value/o[key];
+ if(!Number.isFinite(ratio)||ratio<=0||value>30000)return {error:'Dimensione non valida (massimo 30000 mm)'};
+ candidate[key]=value;
+ const base=o.shape?.length>=3?o.shape:[[0,0],[o.w,0],[o.w,o.h],[0,o.h]];
+ const scale=points=>points.map(p=>p.map((v,i)=>i===axis?mm(v*ratio):v));
+ candidate.shape=scale(base);
+ if(candidate.cadProfile?.points){
+  if(candidate.cadProfile.bulges?.some(v=>Math.abs(v)>1e-9))return {error:'Ridimensionamento di archi: modifica la sagoma nel CAD 2D'};
+  if(candidate.cadProfile.constraints?.length)return {error:'Sagoma con vincoli: modifica le quote nel CAD 2D'};
+  candidate.cadProfile.points=scale(candidate.cadProfile.points);
+ }
+ const points=candidate.cadProfile?.points||candidate.shape,bulges=candidate.cadProfile?.bulges||[];
+ try{
+  candidate.holes=(candidate.holes||[]).map(h=>{
+   if(h.edgePlacement)return window.VSGeometry.locateFromEdges(points,bulges,h,h.edgePlacement);
+   if(h.patternId)return h;
+   return {...h,[coordinate]:mm(h[coordinate]*ratio)};
+  });
+ }catch(e){return {error:e.message}}
+ const plan=planTechnicalResize(candidate);if(plan.error)return plan;
+ return {candidate,pending:plan.pending};
 }
 function edit(id,key,val){
  const o=model().objects.find(o=>o.id===id);if(!o)return;
@@ -3563,7 +3598,16 @@ function edit(id,key,val){
   if(error)toast(error);
   return;
  }
- const originalHeight=key==='h'?structuredClone(o):null;
+ const panel=['glass','mirror'].includes(o.kind);
+ if(panel&&['w','h'].includes(key)){
+  if(value===oldValue)return true;
+  const plan=resizePanelDimension(o,key,value);
+  if(plan.error){toast(plan.error);return false}
+  remember();Object.assign(o,plan.candidate);
+  for(const next of plan.pending){const part=model().objects.find(p=>p.id===next.sourceId);part.localX=next.localX;part.localY=next.localY;linkedAccessoryPosition(part)}
+  refresh(true);return true;
+ }
+ if(panel&&key==='d'&&value!==oldValue&&model().objects.some(p=>p.attachTo===o.id)){toast('Spessore protetto: verifica la compatibilità degli accessori collegati');return false}
  remember();o[key]=value;
  if((key==='w'||key==='h')&&o.shape?.length>=3){
   const idx=key==='w'?0:1,ratio=value/Math.max(1,oldValue);
@@ -3576,10 +3620,7 @@ function edit(id,key,val){
   }
   o.holes=(o.holes||[]).map(h=>({...h,[idx===0?'x':'y']:mm(h[idx===0?'x':'y']*ratio)}));
  }
- if(originalHeight&&['glass','mirror'].includes(o.kind)){
-  const error=resizeTechnicalAnchors(o);
-  if(error){Object.assign(o,originalHeight);U.undo.pop();refresh(true);return toast(error);}
- }
+
  if(['x','y','z'].includes(key)&&['glass','mirror'].includes(o.kind))for(const item of model().objects){if(item.attachTo===o.id)item[key]=mm(N(item[key])+(value-N(oldValue)))}
  refresh(true);
  return true;
@@ -3902,6 +3943,7 @@ window.VSCADBridge={
  },
  moveFitting:moveFittingTo,
  resizeHeight:(id,height)=>edit(id,'h',height),
+ resizeWidth:(id,width)=>edit(id,'w',width),
  panels:()=>glassPanels().map(({id,name})=>({id,name})),
  selected(excluded=null){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return null;const shape=technicalGlassShape(o,[],excluded);return {...structuredClone(o),shape:shape.outline,holes:technicalHoles(o,excluded),cutouts:shape.voids,derivedTechnicalOutline:shape.edgeNotch,technicalProfile:shape.edgeNotch?technicalContourProfile(o,shape.outline):null}},
  commit(outline,holes,profile){const o=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!o)return {ok:false,error:'Nessuna lastra selezionata'};
