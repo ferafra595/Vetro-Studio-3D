@@ -51,3 +51,35 @@ test('actual offset mesh collides during opening even when its nominal dimension
  const result=sharedSweep(moving,[obstacle],pivot,1,Math.PI/2);
  assert.ok(result.angle>0&&result.angle<.15);assert.equal(result.blocker,'Pomolo fisso');
 });
+test('actual Three.js group preview preserves stationary hinge pads and restores all closed poses',()=>{
+ const objects=[
+  {id:'a',kind:'glass',x:0,y:500,z:0},
+  {id:'b',kind:'glass',x:500,y:500,z:0},
+  {id:'c',kind:'glass',x:-500,y:500,z:0},
+  {id:'handle',kind:'accessory',attachTo:'b',x:750,y:550,z:30},
+  {id:'hinge',kind:'accessory',attachTo:'a',sharedMount:{panelId:'b'},x:0,y:500,z:0}
+ ];
+ const meshes=new Map(objects.map(o=>{const mesh=new THREE.Group();mesh.position.set(o.x,o.y,o.z);return [o.id,mesh]}));
+ const hinge=meshes.get('hinge'),mobile=box(30,0,5),fixed=box(-30,0,5),pin=box(0,0,0);
+ hinge.add(mobile,fixed,pin);
+ for(const [pad,id] of [[mobile,'b'],[fixed,'a']]){pad.userData.sharedPanel=id;pad.userData.closedPosition=pad.position.clone();pad.userData.closedYaw=pad.rotation.y}
+ const states=new Map([
+  ['b',{shared:true,group:true,value:0,target:1,plan:{pivot:{x:0,z:0},config:{direction:1}},limit:{angle:Math.PI/2}}],
+  ['c',{shared:true,group:true,value:0,target:1,plan:{pivot:{x:0,z:0},config:{direction:-1}},limit:{angle:Math.PI/3}}]
+ ]);
+ const context=vm.createContext({renderMeshes:meshes,doorPreviews:states,model:()=>({objects}),T:()=>THREE,N:(v,d=0)=>Number.isFinite(+v)?+v:d,Math,legacyHandle:()=>false,closedTrackOffset:()=>0,U:{selected:'b'},renderProps:()=>{}});
+ const preview=vm.runInContext(range('function attachmentTree(','function push(')+range('function previewDoors(','function highlight(')+';previewDoors',context);
+ const before=JSON.stringify(objects);
+ preview(.5);
+ near(states.get('b').value,.5);near(states.get('c').value,.5);
+ near(meshes.get('b').position.z,-500*Math.sin(Math.PI/4));near(meshes.get('c').position.z,-500*Math.sin(Math.PI/6));
+ near(meshes.get('handle').position.x,750*Math.cos(Math.PI/4)+30*Math.sin(Math.PI/4));
+ near(fixed.position.x,-30);near(pin.position.x,0);assert.notEqual(mobile.position.x,30);
+ preview(.5);
+ near(meshes.get('b').position.z,-500);near(meshes.get('c').position.z,-500*Math.sin(Math.PI/3));
+ for(const state of states.values())state.target=0;
+ preview(1);
+ assert.equal(states.size,0);
+ for(const o of objects){const mesh=meshes.get(o.id);near(mesh.position.x,o.x);near(mesh.position.y,o.y);near(mesh.position.z,o.z);near(mesh.rotation.y,0)}
+ near(mobile.position.x,30);near(mobile.position.z,5);near(fixed.position.x,-30);assert.equal(JSON.stringify(objects),before);
+});

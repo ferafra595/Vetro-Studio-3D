@@ -7,11 +7,11 @@ const hinge={id:'hinge',kind:'accessory',name:'Cerniera in linea',accessoryType:
 function setup(modify=()=>{}){
  const m={objects:structuredClone([pane('a',500),pane('b',1504,550),hinge]),studio:{category:'libero',settings:{}}},U={selected:'a',undo:[],redo:[]},S={current:{model:m},view:'designer'};
  modify(m.objects);let seq=0,downloaded=null;
- const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
+ const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
- const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
- return {m,U,api,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
+ const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
+ return {m,U,api,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
  const f=setup(),{api,m}=f;assert.equal(api.linkSharedFitting('hinge','b',4,true).ok,true);
@@ -163,4 +163,49 @@ test('hardware descendant follows moving panel; pending or unverified geometry b
  const pending=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>o.id==='cap'?{pending:true}:{boxes:[o]});assert.equal(pending.pending,true);assert.equal(pending.blocker,'Terminale');
  const invalid=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>o.id==='cap'?{boxes:[{...o,d:NaN}]}:{boxes:[o]});assert.equal(invalid.unsupported,true);
  assert.equal(api.sharedSwingLimit(f.b,plan).unsupported,true);
+});
+
+function doubleLeaf(){
+ const f=setup(o=>{
+  o.push(pane('c',-504,550),{...structuredClone(hinge),id:'hinge-c',attachTo:'c',x:-4});
+ });
+ assert.ok(f.api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(f.api.linkSharedFitting('hinge-c','a',4,true).ok);
+ const b=f.api.setSharedSwing('b',{...swing,axisZ:-5});
+ const c=f.api.setSharedSwing('c',{...swing,axisX:2,axisZ:-5,direction:-1,maxAngle:80});
+ assert.ok(b.ok,b.error);assert.ok(c.ok,c.error);return f;
+}
+test('simultaneous independent leaves retain individual angles and closed manufacturing model',()=>{
+ const f=doubleLeaf(),{api}=f;const before=JSON.stringify(f.m);
+ const group=api.sharedGroupPlans();assert.ok(group.ok,group.error);assert.equal(group.entries.length,2);
+ const result=api.sharedGroupLimit(group.entries);assert.equal(result.fraction,1);
+ api.toggleSharedGroup();assert.equal(f.previews.size,2);
+ assert.equal(f.previews.get('b').limit.angle,Math.PI/2);
+ assert.equal(f.previews.get('c').limit.angle,80*Math.PI/180);
+ assert.equal(f.previews.get('b').target,1);assert.equal(f.previews.get('c').target,1);
+ api.toggleSharedGroup();assert.equal(f.previews.get('b').target,0);assert.equal(f.previews.get('c').target,0);
+ api.toggleSharedGroup();assert.equal(f.previews.get('b').target,1);assert.equal(f.previews.get('c').target,1);
+ assert.equal(JSON.stringify(f.m),before);assert.equal(api.pricingModel().accessories,130);
+});
+test('two independently clear trajectories collide when run simultaneously',()=>{
+ const f=setup(),{api}=f;
+ const a={id:'a',name:'Anta A',x:500,y:500,z:0,w:20,h:1000,d:20,ry:0},b={id:'b',name:'Anta B',x:706,y:500,z:-500,w:20,h:1000,d:20,ry:0};
+ const groups=[{boxes:[a],pivot:{x:0,z:0},angle:Math.PI/2},{boxes:[b],pivot:{x:706,z:0},angle:Math.PI/2}];
+ assert.equal(api.sharedSweep(a,[b],groups[0].pivot,1,Math.PI/2).angle,Math.PI/2);
+ assert.equal(api.sharedSweep(b,[a],groups[1].pivot,1,Math.PI/2).angle,Math.PI/2);
+ const result=api.sharedGroupSweep(groups,[]);
+ assert.ok(result.fraction>.4&&result.fraction<.5,result.fraction);assert.equal(result.moving,'Anta A');assert.equal(result.blocker,'Anta B');
+ b.y=3000;assert.equal(api.sharedGroupSweep(groups,[]).fraction,1);
+});
+test('group shares earliest limit from static obstacles, rejects conflicts and loading assets',()=>{
+ const f=doubleLeaf(),{api}=f;const group=api.sharedGroupPlans();assert.ok(group.ok);
+ const wall={id:'wall',name:'Parete',kind:'wall',x:1400,y:550,z:-400,w:20,h:1000,d:20,ry:0};
+ f.m.objects.push(wall);
+ const result=api.sharedGroupLimit(group.entries);assert.ok(result.fraction>0&&result.fraction<1);
+ assert.equal(result.blocker,'Parete');assert.equal(result.moving,'b');
+ const accessory={id:'pending',kind:'accessory',name:'Accessori in caricamento',attachTo:'c',x:-200,y:550,z:30,w:10,h:20,d:10};
+ f.m.objects.push(accessory);
+ const waiting=api.sharedGroupLimit(group.entries,f.m.objects,o=>o.id==='pending'?{pending:true}:{boxes:[o]});assert.equal(waiting.pending,true);
+ f.m.objects.pop();wall.x=f.b.x;wall.z=f.b.z;
+ const blocked=api.sharedGroupLimit(group.entries);assert.equal(blocked.fraction,0);assert.equal(blocked.initial,true);
 });

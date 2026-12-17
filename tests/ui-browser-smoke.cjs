@@ -189,6 +189,36 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),angledSaved);
  console.log('PASS angular and asymmetric hinge + shared swing configuration UI/save/reopen '+viewport.width+'px');
+ // Real property-panel controls for two independent shared-hinge leaves; rendering is
+ // covered separately with Three.js, because this browser test blocks external CDNs.
+ await page.evaluate(()=>{
+  const pane=(id,x)=>({id,kind:'glass',name:id,w:1000,h:1200,d:10,x,y:600,z:0,rx:0,ry:0,rz:0,holes:[]});
+  const hinge=(id,owner,x)=>({id,kind:'accessory',name:'Cerniera '+id,accessoryType:'cerniera',technicalUnitPrice:65,attachTo:owner,mountEdge:'right',localX:1000,localY:400,x,y:400,z:5,w:70,h:65,d:35,technicalSpec:{holes:[{x:-60,y:0,r:6}],cutouts:[[[-30,-20],[0,-20],[0,20],[-30,20]]],edgeNotch:true}});
+  S.current={id:null,title:'Group swing test',client_id:'',status:'bozza',revision:0,model:{...newModel('libero'),objects:[pane('a',500),pane('b',1504),pane('c',-504),hinge('h1','a',1000),hinge('h2','c',-4)],studio:{category:'libero',template:null,settings:{},initialized:true}}};
+  for(const [id,target] of [['h1','b'],['h2','a']]){const r=VSCADBridge.linkSharedFitting(id,target,4,true);if(!r.ok)throw Error(r.error)}
+  const props=document.createElement('div');props.id='vsProps';document.getElementById('page').append(props);
+  VS.select('b');
+ });
+ for(const [id,axis,direction,angle] of [['b','-2','1','90'],['c','2','-1','80']]){
+  await page.evaluate(id=>VS.select(id),id);
+  await page.getByRole('button',{name:'Configura anta condivisa',exact:true}).click();
+  await page.locator('#vsSharedSwingForm [name=axisX]').fill(axis);
+  await page.locator('#vsSharedSwingForm [name=axisZ]').fill('-5');
+  await page.locator('#vsSharedSwingForm [name=direction]').selectOption(direction);
+  await page.locator('#vsSharedSwingForm [name=maxAngle]').fill(angle);
+  await page.locator('#vsSharedSwingForm [name=confirmed]').check();
+  await page.locator('#vsSharedSwingForm button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('#modal').classList.contains('hidden'));
+ }
+ const groupClosed=await page.evaluate(()=>JSON.stringify(S.current.model.objects));
+ await page.getByRole('button',{name:'Simula tutte le ante (2)',exact:true}).click();
+ await page.getByRole('button',{name:'Chiudi tutte le ante',exact:true}).waitFor();
+ assert.match(await page.locator('#vsProps').innerText(),/100% della corsa prevista/);
+ await page.getByRole('button',{name:'Chiudi tutte le ante',exact:true}).click();
+ await page.getByRole('button',{name:'Simula tutte le ante (2)',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),groupClosed);
+ console.log('PASS simultaneous shared swing controls '+viewport.width+'px');
+
 
 
  assert.deepEqual(errors,[]);await page.close();
