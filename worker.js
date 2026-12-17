@@ -155,7 +155,9 @@ if(p.startsWith('/api/technical-accessories')){
    if(fileType==='dxf'&&!new TextDecoder().decode(bytes.slice(0,256)).includes('SECTION'))return fail(400,'DXF non riconosciuto');
    await env.TECH_FILES.put(key,bytes,{httpMetadata:{contentType:fileType==='glb'?'model/gltf-binary':'application/octet-stream'}});
    const meta=JSON.parse(item.model_meta||'{}');meta[fileType]={size:bytes.byteLength,uploadedAt:iso()};
-   await env.DB.prepare("UPDATE technical_accessories SET model_meta=?,status='draft',updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?").bind(JSON.stringify(meta),id,tenant).run();
+   // A display-only GLB does not redefine the approved machining. Other source changes still require review.
+   const displayOnly=fileType==='glb';
+   await env.DB.prepare(displayOnly?"UPDATE technical_accessories SET model_meta=? WHERE id=? AND tenant_id=?":"UPDATE technical_accessories SET model_meta=?,status='draft',updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?").bind(JSON.stringify(meta),id,tenant).run();
    await audit(env,u,'technical.file',id);return json({ok:true,bytes:bytes.byteLength});
   }
   return fail(405,'Metodo non supportato');
