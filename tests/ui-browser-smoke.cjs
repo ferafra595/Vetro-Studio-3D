@@ -172,12 +172,21 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.evaluate(()=>{VSCAD2D.close();VS.openCad('b','shared-hinge')});
  const side=await page.evaluate(()=>VSCADBridge.selected());
  assert.equal(side.holes[0].x,82);assert.equal(side.holes[0].y,435);assert.equal(side.holes[0].r,8);
+ await page.locator('#cadSharedSwing').click();
+ await page.locator('#vsSharedSwingForm [name=axisX]').fill('-5');
+ await page.locator('#vsSharedSwingForm [name=axisZ]').fill('8');
+ await page.locator('#vsSharedSwingForm [name=maxAngle]').fill('90');
+ await page.locator('#vsSharedSwingForm [name=confirmed]').check();
+ await page.locator('#vsSharedSwingForm button[type=submit]').click();
+ await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMotion?.leaf==='B');
+ assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes[0].x),82);
+
  await page.evaluate(()=>saveCurrent());
  const angledSaved=JSON.stringify(saved.model.objects);
  await page.evaluate(()=>{VSCAD2D.close();return VS.loadCadProject('cad-test')});
  await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),angledSaved);
- console.log('PASS angular and asymmetric hinge UI/save/reopen '+viewport.width+'px');
+ console.log('PASS angular and asymmetric hinge + shared swing configuration UI/save/reopen '+viewport.width+'px');
 
 
  assert.deepEqual(errors,[]);await page.close();

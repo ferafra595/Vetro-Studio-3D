@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
  return {m,U,api,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -89,4 +89,46 @@ test('different thickness without approved matching sheet or invalid second datu
  for(const options of [{angle:90,edge:'left'},{angle:90,edge:'left',sheet:{...secondSheet,status:'draft'}},{angle:90,edge:'left',sheet:{...secondSheet,glass_max:11}},{angle:90,edge:'left',offsetY:1000,sheet:secondSheet}]){
   const f=setup(angular(90,10,0,12)),before=JSON.stringify(f.m);assert.equal(f.api.linkSharedFitting('hinge','b',10,true,options).ok,false);assert.equal(JSON.stringify(f.m),before);
  }
+});
+
+const swing={axisX:-2,axisZ:5,direction:1,maxAngle:90,confirmed:true};
+test('shared swing config is preview-only, both closed machining schemas and cost unchanged, undo and duplicate remap',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ const closed=JSON.stringify(f.m),holes=JSON.stringify(api.technicalHoles(f.b));
+ api.exportDXF('b');const dxf=f.downloaded.data;
+ const r=api.setSharedSwing('b',swing);assert.ok(r.ok,r.error);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion);assert.ok(plan.ok,plan.error);
+ assert.equal(plan.pivot.x,1002);assert.equal(plan.pivot.z,5);
+ assert.equal(JSON.stringify(api.technicalHoles(f.b)),holes);assert.equal(api.panelDeliveryIssue(f.b),null);
+ assert.equal(api.pricingModel().accessories,65);api.exportDXF('b');assert.equal(f.downloaded.data,dxf);
+ assert.equal(api.setSharedSwing('a',swing).ok,false);
+ assert.ok(api.undo());assert.equal(JSON.stringify(f.m),closed);assert.ok(api.redo());
+ const copy=api.duplicateSharedAssembly('b');assert.ok(copy.ok,copy.error);
+ const newHinge=f.m.objects.find(o=>o.id!=='hinge'&&o.sharedMotion);assert.deepEqual(Array.from(newHinge.sharedMotion.hingeIds),[newHinge.id]);
+ const newB=f.m.objects.find(o=>o.id===newHinge.sharedMount.panelId);assert.ok(api.sharedSwingPlan(newB,newHinge.sharedMotion).ok);
+ assert.ok(api.setSharedSwing('b',null).ok);assert.equal(f.hinge.sharedMotion,undefined);
+});
+test('shared swing checks all hinges and refuses stale confirmations or invalid parameters',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ for(const invalid of [{...swing,confirmed:false},{...swing,axisX:101},{...swing,direction:0},{...swing,maxAngle:181}]){
+  const before=JSON.stringify(f.m);assert.equal(api.setSharedSwing('b',invalid).ok,false);assert.equal(JSON.stringify(f.m),before);
+ }
+ assert.ok(api.setSharedSwing('b',swing).ok);
+ const second=structuredClone(f.hinge);second.id='second';delete second.sharedMotion;second.localY=700;delete second.sharedMount;f.m.objects.push(second);
+ assert.ok(api.linkSharedFitting('second','b',4,true).ok);
+ assert.equal(api.sharedSwingPlan(f.b,f.hinge.sharedMotion).ok,false);
+ assert.ok(api.setSharedSwing('b',swing).ok);assert.equal(f.hinge.sharedMotion.hingeIds.length,2);
+ assert.ok(api.unlinkSharedFitting('second').ok);assert.equal(api.sharedSwingPlan(f.b,f.hinge.sharedMotion).ok,false);
+});
+test('swept thick glass envelopes support full, restricted, blocked and vertically clear motion',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',swing).ok);
+ assert.ok(api.setSharedSwing('b',{...swing,axisZ:-5}).ok);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion);assert.ok(plan.ok);
+ const free=api.sharedSwingLimit(f.b,plan);assert.equal(free.angle,Math.PI/2);
+ const wall={id:'wall',name:'Parete',kind:'wall',x:1400,y:550,z:-400,w:20,h:1000,d:20,ry:0};
+ f.m.objects.push(wall);const blocked=api.sharedSwingLimit(f.b,plan);assert.ok(blocked.angle>0&&blocked.angle<Math.PI/2);assert.equal(blocked.blocker,'Parete');
+ wall.y=2500;assert.equal(api.sharedSwingLimit(f.b,plan).angle,Math.PI/2);
+ wall.y=550;wall.x=f.b.x;wall.z=f.b.z;assert.equal(api.sharedSwingLimit(f.b,plan).initial,true);
+ wall.rx=10;assert.equal(api.sharedSwingLimit(f.b,plan).unsupported,true);
 });

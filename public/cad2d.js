@@ -304,13 +304,14 @@ function fittingProps(container,fitting){
  <form><div class="cad-two">
  <label>Dal bordo sinistro (mm)<input name="x" type="number" step="any" value="${num(fitting.x)}" ${xLocked?'readonly':''}></label>
  <label>Dal basso (mm)<input name="y" type="number" step="any" value="${num(fitting.y)}" ${yLocked?'readonly':''}></label>
- </div><button type="submit">Sposta</button></form><div class="cad-presets"><button id="cadEditFitting" ${fitting.shared?'disabled':''}>Modifica accessorio / lavorazioni</button>${fitting.canShare?'<button id="cadSharedFitting">'+(fitting.shared?'Scollega seconda lastra':'Collega seconda lastra')+'</button>':''}${fitting.shared?'<button id="cadDuplicateShared">Duplica gruppo collegato</button>':''}<button id="cadRemoveFitting" class="cad-danger">Elimina accessorio</button></div>`;
+ </div><button type="submit">Sposta</button></form><div class="cad-presets"><button id="cadEditFitting" ${fitting.shared?'disabled':''}>Modifica accessorio / lavorazioni</button>${fitting.canShare?'<button id="cadSharedFitting">'+(fitting.shared?'Scollega seconda lastra':'Collega seconda lastra')+'</button>':''}${fitting.shared?'<button id="cadDuplicateShared">Duplica gruppo collegato</button><button id="cadSharedSwing">Configura simulazione anta</button>':''}<button id="cadRemoveFitting" class="cad-danger">Elimina accessorio</button></div>`;
  container.querySelector('[data-fit-title]').textContent=fitting.name;
  const edges={left:'Sinistro',right:'Destro',top:'Superiore',bottom:'Inferiore'};
  container.querySelector('[data-fit-edge]').textContent=edges[fitting.edge]?'Bordo · '+edges[fitting.edge]:'Posizionamento libero';
  container.querySelector('[data-fit-dimensions]').textContent=fitting.dimensions;
  $('cadEditFitting').onclick=()=>{if(!commitPending())return;const id=s.id;window.VSTech.picker(()=>{close()},()=>window.VS.openCad(id,fitting.id),fitting.id)};
  if($('cadDuplicateShared'))$('cadDuplicateShared').onclick=()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?')||!commitPending())return;const r=window.VSCADBridge.duplicateSharedAssembly(s.id);if(!r.ok)return setStatus(r.error,true);close();window.VS.openCad(r.id)};
+ if($('cadSharedSwing'))$('cadSharedSwing').onclick=()=>{if(!commitPending())return;window.VSCADBridge.openSharedSwing(s.id)};
  if($('cadSharedFitting'))$('cadSharedFitting').onclick=()=>{if(!commitPending())return;window.VSCADBridge.openSharedFitting(fitting.id,s.id)};
  $('cadRemoveFitting').onclick=()=>{if(!confirm(fitting.shared?'Eliminare la cerniera condivisa e le lavorazioni su entrambe le lastre?':'Eliminare l’accessorio e le relative lavorazioni?')||!commitPending())return;const id=s.id;const result=window.VSCADBridge.removeFitting(fitting.id);if(!result.ok)return setStatus(result.error,true);close();window.VS.openCad(id)};
  container.querySelector('form').onsubmit=event=>{

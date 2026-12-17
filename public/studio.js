@@ -751,10 +751,12 @@ function renderProps(){
  <select class="field" onchange="VS.edit('${o.id}','metalFinish',this.value)">${Object.entries(metalFinishes).map(([key,{label}])=>`<option value="${key}" ${key===(o.metalFinish||'satin')?'selected':''}>${label}</option>`).join('')}</select></label>`:'';
  const toolsOpen=el.querySelector('details')?.open;
  const motion=panel?doorOpening(o):null;
+ const sharedMotion=o.kind==='glass'&&sharedFittings(o.id).length;
+ const sharedControls=sharedMotion?`<button class="btn" onclick="VS.openSharedSwing('${o.id}')">${sharedSwingConfig(o)?'Configura simulazione anta':'Configura anta condivisa'}</button>${sharedSwingConfig(o)?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${doorPreviews.get(o.id)?.target?'Chiudi anta':'Simula apertura'}</button>`:''}` :'';
  const hingeSide=motion?.type==='swing'?`<label class="label">Lato cerniere<select class="field" onchange="VS.setHingeSide('${o.id}',Number(this.value))">
  <option value="-1" ${motion.side===-1?'selected':''}>Sinistra</option><option value="1" ${motion.side===1?'selected':''}>Destra</option></select></label>`:'';
  const motionControls=motion?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${doorPreviews.get(o.id)?.target?'Chiudi anta':'Apri anta'}</button>`:'';
- const openingFields=o.kind==='glass'?`<label class="label">Apertura<select class="field" onchange="VS.setOpening('${o.id}','openingType',this.value)"><option value="">Da modello</option>${[['fixed','Fissa'],['swing','Battente'],['slide','Scorrevole']].map(([value,label])=>`<option value="${value}" ${value===o.openingType?'selected':''}>${label}</option>`).join('')}</select></label>
+ const openingFields=o.kind==='glass'&&!sharedMotion?`<label class="label">Apertura<select class="field" onchange="VS.setOpening('${o.id}','openingType',this.value)"><option value="">Da modello</option>${[['fixed','Fissa'],['swing','Battente'],['slide','Scorrevole']].map(([value,label])=>`<option value="${value}" ${value===o.openingType?'selected':''}>${label}</option>`).join('')}</select></label>
  ${o.openingType==='slide'?`<label class="label">Verso di scorrimento<select class="field" onchange="VS.setOpening('${o.id}','openingSide',Number(this.value))"><option value="-1">Sinistra</option><option value="1" ${o.openingSide===1?'selected':''}>Destra</option></select></label>`:''}`:'';
  const fit=renderMeshes.get(o.id)?.userData.hingeFit;
  const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(o.sharedMount?'Anteprima schematica di entrambi i lati: non è il modello del produttore.':fit==='manual'?'Montaggio calibrato in libreria · verifica asse di apertura.':fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
@@ -765,7 +767,7 @@ function renderProps(){
  ${fitting}
  ${o.technicalSpec&&o.accessoryType==='cerniera'&&['left','right'].includes(o.mountEdge)?`<button class="btn" onclick="VS.openSharedFitting('${o.id}')">${o.sharedMount?'Scollega seconda lastra':'Collega seconda lastra'}</button>`:''}
  <div class="vsFieldGrid" ${o.technicalSpec?'hidden':''}>${fields([['w','Larghezza (mm)'],['h','Altezza (mm)'],['d',panel?'Spessore (mm)':'Profondità (mm)']])}</div>
- ${hardwareFinish}${hingeSide}${motionControls}
+ ${hardwareFinish}${hingeSide}${motionControls}${sharedControls}
  ${panel?`<div class="actions"><button class="btn primary" onclick="VSTech.picker()">Aggiungi accessorio</button><button class="btn" onclick="VS.openAssembly()">Assembla lastra</button>${sharedFittings(o.id).length?'<button class="btn" onclick="VS.duplicateSharedGroup()">Duplica gruppo collegato</button>':''}</div>`:''}
  <details ${toolsOpen?'open':''}><summary>Strumenti avanzati</summary>
  <div class="vsFieldGrid">${fields([['x','X (mm)'],['y','Y (mm)'],['z','Z (mm)'],['rx','Rotazione X (°)'],['ry','Rotazione Y (°)'],['rz','Rotazione Z (°)']])}</div>
@@ -1422,6 +1424,79 @@ function sharedGlassOverlap(a,b){
  const delta=[b.x-a.x,b.z-a.z];
  return [...aa,...bb].every(axis=>extent(a,aa,axis)+extent(b,bb,axis)-Math.abs(dot(delta,axis))>.01);
 }
+// Preview-only motion: the closed manufacturing model is never transformed.
+function sharedSwingConfig(panel,objects=model().objects){
+ const entries=sharedFittings(panel.id,objects).filter(o=>o.sharedMotion&&(o.sharedMotion.leaf==='A'?o.attachTo:o.sharedMount.panelId)===panel.id);
+ return entries.length===1?entries[0]:null;
+}
+function sharedSwingPlan(panel,config,objects=model().objects){
+ const fail=error=>({ok:false,error});
+ if(!sharedPanelEligible(panel)||model().studio.category!=='libero')return fail('Anta rettangolare verticale nel progetto libero richiesta');
+ const tree=attachmentTree(objects,panel.id);if(tree.error)return fail(tree.error);
+ const hinges=sharedFittings(panel.id,objects);
+ if(!hinges.length)return fail('Collega almeno una cerniera condivisa');
+ const opposite=o=>o.attachTo===panel.id?o.sharedMount.panelId:o.attachTo;
+ const fixed=objects.find(o=>o.id===opposite(hinges[0])),edge=mountOnPanel(hinges[0],panel.id).mountEdge;
+ if(!sharedPanelEligible(fixed)||!['left','right'].includes(edge)||hinges.some(o=>opposite(o)!==fixed.id||mountOnPanel(o,panel.id).mountEdge!==edge))return fail('Le cerniere devono unire la stessa lastra fissa sullo stesso bordo verticale');
+ if(sharedSwingConfig(fixed,objects))return fail('Disattiva prima la simulazione dell’altra lastra');
+ if(objects.some(o=>o.attachTo===panel.id&&o.accessoryType==='cerniera'&&!o.sharedMount))return fail('Rimuovi o collega le altre cerniere dell’anta');
+ if(!config?.confirmed||!Number.isFinite(config.axisX)||!Number.isFinite(config.axisZ)||Math.abs(config.axisX)>100||Math.abs(config.axisZ)>100||![-1,1].includes(config.direction)||!Number.isFinite(config.maxAngle)||config.maxAngle<=0||config.maxAngle>180)return fail('Verifica asse comune, offset (±100 mm), verso e limite (0–180°) dalla scheda');
+ const ids=hinges.map(o=>o.id).sort();
+ if(config.hingeIds&&(!Array.isArray(config.hingeIds)||JSON.stringify([...config.hingeIds].sort())!==JSON.stringify(ids)))return fail('Le cerniere sono cambiate: riconferma l’asse comune');
+ if(![panel,fixed].every(p=>['x','y','z','w','h','d'].every(k=>Number.isFinite(p[k]))&&p.w>0&&p.h>0&&p.d>0))return fail('Dimensioni o posizione non valide');
+ const [dx,,dz]=panelVector(panel,(edge==='right'?panel.w/2:-panel.w/2)+config.axisX,0,config.axisZ);
+ return {ok:true,hinges,edge,fixed,pivot:{x:panel.x+dx,z:panel.z+dz},config:{axisX:config.axisX,axisZ:config.axisZ,direction:config.direction,maxAngle:config.maxAngle,confirmed:true,hingeIds:ids}};
+}
+function setSharedSwing(id,config){
+ const panel=glassPanels().find(p=>p.id===id);
+ if(!panel)return {ok:false,error:'Lastra non disponibile'};
+ const entries=sharedFittings(id).filter(o=>o.sharedMotion&&(o.sharedMotion.leaf==='A'?o.attachTo:o.sharedMount.panelId)===id);
+ if(!config){
+  if(!entries.length)return {ok:false,error:'Simulazione non configurata'};
+  remember();for(const o of entries)delete o.sharedMotion;doorPreviews.clear();refresh(true);return {ok:true};
+ }
+ const plan=sharedSwingPlan(panel,config);if(!plan.ok)return plan;
+ for(const pane of [panel,plan.fixed]){const issue=panelDeliveryIssue(pane);if(issue)return {ok:false,error:pane.name+' · '+issue}}
+ remember();for(const o of entries)delete o.sharedMotion;
+ const hinge=plan.hinges[0];hinge.sharedMotion={...plan.config,leaf:hinge.attachTo===id?'A':'B'};
+ doorPreviews.clear();refresh(true);return {ok:true};
+}
+// SAT for upright rectangular envelopes, with interval padding to avoid skipping a collision.
+function sharedSweep(panel,blockers,pivot,direction,maxAngle){
+ const axes=p=>{const a=N(p.ry)*Math.PI/180;return [[Math.cos(a),-Math.sin(a)],[Math.sin(a),Math.cos(a)]]};
+ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1],extent=(p,basis,axis)=>p.w/2*Math.abs(dot(basis[0],axis))+p.d/2*Math.abs(dot(basis[1],axis));
+ const active=blockers.filter(b=>Math.abs(b.y-panel.y)<(panel.h+b.h)/2);
+ const overlaps=(a,b,padding)=>{
+  const aa=axes(a),bb=axes(b),delta=[b.x-a.x,b.z-a.z];
+  return [...aa,...bb].every(axis=>extent(a,aa,axis)+extent(b,bb,axis)+padding-Math.abs(dot(delta,axis))>1e-8);
+ };
+ const pose=t=>{const angle=t*direction,c=Math.cos(angle),s=Math.sin(angle),x=panel.x-pivot.x,z=panel.z-pivot.z;return {...panel,x:pivot.x+x*c+z*s,z:pivot.z-x*s+z*c,ry:N(panel.ry)+angle*180/Math.PI}};
+ const radius=Math.hypot(panel.x-pivot.x,panel.z-pivot.z)+Math.hypot(panel.w,panel.d)/2;
+ if(active.some(b=>overlaps(panel,b,0)))return {angle:0,initial:true};
+ // Midpoint envelope covers every intermediate pose (arc displacement <= r * half interval).
+ const steps=Math.max(1,Math.min(3000,Math.ceil(radius*maxAngle)));
+ for(let i=0;i<steps;i++){
+  const lo=maxAngle*i/steps,hi=maxAngle*(i+1)/steps,mid=(lo+hi)/2,padding=radius*(hi-lo)/2;
+  const blocker=active.find(b=>overlaps(pose(mid),b,padding));
+  if(blocker)return {angle:lo,blocker:blocker.name||blocker.id,initial:false};
+ }
+ return {angle:maxAngle,initial:false};
+}
+function sharedSwingLimit(panel,plan,objects=model().objects){
+ const blockers=objects.filter(o=>o.id!==panel.id&&['glass','mirror','wall','profile'].includes(o.kind));
+ // Unsupported geometry is not silently treated as a rectangular obstacle.
+ if(blockers.some(o=>o.curve||N(o.rx)||N(o.rz)||!['x','y','z','w','h','d'].every(k=>Number.isFinite(o[k])&&(!['w','h','d'].includes(k)||o[k]>0))))return {angle:0,unsupported:true};
+ return sharedSweep(panel,blockers,plan.pivot,plan.config.direction,plan.config.maxAngle*Math.PI/180);
+}
+function openSharedSwing(id){
+ const panel=glassPanels().find(p=>p.id===id);
+ if(!panel)return;
+ const existing=sharedSwingConfig(panel)?.sharedMotion;
+ openModal(`<div class="vsAssembly"><h3>Simulazione anta con cerniere condivise</h3><p class="small">Asse verticale: offset X dal bordo dell’anta (positivo verso destra locale), Z dal piano medio (positivo verso la faccia anteriore locale). Usa le quote reali di tutte le cerniere.</p><form id="vsSharedSwingForm"><div class="vsFieldGrid"><label>Offset asse X (mm)<input name="axisX" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisX??''}"></label><label>Offset asse Z (mm)<input name="axisZ" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisZ??''}"></label><label>Verso (rotazione Y)<select name="direction" class="field"><option value="1">Positivo</option><option value="-1" ${existing?.direction===-1?'selected':''}>Negativo</option></select></label><label>Angolo massimo (°)<input name="maxAngle" class="field" type="number" step="0.1" min="0.1" max="180" required value="${existing?.maxAngle??''}"></label></div><label><input name="confirmed" type="checkbox" required> Ho verificato l’asse comune e il limite di apertura di tutte le cerniere.</label><p class="small">Controllo indicativo degli ingombri di vetri, specchi, pareti e profili, senza fori o scassi. Non verifica ferramenta, maniglie, portata o montaggio reale.</p><p id="vsSharedSwingError" role="status" class="danger"></p><button class="btn primary" type="submit">Salva simulazione</button>${existing?'<button type="button" class="btn" id="vsSharedSwingRemove">Disattiva simulazione</button>':''}</form></div>`);
+ const form=$id('vsSharedSwingForm');
+ form.onsubmit=e=>{e.preventDefault();const f=form.elements,r=setSharedSwing(id,{axisX:f.axisX.valueAsNumber,axisZ:f.axisZ.valueAsNumber,direction:Number(f.direction.value),maxAngle:f.maxAngle.valueAsNumber,confirmed:f.confirmed.checked});if(!r.ok){$id('vsSharedSwingError').textContent=r.error;return}closeModal();toast('Simulazione configurata')};
+ if(existing)$id('vsSharedSwingRemove').onclick=()=>{setSharedSwing(id,null);closeModal()};
+}
 function sharedSideSheet(item){
  if(!item||item.status!=='approved'||item.category!=='cerniera'||!item.id)throw Error('Secondo lato: seleziona una scheda cerniera approvata');
  const min=Number(item.glass_min),max=Number(item.glass_max),spec=typeof item.cut_spec==='string'?JSON.parse(item.cut_spec):item.cut_spec;
@@ -1495,7 +1570,7 @@ function linkSharedFitting(id,targetId,gap,confirmed,config=null){
 function unlinkSharedFitting(id){
  const part=model().objects.find(o=>o.id===id&&o.sharedMount);
  if(!part)return {ok:false,error:'Accessorio condiviso non disponibile'};
- remember();delete part.sharedMount;refresh(true);return {ok:true};
+ remember();delete part.sharedMount;delete part.sharedMotion;doorPreviews.clear();refresh(true);return {ok:true};
 }
 function moveSharedFitting(part,panelId,x,y){
  const mount=mountOnPanel(part,panelId);
@@ -1517,6 +1592,7 @@ function duplicateSharedAssembly(panelId){
  for(const id of queue){const issue=panelDeliveryIssue(objects.find(o=>o.id===id));if(issue)return {ok:false,error:issue};const tree=attachmentTree(objects,id);if(tree.error)return {ok:false,error:tree.error};for(const childId of tree.ids)ids.add(childId)}
  // Explicitly refuse unknown cross-group references rather than making dangling copies.
  const originals=objects.filter(o=>ids.has(o.id));
+ if(originals.some(o=>o.sharedMotion&&(!Array.isArray(o.sharedMotion.hingeIds)||o.sharedMotion.hingeIds.some(id=>!ids.has(id)))))return {ok:false,error:'Riconferma la simulazione prima di duplicare il gruppo'};
  if(originals.some(o=>o.attachTo&&!ids.has(o.attachTo)||o.sharedMount&&!ids.has(o.sharedMount.panelId)||o.foldRoot||o.foldPartner||o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding))return {ok:false,error:'Gruppo con vincoli esterni: impossibile duplicare in sicurezza'};
  const radius=p=>Math.hypot(p.w,p.d)/2,offset=Math.max(...panels.map(p=>p.x+radius(p)))+100-Math.min(...members.map(p=>p.x-radius(p)));
  const map=new Map(originals.map(o=>[o.id,uid()]));
@@ -1524,6 +1600,7 @@ function duplicateSharedAssembly(panelId){
   const c=structuredClone(o),patternIds=new Map();c.id=map.get(o.id);c.x=mm(o.x+offset);c.name=o.name+' (copia)';
   if(c.attachTo)c.attachTo=map.get(c.attachTo);
   if(c.sharedMount)c.sharedMount.panelId=map.get(c.sharedMount.panelId);
+  if(c.sharedMotion)c.sharedMotion.hingeIds=c.sharedMotion.hingeIds.map(id=>map.get(id)).sort();
   for(const h of c.holes||[]){if(h.patternId){if(!patternIds.has(h.patternId))patternIds.set(h.patternId,uid());h.patternId=patternIds.get(h.patternId)}if(map.has(h.stairBoltId))h.stairBoltId=map.get(h.stairBoltId)}
   delete c.doorMotion;delete c.doorGroup;delete c.motionGroup;return c;
  });
@@ -2853,15 +2930,19 @@ function sharedHingeReference(o){
   centers.push(anchor);
   for(const face of [-1,1]){
    const [x,y,z]=panelVector(panel,sign*width/2,0,face*(panel.d/2+plate/2));
-   add(roundedSection(Three,width,height,plate,2),[anchor[0]+x,anchor[1]+y,anchor[2]+z],N(panel.ry));
+   const pad=add(roundedSection(Three,width,height,plate,2),[anchor[0]+x,anchor[1]+y,anchor[2]+z],N(panel.ry));
+   pad.userData.sharedPanel=panel.id;pad.userData.closedPosition=pad.position.clone();pad.userData.closedYaw=pad.rotation.y;
   }
  }
  const midpoint=centers[0].map((v,i)=>(v+centers[1][i])/2);
+ for(const panel of [a,b]){const anchor=sharedSwingConfig(panel);if(anchor){const plan=sharedSwingPlan(panel,anchor.sharedMotion);if(plan.ok&&plan.hinges.includes(o)){midpoint[0]=plan.pivot.x;midpoint[2]=plan.pivot.z}}}
  add(new Three.CylinderGeometry(5,5,height,24),midpoint);
  return group;
 }
 function drawScene(){
  if(!V?.studio)return;
+ // Rebuilt shared references start in the closed pose.
+ for(const [id,state] of doorPreviews)if(state.shared)doorPreviews.delete(id);
  applyStudioLighting();
  const group=V.group;
  disposeModel(group);
@@ -2908,8 +2989,21 @@ function doorOpening(panel){
 function toggleDoor(id){
  let panel=model().objects.find(o=>o.id===id);
  if(panel?.foldRoot)panel=model().objects.find(o=>o.id===panel.foldRoot);
- if(!panel||!doorOpening(panel))return;
+ if(!panel)return;
  id=panel.id;
+ const anchor=sharedSwingConfig(panel);
+ if(anchor){
+  const preview=doorPreviews.get(id);
+  if(preview?.target){preview.target=0;renderProps();return}
+  if([...doorPreviews].some(([other,state])=>other!==id&&(state.value>0||state.target)))return toast('Chiudi l’altra anta prima di verificare questa apertura');
+  const plan=sharedSwingPlan(panel,anchor.sharedMotion);if(!plan.ok)return toast(plan.error);
+  for(const pane of [panel,plan.fixed]){const issue=panelDeliveryIssue(pane);if(issue)return toast(pane.name+' · '+issue)}
+  const limit=sharedSwingLimit(panel,plan);
+  if(limit.angle<.001)return toast(limit.unsupported?'Simulazione bloccata: ingombri non supportati':'Apertura bloccata: possibile interferenza geometrica');
+  if(limit.angle<plan.config.maxAngle*Math.PI/180-.001)toast('Apertura limitata a '+Math.floor(limit.angle*180/Math.PI)+'°: '+(limit.blocker||'possibile interferenza'));
+  doorPreviews.set(id,{value:preview?.value||0,target:1,shared:true,plan,limit});renderProps();return;
+ }
+ if(!doorOpening(panel))return;
  const preview=doorPreviews.get(id)||{value:0,target:0};
  if(!preview.target){const limit=swingLimits.get(id);if(limit&&limit.angle<.001)return toast('Apertura bloccata: possibile interferenza geometrica');if(limit&&limit.angle<Math.PI*.43-.001)toast('Apertura limitata a circa '+Math.floor(limit.angle*180/Math.PI)+'°: possibile interferenza');if(doorOpening(panel)?.type==='slide'&&slideLimits.get(id)<=0)return toast('Scorrimento bloccato: corsa disponibile nulla');if([...doorPreviews].some(([other,s])=>other!==id&&(s.value>0||s.target)))return toast('Chiudi l’altra anta prima di verificare questa apertura');}
  preview.target=preview.target?0:1;
@@ -2964,6 +3058,25 @@ function previewDoors(dt){
  const Three=T(),objects=model().objects;
  for(const [id,state] of doorPreviews){
   const panel=objects.find(o=>o.id===id);
+  if(state.shared){
+   if(!panel){doorPreviews.delete(id);continue}
+   state.value=state.target?Math.min(1,state.value+dt):Math.max(0,state.value-dt);
+   const progress=state.value*state.value*(3-2*state.value),angle=state.plan.config.direction*progress*state.limit.angle;
+   const pivot=new Three.Vector3(state.plan.pivot.x,panel.y,state.plan.pivot.z),rotation=new Three.Quaternion().setFromAxisAngle(new Three.Vector3(0,1,0),angle);
+   const tree=attachmentTree(objects,id);
+   for(const o of objects){
+    const mesh=renderMeshes.get(o.id);if(!mesh)continue;
+    if(o.sharedMount){
+     for(const pad of mesh.children){if(pad.userData.sharedPanel!==id)continue;pad.position.copy(pad.userData.closedPosition).add(mesh.position).sub(pivot).applyQuaternion(rotation).add(pivot).sub(mesh.position);pad.rotation.y=pad.userData.closedYaw+angle}
+     continue;
+    }
+    if(!tree.ids?.has(o.id)&&!legacyHandle(o,panel))continue;
+    mesh.position.set(o.x,o.y,o.z+closedTrackOffset(o)).sub(pivot).applyQuaternion(rotation).add(pivot);
+    mesh.rotation.set(...['rx','ry','rz'].map(key=>Three.MathUtils.degToRad(N(o[key]))));mesh.quaternion.premultiply(rotation);
+   }
+   if(!state.value&&!state.target)doorPreviews.delete(id);
+   continue;
+  }
   const opening=panel&&doorOpening(panel);
   if(!opening){doorPreviews.delete(id);continue;}
   state.value=state.target===1?Math.min(1,state.value+dt):Math.max(0,state.value-dt);
@@ -3715,7 +3828,7 @@ function initStudio(){
  canvas.addEventListener('pointerup',event=>{if(drag&&!drag.moved&&!event.altKey){
   const clicked=model().objects.find(o=>o.id===drag.id);
   const door=clicked?.attachTo?model().objects.find(o=>o.id===clicked.attachTo):clicked;
-  if(door&&(door.foldRoot||doorOpening(door)))toggleDoor(door.id);
+  if(door&&(door.foldRoot||doorOpening(door)||sharedSwingConfig(door)))toggleDoor(door.id);
  }
  if(drag?.mode==='move'&&drag.moved){
   const o=model().objects.find(v=>v.id===drag.id);
@@ -4177,7 +4290,7 @@ window.VSCADBridge={
   if(!part)return {ok:false,error:'Accessorio non disponibile sulla lastra selezionata'};
   const tree=attachmentTree(model().objects,id);if(tree.error)return {ok:false,error:tree.error};remember();model().objects=model().objects.filter(o=>!tree.ids.has(o.id));refresh(true);return {ok:true};
  },
- moveFitting:moveFittingTo,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,openSharedFitting,
+ moveFitting:moveFittingTo,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,openSharedFitting,openSharedSwing,
  resizeHeight:(id,height)=>edit(id,'h',height),
  resizeWidth:(id,width)=>edit(id,'w',width),
  panels:()=>glassPanels().map(({id,name})=>({id,name})),
@@ -4212,7 +4325,7 @@ window.VSCADBridge={
 };
 // Capture the visible saved project only; never change geometry or camera.
 function commercialPreview(){try{if(!V?.studio||!V.renderer||!V.scene||!V.camera)return null;V.renderer.render(V.scene,V.camera);const source=V.renderer.domElement,canvas=document.createElement('canvas'),scale=Math.min(1,1000/Math.max(source.width,source.height));canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.72);return data.length<=300000?data:null}catch{return null}}
-window.VS={duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={openSharedSwing,duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId,format='dxf',approved=null){
