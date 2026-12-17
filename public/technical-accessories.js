@@ -387,7 +387,14 @@ function renderStandardCut(){
   $('pickHoleDiameter').value=spec.holes[0].r*2;
   if($('pickHoleSpacing'))$('pickHoleSpacing').value=Math.hypot(spec.holes[1].x-spec.holes[0].x,spec.holes[1].y-spec.holes[0].y);
  }
- for(const input of el.querySelectorAll('input'))input.oninput=()=>{draftActive=true;previewPlacement()};
+ if(pickerItem.category==='maniglia'){
+  el.insertAdjacentHTML('beforeend','<div class="grid2">'+field('pickGripWidth','Diametro impugnatura (mm)',12,40)+field('pickGripDepth','Sporgenza totale (mm)',35,100)+'</div><label>Forma impugnatura<select class="field" id="pickGripVariant"><option value="round">Tonda</option><option value="square">Squadrata</option></select></label>');
+  $('pickGripWidth').value=pickerItem.hardware?.gripWidth??20;$('pickGripDepth').value=pickerItem.hardware?.gripDepth??45;$('pickGripVariant').value=pickerItem.hardware?.variant||'round';
+ }
+ el.insertAdjacentHTML('beforeend','<label>Finitura<select class="field" id="pickMetalFinish"><option value="satin">Acciaio satinato</option><option value="chrome">Cromato</option><option value="black">Nero opaco</option><option value="brass">Ottone satinato</option></select></label>');
+ $('pickMetalFinish').value=pickerItem.metalFinish||'satin';
+ for(const input of el.querySelectorAll('input,select')){input.oninput=()=>{draftActive=true;previewPlacement()};}
+
 }
 function readStandardDimensions(){
  if(!pickerItem?.standard)return;
@@ -398,6 +405,12 @@ function readStandardDimensions(){
  }else if($('pickHoleDiameter')){
   pickerItem=standardHoleSpec(pickerItem,$('pickHoleDiameter').valueAsNumber,$('pickHoleSpacing')?.valueAsNumber);
  }
+ if($('pickGripWidth')){
+  const gripWidth=$('pickGripWidth').valueAsNumber,gripDepth=$('pickGripDepth').valueAsNumber,variant=$('pickGripVariant').value;
+  if(!(gripWidth>=12&&gripWidth<=40&&gripDepth>=35&&gripDepth<=100&&gripDepth>=gripWidth+15))throw Error('Impugnatura: diametro 12–40 mm e sporgenza 35–100 mm, almeno 15 mm oltre il diametro');
+  pickerItem={...pickerItem,hardware:{gripWidth,gripDepth,variant},dimensions:{...pickerItem.dimensions,d:gripDepth}};
+ }
+ if($('pickMetalFinish'))pickerItem={...pickerItem,metalFinish:$('pickMetalFinish').value};
 }
 function distributionGroups(placements){
  const groups=[];
