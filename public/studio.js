@@ -2342,6 +2342,7 @@ function finishGS304(model){
   const plate=/GS[-_ ]304.*P[123]$/i.test(name),screw=/DIN/i.test(name);
   const gasket=/tesnenie/i.test(name),insert=/plast/i.test(name);
   if(!plate&&!screw&&!gasket&&!insert)return;
+  if((Array.isArray(mesh.material)?mesh.material:[mesh.material]).some(m=>m?.userData?.vsManualFinish))return;
   for(const original of Array.isArray(mesh.material)?mesh.material:[mesh.material])original.dispose();
   if(plate)mesh.material=hardwareMaterial(Three,{metalFinish:'satin'});
   else if(screw)mesh.material=new Three.MeshStandardMaterial({color:0x74787b,metalness:.91,roughness:.26});
