@@ -28,7 +28,7 @@ function detail(){let it=S.selected,el=$('techDetail');if(!el||!it)return;let me
  <p class="small" id="taDwgLayers" role="status"></p><div id="taDwgCandidates" style="margin:10px 0"></div><details style="margin:10px 0"><summary class="small" style="cursor:pointer">Hai già un DXF? Importazione alternativa</summary><label class="qfield">DXF · lavorazioni vetro<input id="taAutoDXF" type="file" accept=".dxf"></label></details>
  <label class="small" style="display:flex;align-items:center;gap:9px;margin:10px 0"><input type="checkbox" id="taDWGMM" style="width:16px;height:16px;flex:none;margin:0"> Confermo che il DWG è quotato in millimetri, se il file non riporta le unità</label><p class="small">Lettore gratuito LibreDWG, licenza GPL-3.0: verificare gli obblighi prima dell’uso commerciale.</p><div class="actions"><button class="btn primary" id="taAutoButton" onclick="VSTech.autoImport()">Analizza e salva in bozza</button></div>
  <p id="taAutoReport" class="small" role="status" aria-live="polite"></p>
- <div style="border:1px solid #d5e5e9;border-radius:10px;padding:12px;margin-top:12px"><strong>File già archiviati</strong><div class="flex wrap" style="margin-top:8px">${files.map(ext=>`<span style="display:inline-flex;align-items:center;gap:8px;margin-right:10px">${fileBadge(ext,meta)}${meta?.[ext]?`<button class="btn" onclick="VSTech.download('${ext}')">Apri</button>`:''}</span>`).join('')}</div><p class="small" style="margin:8px 0 0">Per aggiornare un singolo allegato senza importare lavorazioni: ${files.map(ext=>`<label style="display:inline-block;margin-right:8px"><span>${ext.toUpperCase()}</span><input id="taFile_${ext}" type="file" accept=".${ext}" style="max-width:145px"><button class="btn" onclick="VSTech.upload('${ext}')">Carica</button></label>`).join('')}</p></div>
+ <div style="border:1px solid #d5e5e9;border-radius:10px;padding:12px;margin-top:12px"><strong>File già archiviati</strong><div class="flex wrap" style="margin-top:8px">${files.map(ext=>`<span style="display:inline-flex;align-items:center;gap:8px;margin-right:10px">${fileBadge(ext,meta)}${meta?.[ext]?`<button class="btn" onclick="VSTech.download('${ext}')">Apri</button>`:''}</span>`).join('')}</div>${meta?.step?'<button class="btn" id="taRegenerateGlb" onclick="VSTech.regenerateGlb()">Rigenera modello 3D dallo STEP</button><p class="small">Aggiorna solo il GLB, senza reinterpretare il DWG o cambiare i tagli. Verifica nuovamente il montaggio.</p>':''}<p class="small" style="margin:8px 0 0">Per aggiornare un singolo allegato senza importare lavorazioni: ${files.map(ext=>`<label style="display:inline-block;margin-right:8px"><span>${ext.toUpperCase()}</span><input id="taFile_${ext}" type="file" accept=".${ext}" style="max-width:145px"><button class="btn" onclick="VSTech.upload('${ext}')">Carica</button></label>`).join('')}</p></div>
  <hr><div class="flex"><h4>Lavorazioni 2D associate</h4><button class="btn" onclick="VSTech.exportDxf()">Esporta DXF delle lavorazioni</button></div>
  <p class="small">Il DWG produce, quando riconosciuto e confermato, un DXF tecnico in millimetri con i tagli estratti. Verifica sempre le quote del produttore: non è un programma CNC.</p>
  ${dimensionText}<p class="small">Fori: <b>${cuts.holes?.length||0}</b> · Contorni interni: <b>${cuts.cutouts?.length||0}</b></p>
@@ -106,7 +106,7 @@ let browserEnginePromise;
 function loadBrowserEngine(){
  if(window.VSCADBrowser)return Promise.resolve(window.VSCADBrowser);
  if(!browserEnginePromise)browserEnginePromise=new Promise((resolve,reject)=>{
-  const script=document.createElement('script');script.src='/cad-browser-import.js?v=R5-local-20261123';script.async=true;
+  const script=document.createElement('script');script.src='/cad-browser-import.js?v=20261217-material-roles';script.async=true;
   script.onload=()=>window.VSCADBrowser?resolve(window.VSCADBrowser):reject(Error('Modulo CAD browser non caricato'));
   script.onerror=()=>reject(Error('Manca public/cad-browser-import.js nel deployment'));
   document.head.append(script);
@@ -243,6 +243,25 @@ async function exportDxf(){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   notify('DXF tecnico esportato. Controlla sempre le quote prima dell’uso.');
  }catch(e){notify('DXF non generato: '+e.message)}
+}
+async function regenerateGlb(){
+ const id=S.selected?.id;if(!id)return;
+ if(!confirm('Rigenerare soltanto il modello GLB dallo STEP archiviato? Le lavorazioni e le quote non saranno modificate.'))return;
+ const button=$('taRegenerateGlb');if(button)button.disabled=true;
+ try{
+  const engine=await loadBrowserEngine();
+  const url='/api/technical-accessories/'+encodeURIComponent(id)+'/files/';
+  const response=await fetch(url+'step',{credentials:'same-origin',cache:'no-cache'});
+  if(!response.ok)throw Error('STEP archiviato non disponibile (HTTP '+response.status+')');
+  const file=new File([await response.blob()],'accessorio.step');
+  const converted=await engine.stepToGlb(file);
+  if(S.selected?.id!==id)throw Error('Scheda cambiata: rigenerazione annullata prima del salvataggio');
+  const result=await fetch(url+'glb',{method:'PUT',body:converted.bytes,credentials:'same-origin',headers:{'Content-Type':'application/octet-stream'}});
+  if(!result.ok)throw Error((await result.json().catch(()=>({}))).error||'Salvataggio GLB non riuscito');
+  window.VS?.invalidateTechnicalAsset?.(id);
+  await open(id);
+  notify('GLB rigenerato: '+converted.components+' componenti. Controlla orientamento e finitura prima dell’utilizzo.');
+ }catch(e){notify(e.message)}finally{if(button)button.disabled=false}
 }
 async function upload(ext){const f=$('taFile_'+ext)?.files?.[0];if(!f)return notify('Seleziona un file '+ext.toUpperCase());if(f.size>12*1024*1024)return notify('Dimensione massima: 12 MB');try{let r=await fetch('/api/technical-accessories/'+S.selected.id+'/files/'+ext,{method:'PUT',body:f,credentials:'same-origin',headers:{'Content-Type':'application/octet-stream'}});let d=await r.json();if(!r.ok)throw Error(d.error||'Upload non riuscito');notify('File '+ext.toUpperCase()+' conservato in R2');await open(S.selected.id)}catch(e){notify(e.message)}}
 function download(ext){window.open('/api/technical-accessories/'+S.selected.id+'/files/'+ext,'_blank','noopener')}
@@ -567,5 +586,5 @@ function place(){
  if(typeof pickerContext==='function')pickerContext();
  notify(placements.length===1?'Accessorio applicato':placements.length+' accessori applicati');
 }
-window.VSTech={version:'20261127-exact-notches',library,render:refresh,open,create,save,upload,download,deleteItem,addHole,dropHole,dropCutout,movePattern,extractDXF,importPackage,autoImport,inspectDwg,downloadOriginalDxf,chooseCandidate,selectLayer,exportDxf,picker,updatePicker,previewPlacement,changePlacement,cancelPlacement,editPlacement,pickPoint,updateSeries,queueSeries,distributeEqually,queuePlacement,removePlacement,place,parseDXF};
+window.VSTech={version:'20261127-exact-notches',library,render:refresh,open,create,save,upload,regenerateGlb,download,deleteItem,addHole,dropHole,dropCutout,movePattern,extractDXF,importPackage,autoImport,inspectDwg,downloadOriginalDxf,chooseCandidate,selectLayer,exportDxf,picker,updatePicker,previewPlacement,changePlacement,cancelPlacement,editPlacement,pickPoint,updateSeries,queueSeries,distributeEqually,queuePlacement,removePlacement,place,parseDXF};
 })();
