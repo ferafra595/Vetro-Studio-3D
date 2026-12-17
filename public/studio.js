@@ -1526,6 +1526,10 @@ function placeTechnicalBatch(placements){
   };
   const o=existingId?model().objects.find(o=>o.id===existingId):object(kind,item.name,0,0,0,N(item.dimensions?.w,50),N(item.dimensions?.h,65),N(item.dimensions?.d,35),data);
   if(existingId)Object.assign(o,upgrade?data:{...position,technicalSpec:data.technicalSpec,mountEdge:item.mountEdge});
+  if(data.standardAccessory&&item.category==='maniglia'&&data.technicalSpec.holes?.length===2){
+   const [a,b]=data.technicalSpec.holes,span=Math.hypot(b.x-a.x,b.y-a.y)+30;
+   o.w=Math.abs(b.x-a.x)>Math.abs(b.y-a.y)?span:25;o.h=Math.abs(b.x-a.x)>Math.abs(b.y-a.y)?25:span;
+  }
   linkedAccessoryPosition(o);
   return o;
  });
