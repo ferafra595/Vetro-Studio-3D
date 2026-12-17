@@ -57,6 +57,37 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
   assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),before,method+' reload geometry');
   console.log('PASS CAD wizard '+method+' '+viewport.width+'px');
  }
+
+ // Actual CAD picker and persistence cycle, including standard and manufacturer entries.
+ const libraryItem={id:'library-test',code:'LIB-01',name:'Accessorio originale test',category:'borchia',status:'approved',glass_min:6,glass_max:20,price:18,cut_spec:{holes:[{x:0,y:0,r:7}],cutouts:[]}};
+ await page.route('**/api/technical-accessories**',async route=>{
+  const u=new URL(route.request().url());return route.fulfill({json:u.pathname.endsWith('/library-test')?{item:libraryItem}:{items:[libraryItem,{...libraryItem,id:'draft-test',status:'draft',code:'LIB-DRAFT'}]}});
+ });
+ await page.evaluate(()=>{S.current={id:null,title:'Accessory regression',client_id:'',status:'bozza',revision:0,model:{...newModel('libero'),objects:[{id:'p-test',kind:'glass',name:'Lastra test',w:1000,h:1200,d:10,x:0,y:600,z:0,rx:0,ry:0,rz:0,shape:[[0,0],[1000,0],[1000,1200],[0,1200]],holes:[]}],studio:{category:'libero',template:null,settings:{},initialized:true}}};navigate('cad');VS.openCad('p-test')});
+ await page.locator('#cadRoot').waitFor();
+ await page.locator('#cadAccessory').click();await page.locator('#pickHoleSpacing').waitFor();
+ await page.locator('#pickHoleSpacing').fill('240');await page.locator('#pickHoleDiameter').fill('14');
+ await page.locator('#pickGripWidth').fill('24');await page.locator('#pickGripDepth').fill('55');await page.locator('#pickGripVariant').selectOption('square');await page.locator('#pickMetalFinish').selectOption('black');
+ assert.ok(await page.locator('#pickApply').isEnabled(),await page.locator('#pickNotchHint').innerText());
+ await page.locator('#pickApply').click();await page.locator('#cadRoot').waitFor();
+ const handle=await page.evaluate(()=>S.current.model.objects.find(o=>o.technicalId==='standard:handle'));
+ assert.equal(handle.technicalSpec.holes[0].r,7);assert.equal(handle.h,270);assert.equal(handle.hardware.variant,'square');assert.equal(handle.d,55);assert.equal(handle.metalFinish,'black');
+ await page.evaluate(id=>{window.VSCAD2D.close();VS.openCad('p-test',id)},handle.id);
+ await page.locator('#cadEditFitting').click();await page.locator('#pickHoleSpacing').waitFor();
+ assert.equal(await page.locator('#pickHoleSpacing').inputValue(),'240');assert.equal(await page.locator('#pickGripVariant').inputValue(),'square');
+ await page.locator('#pickHoleSpacing').fill('20');await page.locator('#pickHoleDiameter').fill('20');assert.equal(await page.locator('#pickApply').isEnabled(),false);
+ await page.locator('#pickHoleSpacing').fill('300');await page.locator('#pickHoleDiameter').fill('14');await page.locator('#pickApply').click();await page.locator('#cadRoot').waitFor();
+ assert.equal(await page.evaluate(id=>S.current.model.objects.find(o=>o.id===id).h,handle.id),330);
+ await page.locator('#cadAccessory').click();await page.locator('#pickTech').selectOption('standard:hinge');await page.locator('#pickCutDepth').fill('40');await page.locator('#pickCutHeight').fill('60');await page.locator('#pickPlateThickness').fill('7');await page.locator('#pickApply').click();await page.locator('#cadRoot').waitFor();
+ assert.ok(await page.evaluate(()=>VSCADBridge.selected().derivedTechnicalOutline));
+ await page.evaluate(()=>saveCurrent());const savedObjects=JSON.stringify(saved.model.objects);
+ await page.evaluate(()=>{window.VSCAD2D.close();return VS.loadCadProject('cad-test')});
+ await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),savedObjects);
+ await page.evaluate(id=>VS.openCad('p-test',id),handle.id);await page.locator('#cadRemoveFitting').click();await page.locator('#cadRoot').waitFor();
+ assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes.length),0);
+ assert.ok(await page.evaluate(()=>VSCADBridge.selected().derivedTechnicalOutline));
+ console.log('PASS standard accessory create/edit/validate/save/reopen/remove '+viewport.width+'px');
  assert.deepEqual(errors,[]);await page.close();
  }
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve))}})().catch(e=>{console.error(e);process.exitCode=1});
