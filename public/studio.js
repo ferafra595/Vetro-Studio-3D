@@ -26,7 +26,7 @@ let U={tab:'objects',right:true,drawer:true,selected:null,mode:'orbit',snap:true
 const object=(kind,name,x,y,z,w,h,d,ext={})=>({id:uid(),kind,name,x:mm(x),y:mm(y),z:mm(z),w:mm(w),h:mm(h),d:mm(d),ry:0,rx:0,rz:0,...ext});
 function model(){let m=S.current.model;m.objects??=[];m.studio??={category:'doccia',template:'D01',settings:{}};return m}
 function remember(){if(!S.current)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));if(U.undo.length>80)U.undo.shift();U.redo=[]}
-function restore(json){doorPreviews.clear();let state=JSON.parse(json);model().objects=state.objects;model().studio=state.studio;if(state.type!==undefined)model().type=state.type;U.selected=null;refresh(true)}
+function restore(json){doorPreviews.clear();let state=JSON.parse(json);const selected=U.selected;model().objects=state.objects;model().studio=state.studio;if(state.type!==undefined)model().type=state.type;U.selected=state.objects.some(o=>o.id===selected)?selected:null;refresh(true)}
 function undo(){if(!U.undo.length)return;U.redo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));restore(U.undo.pop())}
 function redo(){if(!U.redo.length)return;U.undo.push(JSON.stringify({objects:model().objects,studio:model().studio,type:model().type}));restore(U.redo.pop())}
 function push(a,kind,name,x,y,z,w,h,d,ext={}){a.push(object(kind,name,x,y,z,w,h,d,ext));return a[a.length-1]}
@@ -889,22 +889,31 @@ function assemblyTransform(id,values){
  const keys=['x','y','z','rx','ry','rz'];
  if(keys.some(k=>!Number.isFinite(values[k])))return {ok:false,error:'Inserisci coordinate e angoli numerici'};
  const before=structuredClone(panel),next={...panel,...Object.fromEntries(keys.map(k=>[k,mm(values[k])]))};
- const children=model().objects.filter(o=>o.attachTo===id),updates=[];
- // Move directly attached nontechnical parts by the same rigid-body transform.
- // Matrix composition preserves their own mounting orientation.
- const Three=T();
- if(children.some(o=>!o.technicalSpec)&&!Three)return {ok:false,error:'Motore 3D non disponibile'};
+ const objects=model().objects,updates=[],seen=new Set([id]),queue=[id],children=[];
+ while(queue.length){
+  const parent=queue.shift();
+  for(const part of objects.filter(o=>o.attachTo===parent)){
+   if(seen.has(part.id))return {ok:false,error:'Collegamento ciclico nell’assemblaggio'};
+   if(part.stairBinding||part.stairAuto||part.balustradeBinding||part.storefrontBinding||part.showerBinding||part.doorBinding||part.curve||part.foldRoot||part.foldPartner)return {ok:false,error:'Elemento collegato vincolato a un modello: modifica dal CAD guidato'};
+   seen.add(part.id);queue.push(part.id);children.push(part);
+  }
+ }
+ const Three=T(),rotationChanged=keys.slice(3).some(k=>N(before[k])!==N(next[k]));
+ if(rotationChanged&&children.some(o=>!o.technicalSpec)&&!Three)return {ok:false,error:'Motore 3D non disponibile'};
  const quat=o=>new Three.Quaternion().setFromEuler(new Three.Euler(N(o.rx)*Math.PI/180,N(o.ry)*Math.PI/180,N(o.rz)*Math.PI/180,'XYZ'));
  for(const part of children){
   if(part.technicalSpec)continue;
   const local=panelVector(before,N(part.x)-N(before.x),N(part.y)-N(before.y),N(part.z)-N(before.z),true);
   const world=panelVector(next,...local);
-  const q=quat(next).multiply(quat(before).invert()).multiply(quat(part)),e=new Three.Euler().setFromQuaternion(q,'XYZ');
-  updates.push([part,{x:mm(next.x+world[0]),y:mm(next.y+world[1]),z:mm(next.z+world[2]),rx:mm(e.x*180/Math.PI),ry:mm(e.y*180/Math.PI),rz:mm(e.z*180/Math.PI)}]);
+  const change={x:mm(next.x+world[0]),y:mm(next.y+world[1]),z:mm(next.z+world[2])};
+  if(rotationChanged){const q=quat(next).multiply(quat(before).invert()).multiply(quat(part)),e=new Three.Euler().setFromQuaternion(q,'XYZ');Object.assign(change,{rx:mm(e.x*180/Math.PI),ry:mm(e.y*180/Math.PI),rz:mm(e.z*180/Math.PI)})}
+  updates.push([part,change]);
  }
  remember();doorPreviews.clear();Object.assign(panel,next);
- for(const [part,change] of updates)Object.assign(part,change);
- for(const part of children)if(part.technicalSpec)linkedAccessoryPosition(part);
+ for(const part of children){
+  if(part.technicalSpec)linkedAccessoryPosition(part);
+  else Object.assign(part,updates.find(([p])=>p===part)[1]);
+ }
  U.selected=id;refresh(true);return {ok:true};
 }
 // Assign manufacturing panels to template slots without rescaling their local geometry.
