@@ -52,7 +52,9 @@ jobs:
           test -s public/vendor/occt/occt-import-js.js
           test -s public/vendor/polygon-clipping/polygon-clipping.umd.min.js
       - name: Installa browser smoke runner
-        run: npm install --no-save --package-lock=false playwright-core@1.56.1 polygon-clipping@0.15.7
+        run: npm install --no-save --package-lock=false playwright-core@1.56.1 polygon-clipping@0.15.7 three@0.128.0
+      - name: Verifica ingombri 3D e trasformazioni ferramenta
+        run: node --test tests/shared-motion-mesh.test.cjs
       - name: Verifica scassi e forature del vetro
         run: node --test tests/glass-cut.test.cjs
       - name: Esegui i motori WASM nel browser

@@ -132,3 +132,35 @@ test('swept thick glass envelopes support full, restricted, blocked and vertical
  wall.y=550;wall.x=f.b.x;wall.z=f.b.z;assert.equal(api.sharedSwingLimit(f.b,plan).initial,true);
  wall.rx=10;assert.equal(api.sharedSwingLimit(f.b,plan).unsupported,true);
 });
+
+test('moving accessories and fixed hardware participate in the swept envelopes, own glass does not',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',{...swing,axisZ:-5}).ok);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion);
+ const handle={id:'handle',name:'Maniglia mobile',kind:'accessory',attachTo:'b',x:1900,y:550,z:100,w:10,h:20,d:10,ry:0};
+ const fixed={id:'knob',name:'Pomolo fisso',kind:'accessory',x:1904,y:550,z:65,w:12,h:20,d:12,ry:0};
+ const calls=[],bounds=o=>{calls.push(o.id);return {boxes:[o],approximate:o.id==='handle'}};
+ f.m.objects.push(handle,fixed);
+ const before=JSON.stringify(f.m);
+ const result=api.sharedSwingLimit(f.b,plan,f.m.objects,bounds);
+ assert.ok(result.angle>0&&result.angle<.15,result.angle);assert.equal(result.blocker,'Pomolo fisso');assert.equal(result.moving,'Maniglia mobile');
+ assert.deepEqual(Array.from(result.approximate),['Maniglia mobile']);assert.equal(result.matingHingesExcluded,1);assert.deepEqual(calls,['handle','knob']);
+ assert.equal(JSON.stringify(f.m),before);
+ // The moving handle may occupy its own glass; that intentional connection is not an obstacle.
+ fixed.y=3500;handle.z=0;
+ assert.equal(api.sharedSwingLimit(f.b,plan,f.m.objects,bounds).angle,Math.PI/2);
+ // A fixed accessory protruding into the leaf is detected even if the glass alone is clear.
+ fixed.y=550;fixed.x=f.b.x;fixed.z=f.b.z;
+ const blocked=api.sharedSwingLimit(f.b,plan,f.m.objects,bounds);assert.equal(blocked.angle,0);assert.equal(blocked.initial,true);assert.equal(blocked.blocker,'Pomolo fisso');
+});
+test('hardware descendant follows moving panel; pending or unverified geometry blocks simulation',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',{...swing,axisZ:-5}).ok);const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion);
+ const handle={id:'handle',kind:'accessory',attachTo:'b',name:'Maniglia',x:1900,y:550,z:100,w:10,h:20,d:10};
+ const cap={...handle,id:'cap',attachTo:'handle',name:'Terminale',z:120};
+ f.m.objects.push(handle,cap);
+ assert.equal(api.sharedSwingLimit(f.b,plan,f.m.objects,o=>({boxes:[o]})).angle,Math.PI/2);
+ const pending=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>o.id==='cap'?{pending:true}:{boxes:[o]});assert.equal(pending.pending,true);assert.equal(pending.blocker,'Terminale');
+ const invalid=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>o.id==='cap'?{boxes:[{...o,d:NaN}]}:{boxes:[o]});assert.equal(invalid.unsupported,true);
+ assert.equal(api.sharedSwingLimit(f.b,plan).unsupported,true);
+});

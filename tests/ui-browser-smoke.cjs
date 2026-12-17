@@ -173,6 +173,8 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  const side=await page.evaluate(()=>VSCADBridge.selected());
  assert.equal(side.holes[0].x,82);assert.equal(side.holes[0].y,435);assert.equal(side.holes[0].r,8);
  await page.locator('#cadSharedSwing').click();
+ assert.match(await page.locator('#vsSharedSwingForm').innerText(),/maniglie e accessori 3D/);
+ assert.match(await page.locator('#vsSharedSwingForm').innerText(),/cerniere del giunto sono escluse/);
  await page.locator('#vsSharedSwingForm [name=axisX]').fill('-5');
  await page.locator('#vsSharedSwingForm [name=axisZ]').fill('8');
  await page.locator('#vsSharedSwingForm [name=maxAngle]').fill('90');
