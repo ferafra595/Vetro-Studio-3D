@@ -55,6 +55,24 @@ const server=http.createServer((req,res)=>{
   assert.ok(materials.colors.every(c=>c.join(',')==='0.2,0.3,0.4,1'));
   assert.ok(materials.bounds.every(b=>b.join(',')==='20,30,0'));
   console.log('PASS STEP material roles preserve source colors, component names and geometry');
+  await page.addScriptTag({url:'/technical-preview.js'});
+  const patch=await page.evaluate(()=>{
+   const triangle={name:'Plate',attributes:{position:{array:[0,0,0,20,0,0,0,30,0]}},index:{array:[0,1,2]},color:[.2,.3,.4]};
+   const before=window.VSCADBrowser.blobGlb([triangle]).bytes;
+   const source=before.buffer.slice(before.byteOffset,before.byteOffset+before.byteLength);
+   const parse=b=>{const n=new DataView(b).getUint32(12,true);return {json:JSON.parse(new TextDecoder().decode(b.slice(20,20+n))),tail:Array.from(new Uint8Array(b,20+n))}};
+   const original=parse(source);
+   const after=window.VSTechPreview.patchGlb(source,{enabled:true,values:[10,20,30,90,0,-45],plane:'center'},[{name:'Plate',finish:'rubber'}]);
+   const edited=parse(after.buffer);
+   const reset=parse(window.VSTechPreview.patchGlb(after.buffer,{enabled:false,values:[],plane:'front'},[]).buffer);
+   let invalid=false;try{window.VSTechPreview.patchGlb(source,{enabled:true,values:[0,0,0,361,0,0],plane:'center'},[])}catch{invalid=true}
+   return {calibration:edited.json.asset.extras.vsMountCalibration,reset:!reset.json.asset.extras.vsMountCalibration,binary:JSON.stringify(original.tail)===JSON.stringify(edited.tail),nodes:JSON.stringify(original.json.nodes)===JSON.stringify(edited.json.nodes),accessors:JSON.stringify(original.json.accessors)===JSON.stringify(edited.json.accessors),metal:edited.json.materials[edited.json.meshes[0].primitives[0].material].pbrMetallicRoughness.metallicFactor,invalid};
+  });
+  assert.deepEqual(patch.calibration,{version:1,anchor:[10,20,30],rotation:[90,0,-45],plane:'center'});
+  assert.equal(patch.metal,0);
+  assert.ok(patch.reset&&patch.binary&&patch.nodes&&patch.accessors&&patch.invalid);
+  console.log('PASS GLB mounting and finishes preserve binary geometry, nodes and accessor dimensions');
+
 
   await page.addScriptTag({url:'/vendor/polygon-clipping/polygon-clipping.umd.min.js'});
   await page.addScriptTag({url:'/technical-glass-boolean.js'});
