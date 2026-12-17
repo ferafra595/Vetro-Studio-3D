@@ -14,6 +14,18 @@
     return flat;
   }
   function pad4(n) { return (n + 3) & ~3; }
+  // Material roles are display hints, not manufacturer specifications.
+  function componentMaterial(name,color){
+    const label=String(name||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    const col=Array.isArray(color)&&color.length>=3&&color.slice(0,3).every(Number.isFinite)?color.slice(0,3).map(v=>Math.max(0,Math.min(1,v))):null;
+    const hint=(role,defaultColor,metallicFactor,roughnessFactor)=>({role,baseColorFactor:[...(col||defaultColor),1],metallicFactor,roughnessFactor});
+    if(/tesnenie|gasket|guarnizion|rubber|elastomer|epdm|silicone|dichtung|уплотн|резин/.test(label))return hint('gasket',[.035,.045,.055],0,.84);
+    if(/plast|nylon|polymer|ptfe|pvc|kunststoff|пласт/.test(label))return hint('polymer',[.12,.13,.14],0,.65);
+    if(/\bglass\b|\bvetro\b|\bglas\b|стекл/.test(label))return hint('glass',[.75,.88,.92],0,.16);
+    if(/(?:^|[^a-z])(?:din|iso)[ _-]*\d|screw|vite\b|bolt|schraub|винт/.test(label))return hint('fastener',[.45,.47,.49],.91,.28);
+    if(/gs[-_ ]?304.*p[123](?:_\d+)?$|steel|acciaio|inox|stainless|metal|alumin|plate|piastra|stahl/.test(label))return hint('metal',[.64,.66,.68],.91,.32);
+    return hint('unknown',[.65,.67,.7],.6,.36);
+  }
   function blobGlb(meshes) {
     const views=[], accessors=[], materials=[], gltfMeshes=[], nodes=[], chunks=[];
     let cursor=0;
@@ -40,10 +52,10 @@
       const nn=item.attributes?.normal?.array;
       if(nn){const n=flattenTri(nn);if(n.length===p.length)attributes.NORMAL=accessor(new Float32Array(n),5126,'VEC3',34962);}
       const ind=accessor(indices,5125,'SCALAR',34963);
-      const col=Array.isArray(item.color)&&item.color.length>=3?item.color.slice(0,3):[0.65,0.67,0.7];
-      const mat=materials.push({pbrMetallicRoughness:{baseColorFactor:[...col.map(v=>Math.min(1,Math.max(0,v))),1],metallicFactor:0.6,roughnessFactor:0.36},doubleSided:true})-1;
+      const {role,...pbr}=componentMaterial(item.name,item.color);
+      const mat=materials.push({name:String(item.name||'Componente')+' · '+role,pbrMetallicRoughness:pbr,doubleSided:true,extras:{vsMaterialRole:role}})-1;
       const m=gltfMeshes.push({name:String(item.name||'Componente'),primitives:[{attributes,indices:ind,mode:4,material:mat}]})-1;
-      nodes.push({name:String(item.name||'Componente'),mesh:m});
+      nodes.push({name:String(item.name||'Componente'),mesh:m,extras:{vsMaterialRole:role}});
     }
     if(!nodes.length)throw Error('STEP senza solidi triangolabili');
     const bin=new Uint8Array(cursor);
@@ -127,5 +139,5 @@
     return {cuts:{holes:holes.map(h=>({...h,x:fixed(h.x-cx),y:fixed(h.y-cy)})),cutouts:cutouts.map(p=>p.map(q=>[fixed(q[0]-cx),fixed(q[1]-cy)])),origin:[cx,cy]},layers:allLayers,ignored,warning:'L’origine del pattern viene centrata automaticamente: verificare il riferimento di fissaggio e tutte le quote.'};
   }
   root.VSCADBrowser={stepToGlb,parseDxf,blobGlb};
-  if(typeof module!=='undefined'&&module.exports)module.exports={parseDxf,blobGlb};
+  if(typeof module!=='undefined'&&module.exports)module.exports={parseDxf,blobGlb,componentMaterial};
 })(typeof window!=='undefined'?window:globalThis);
