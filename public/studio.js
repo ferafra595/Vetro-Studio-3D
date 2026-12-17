@@ -3573,9 +3573,16 @@ function resizePanelDimension(o,key,value){
  try{
   candidate.holes=(candidate.holes||[]).map(h=>{
    if(h.edgePlacement)return window.VSGeometry.locateFromEdges(points,bulges,h,h.edgePlacement);
-   if(h.patternId)return h;
+   if(h.patternId&&h.patternIndex!==0)return h;
    return {...h,[coordinate]:mm(h[coordinate]*ratio)};
   });
+  for(const source of candidate.holes.filter(h=>h.patternId&&h.patternIndex===0)){
+   if(!source.pattern)throw Error('Serie collegata senza configurazione');
+   const copies=window.VSGeometry.duplicateHoles(points,bulges,{...source,r:source.pattern.diameter/2},source.pattern);
+   const members=candidate.holes.filter(h=>h.patternId===source.patternId&&h.patternIndex>0);
+   if(members.length!==copies.length||new Set(members.map(h=>h.patternIndex)).size!==members.length)throw Error('Serie collegata incompleta');
+   for(const member of members){const copy=copies[member.patternIndex-1];if(!copy)throw Error('Indice serie non valido');Object.assign(member,copy)}
+  }
  }catch(e){return {error:e.message}}
  const plan=planTechnicalResize(candidate);if(plan.error)return plan;
  return {candidate,pending:plan.pending};
@@ -3599,6 +3606,12 @@ function edit(id,key,val){
   return;
  }
  const panel=['glass','mirror'].includes(o.kind);
+ if(panel&&['x','y','z','rx','ry','rz'].includes(key)){
+  if(value===oldValue)return true;
+  const pose=Object.fromEntries(['x','y','z','rx','ry','rz'].map(k=>[k,k===key?value:N(o[k])]));
+  const result=assemblyTransform(id,pose);if(!result.ok){toast(result.error);return false}return true;
+ }
+ if(o.technicalSpec&&['rx','ry','rz'].includes(key)){toast('Rotazione vincolata alla lastra: usa le regolazioni di montaggio');return false}
  if(panel&&['w','h'].includes(key)){
   if(value===oldValue)return true;
   const plan=resizePanelDimension(o,key,value);
