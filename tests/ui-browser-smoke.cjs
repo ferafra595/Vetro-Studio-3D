@@ -80,6 +80,21 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  assert.equal(await page.evaluate(id=>S.current.model.objects.find(o=>o.id===id).h,handle.id),330);
  await page.locator('#cadAccessory').click();await page.locator('#pickTech').selectOption('standard:hinge');await page.locator('#pickCutDepth').fill('40');await page.locator('#pickCutHeight').fill('60');await page.locator('#pickPlateThickness').fill('7');await page.locator('#pickApply').click();await page.locator('#cadRoot').waitFor();
  assert.ok(await page.evaluate(()=>VSCADBridge.selected().derivedTechnicalOutline));
+ // Width and height edits use the same transaction in the CAD and Studio.
+ const beforeResize=await page.evaluate(()=>structuredClone(S.current.model.objects));
+ await page.locator('#cadWidth').fill('1400');await page.locator('#cadWidth').press('Tab');
+ await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='p-test').w===1400);
+ const resized=await page.evaluate(()=>S.current.model.objects.find(o=>o.technicalId==='standard:handle'));
+ assert.equal(resized.localX,beforeResize.find(o=>o.id===resized.id).localX);
+ assert.deepEqual(resized.technicalSpec,beforeResize.find(o=>o.id===resized.id).technicalSpec);
+ const beforeInvalid=await page.evaluate(()=>JSON.stringify(S.current.model.objects));
+ assert.equal(await page.evaluate(()=>VS.edit('p-test','h',100)),false);
+ assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),beforeInvalid);
+ await page.evaluate(()=>{window.VSCAD2D.close();VS.edit('p-test','ry',90);VS.openCad('p-test')});
+ await page.locator('#cadRoot').waitFor();
+ const rotated=await page.evaluate(()=>S.current.model.objects.find(o=>o.technicalId==='standard:handle'));
+ assert.equal(rotated.ry,90);assert.equal(rotated.localX,resized.localX);assert.deepEqual(rotated.technicalSpec,resized.technicalSpec);
+ console.log('PASS CAD shared resize, rejected transaction and rigid pose '+viewport.width+'px');
  await page.evaluate(()=>saveCurrent());const savedObjects=JSON.stringify(saved.model.objects);
  await page.evaluate(()=>{window.VSCAD2D.close();return VS.loadCadProject('cad-test')});
  await page.getByRole('button',{name:'Nuovo progetto 2D',exact:true}).waitFor();
