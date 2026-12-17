@@ -359,19 +359,45 @@ async function updatePicker(){
   pickerItem={...item,cut_spec:safeJson(item.cut_spec)};renderStandardCut();
   const reason=pickerAvailability(pickerItem,window.VSTechBridge.selected()?.d);
   $('pickLibraryState').textContent=reason||(!pickerItem.standard?'Scheda approvata · lavorazioni originali':'Accessorio standard · quote indicative');
-  $('pickEdge').value=pickerItem.cut_spec.edgeNotch?'auto':'free';
+  $('pickEdge').value=(pickerItem.cut_spec.edgeNotch||pickerItem.standard&&pickerItem.category==='morsetto')?'auto':'free';
   draftActive=true;previewPlacement();
  }catch(e){if($('pickTech')===select&&select.value===id){$('pickLibraryState').textContent='Impossibile caricare la scheda: '+e.message;$('pickNotchHint').textContent=e.message}}
 }
+function standardHoleSpec(item,diameter,spacing){
+ const holes=item.cut_spec.holes||[];
+ if(!item.standard||!['maniglia','borchia','pomolo'].includes(item.category)||![1,2].includes(holes.length))throw Error('Accessorio standard non supportato');
+ if(!Number.isFinite(diameter)||diameter<2||diameter>100)throw Error('Diametro foro: da 2 a 100 mm');
+ if(holes.length===2&&(!Number.isFinite(spacing)||spacing<diameter+2||spacing>2000))throw Error('Interasse: maggiore del diametro di almeno 2 mm, massimo 2000 mm');
+ const horizontal=item.id==='standard:handle-horizontal';
+ const next=holes.length===1?[{...holes[0],r:diameter/2}]:[-1,1].map((sign,i)=>({...holes[i],x:horizontal?sign*spacing/2:0,y:horizontal?0:sign*spacing/2,r:diameter/2}));
+ return {...item,cut_spec:{...item.cut_spec,holes:next},dimensions:{...item.dimensions,...(holes.length===2?(horizontal?{w:spacing+30}:{h:spacing+30}):{})}};
+}
 function renderStandardCut(){
  const el=$('pickStandardCut');if(!el)return;
+ el.innerHTML='';
  const spec=pickerItem?.cut_spec;
- if(!pickerItem?.standard||!spec?.edgeNotch||spec.cutouts?.length!==1){el.innerHTML='';return}
- const points=spec.cutouts[0],xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
- el.innerHTML='<div class="grid2"><label>Profondità scasso (mm)<input class="field" id="pickCutDepth" type="number" min="1" max="500" step="0.1"></label><label>Altezza scasso (mm)<input class="field" id="pickCutHeight" type="number" min="1" max="500" step="0.1"></label></div><p class="small">Scasso standard modificabile. Verifica le misure sulla cerniera reale.</p>';
- $('pickCutDepth').value=Math.max(...xs)-Math.min(...xs);$('pickCutHeight').value=Math.max(...ys)-Math.min(...ys);
- const change=()=>{const d=$('pickCutDepth').valueAsNumber,h=$('pickCutHeight').valueAsNumber;if(!(d>=1&&d<=500&&h>=1&&h<=500)){ $('pickApply').disabled=$('pickAdd').disabled=true;return }pickerItem={...pickerItem,cut_spec:{...spec,cutouts:[[[0,-h/2],[d,-h/2],[d,h/2],[0,h/2]]]}};draftActive=true;previewPlacement()};
- $('pickCutDepth').oninput=$('pickCutHeight').oninput=change;
+ if(!pickerItem?.standard||!spec)return;
+ const field=(id,label,min,max)=>'<label>'+label+'<input class="field" id="'+id+'" type="number" min="'+min+'" max="'+max+'" step="0.1"></label>';
+ if(spec.edgeNotch&&spec.cutouts?.length===1){
+  const points=spec.cutouts[0],xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  el.innerHTML='<div class="grid2">'+field('pickCutDepth','Profondità scasso (mm)',1,500)+field('pickCutHeight','Altezza scasso (mm)',1,500)+'</div><p class="small">Quote indicative: verifica la ferramenta reale.</p>';
+  $('pickCutDepth').value=Math.max(...xs)-Math.min(...xs);$('pickCutHeight').value=Math.max(...ys)-Math.min(...ys);
+ }else if(['maniglia','borchia','pomolo'].includes(pickerItem.category)&&[1,2].includes(spec.holes?.length)){
+  el.innerHTML='<div class="grid2">'+field('pickHoleDiameter','Diametro foro (mm)',2,100)+(spec.holes.length===2?field('pickHoleSpacing','Interasse fori (mm)',4,2000):'')+'</div><p class="small">Quote indicative: verifica diametro e interasse sulla ferramenta reale.</p>';
+  $('pickHoleDiameter').value=spec.holes[0].r*2;
+  if($('pickHoleSpacing'))$('pickHoleSpacing').value=Math.hypot(spec.holes[1].x-spec.holes[0].x,spec.holes[1].y-spec.holes[0].y);
+ }
+ for(const input of el.querySelectorAll('input'))input.oninput=()=>{draftActive=true;previewPlacement()};
+}
+function readStandardDimensions(){
+ if(!pickerItem?.standard)return;
+ if($('pickCutDepth')){
+  const d=$('pickCutDepth').valueAsNumber,h=$('pickCutHeight').valueAsNumber;
+  if(!(d>=1&&d<=500&&h>=1&&h<=500))throw Error('Scasso: profondità e altezza devono essere tra 1 e 500 mm');
+  pickerItem={...pickerItem,cut_spec:{...pickerItem.cut_spec,cutouts:[[[0,-h/2],[d,-h/2],[d,h/2],[0,h/2]]]}};
+ }else if($('pickHoleDiameter')){
+  pickerItem=standardHoleSpec(pickerItem,$('pickHoleDiameter').valueAsNumber,$('pickHoleSpacing')?.valueAsNumber);
+ }
 }
 function distributionGroups(placements){
  const groups=[];
@@ -420,6 +446,7 @@ function previewPlacement(){
  const status=$('pickNotchHint'),apply=$('pickApply'),add=$('pickAdd');
  apply.disabled=add.disabled=true;
  if(owner?.id!==pickerOwnerId){status.textContent='Seleziona la lastra iniziale';return null}
+ if(draftActive){try{readStandardDimensions()}catch(e){status.textContent=e.message;return null}}
  const mode=$('pickEdge').value,edge=mode==='auto'?autoEdge:mode;
  const item=pickerItem?window.VSTechBridge.orient(pickerItem,edge):null;
  const spec=item?.cut_spec,inputX=$('pickX'),inputY=$('pickY');
@@ -588,5 +615,5 @@ function place(){
  notify(placements.length===1?'Accessorio applicato':placements.length+' accessori applicati');
 }
 function previewModel(){const host=$('taPreview');if(host&&S.selected?.id){if(!window.VSTechPreview)return notify('Modulo anteprima non disponibile');window.VSTechPreview.open(S.selected.id,host)}}
-window.VSTech={previewModel,version:'20261127-exact-notches',library,render:refresh,open,create,save,upload,regenerateGlb,download,deleteItem,addHole,dropHole,dropCutout,movePattern,extractDXF,importPackage,autoImport,inspectDwg,downloadOriginalDxf,chooseCandidate,selectLayer,exportDxf,picker,updatePicker,previewPlacement,changePlacement,cancelPlacement,editPlacement,pickPoint,updateSeries,queueSeries,distributeEqually,queuePlacement,removePlacement,place,parseDXF};
+window.VSTech={standardHoleSpec,previewModel,version:'20261127-exact-notches',library,render:refresh,open,create,save,upload,regenerateGlb,download,deleteItem,addHole,dropHole,dropCutout,movePattern,extractDXF,importPackage,autoImport,inspectDwg,downloadOriginalDxf,chooseCandidate,selectLayer,exportDxf,picker,updatePicker,previewPlacement,changePlacement,cancelPlacement,editPlacement,pickPoint,updateSeries,queueSeries,distributeEqually,queuePlacement,removePlacement,place,parseDXF};
 })();
