@@ -125,7 +125,7 @@ test('CAD bridge preserves base geometry with mounted hardware and rejects inval
  const part={id:'fitting',attachTo:'glass',technicalSpec:{holes:[{x:0,y:0,r:10}]},localX:200,localY:200};
  const m={objects:[panel,part]},tech={x:200,y:200,r:10,technicalInstanceId:'fitting'};
  let history=0;
- const bridge=vm.runInNewContext('({'+code.slice(start,end)+'})',{window:{VSGeometry:G},model:()=>m,U:{selected:'glass'},technicalGlassShape:()=>({outline:shape}),technicalHoles:()=>[tech],technicalPatternValid:()=>null,structuredClone,Math,mm:n=>n,remember:()=>history++,refresh:()=>{},linkedAccessoryPosition:()=>{}});
+ const bridge=vm.runInNewContext('({'+code.slice(start,end)+'})',{window:{VSGeometry:G},model:()=>m,U:{selected:'glass'},panelMounts:id=>m.objects.filter(o=>o.attachTo===id&&o.technicalSpec),technicalGlassShape:()=>({outline:shape}),technicalHoles:()=>[tech],technicalPatternValid:()=>null,structuredClone,Math,mm:n=>n,remember:()=>history++,refresh:()=>{},linkedAccessoryPosition:()=>{}});
  assert.equal(bridge.commit(shape,[tech,{x:400,y:400,r:8}],null).ok,true);
  assert.equal(panel.holes.length,1);assert.equal(panel.holes[0].x,400);
  assert.deepEqual(panel.shape,shape);assert.ok(panel.cadProfile);assert.equal(part.localX,200);

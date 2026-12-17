@@ -123,6 +123,32 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes.length),0);
  assert.ok(await page.evaluate(()=>VSCADBridge.selected().derivedTechnicalOutline));
  console.log('PASS standard accessory create/edit/validate/save/reopen/remove '+viewport.width+'px');
+ // Connect a single technical hinge to two panes through the actual CAD controls.
+ await page.evaluate(()=>{
+  VSCAD2D.close();
+  const pane=(id,x)=>({id,kind:'glass',name:id,w:1000,h:1200,d:10,x,y:600,z:0,rx:0,ry:0,rz:0,holes:[]});
+  const hinge={id:'shared-hinge',kind:'accessory',name:'Cerniera test',accessoryType:'cerniera',technicalUnitPrice:65,attachTo:'a',mountEdge:'right',localX:1000,localY:400,x:1000,y:400,z:5,w:70,h:65,d:35,technicalSpec:{holes:[{x:-60,y:0,r:6}],cutouts:[[[-30,-20],[0,-20],[0,20],[-30,20]]],edgeNotch:true}};
+  S.current={id:null,title:'Shared fitting regression',client_id:'',status:'bozza',revision:0,model:{...newModel('libero'),objects:[pane('a',500),pane('b',1504),hinge],studio:{category:'libero',template:null,settings:{},initialized:true}}};
+  navigate('cad');VS.openCad('a','shared-hinge');
+ });
+ await page.locator('#cadSharedFitting').click();
+ await page.locator('#vsSharedForm [name=gap]').fill('4');
+ await page.locator('#vsSharedForm [name=confirmed]').check();
+ await page.locator('#vsSharedForm button[type=submit]').click();
+ await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMount?.panelId==='b');
+ assert.equal(await page.locator('#cadRoot').count(),1);
+ await page.evaluate(()=>{VSCAD2D.close();VS.openCad('b','shared-hinge')});
+ assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes[0].x),60);
+ assert.equal(await page.locator('#cadEditFitting').isDisabled(),true);
+ await page.locator('#cadDuplicateShared').click();
+ await page.waitForFunction(()=>S.current.model.objects.length===6);
+ await page.evaluate(()=>{VSCAD2D.close();VS.undo();VS.openCad('b','shared-hinge')});
+ assert.equal(await page.evaluate(()=>S.current.model.objects.length),3);
+ await page.locator('#cadSharedFitting').click();
+ await page.waitForFunction(()=>!S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMount);
+ assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes.length),0);
+ console.log('PASS shared hinge UI, duplication and unlink '+viewport.width+'px');
+
  assert.deepEqual(errors,[]);await page.close();
  }
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve))}})().catch(e=>{console.error(e);process.exitCode=1});
