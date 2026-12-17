@@ -38,6 +38,24 @@ const server=http.createServer((req,res)=>{
     return typeof kernel.ReadStepFile==='function';
   });
   assert.equal(step,true);
+  await page.addScriptTag({url:'/cad-browser-import.js'});
+  const materials=await page.evaluate(()=>{
+   const triangle={attributes:{position:{array:[0,0,0,20,0,0,0,30,0]}},index:{array:[0,1,2]},color:[.2,.3,.4]};
+   const names=['GS-304-P1','DIN 7991','tesnenie','plast insert','unknown'];
+   const result=window.VSCADBrowser.blobGlb(names.map(name=>({...triangle,name})));
+   const view=new DataView(result.bytes.buffer,result.bytes.byteOffset,result.bytes.byteLength);
+   const length=view.getUint32(12,true);
+   const json=JSON.parse(new TextDecoder().decode(result.bytes.slice(20,20+length)));
+   return {count:result.components,names:json.nodes.map(n=>n.name),roles:json.materials.map(m=>m.extras.vsMaterialRole),metals:json.materials.map(m=>m.pbrMetallicRoughness.metallicFactor),colors:json.materials.map(m=>m.pbrMetallicRoughness.baseColorFactor),bounds:json.accessors.filter(a=>a.type==='VEC3').map(a=>a.max)};
+  });
+  assert.equal(materials.count,5);
+  assert.deepEqual(materials.names,['GS-304-P1','DIN 7991','tesnenie','plast insert','unknown']);
+  assert.deepEqual(materials.roles,['metal','fastener','gasket','polymer','unknown']);
+  assert.deepEqual(materials.metals,[.91,.91,0,0,.6]);
+  assert.ok(materials.colors.every(c=>c.join(',')==='0.2,0.3,0.4,1'));
+  assert.ok(materials.bounds.every(b=>b.join(',')==='20,30,0'));
+  console.log('PASS STEP material roles preserve source colors, component names and geometry');
+
   await page.addScriptTag({url:'/vendor/polygon-clipping/polygon-clipping.umd.min.js'});
   await page.addScriptTag({url:'/technical-glass-boolean.js'});
   const notch=await page.evaluate(()=>{
