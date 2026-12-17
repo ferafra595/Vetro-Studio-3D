@@ -745,7 +745,7 @@ function renderProps(){
  const openingFields=o.kind==='glass'?`<label class="label">Apertura<select class="field" onchange="VS.setOpening('${o.id}','openingType',this.value)"><option value="">Da modello</option>${[['fixed','Fissa'],['swing','Battente'],['slide','Scorrevole']].map(([value,label])=>`<option value="${value}" ${value===o.openingType?'selected':''}>${label}</option>`).join('')}</select></label>
  ${o.openingType==='slide'?`<label class="label">Verso di scorrimento<select class="field" onchange="VS.setOpening('${o.id}','openingSide',Number(this.value))"><option value="-1">Sinistra</option><option value="1" ${o.openingSide===1?'selected':''}>Destra</option></select></label>`:''}`:'';
  const fit=renderMeshes.get(o.id)?.userData.hingeFit;
- const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
+ const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(fit==='manual'?'Montaggio calibrato in libreria · verifica asse di apertura.':fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
  const assetStatus=renderMeshes.get(o.id)?.userData.assetStatus;
  const assetLabel=o.technicalId&&!String(o.technicalId).startsWith('standard:')?(assetStatus==='original'?'Modello GLB originale caricato':assetStatus==='loading'?'Caricamento modello originale…':assetStatus==='fallback'?'GLB non disponibile: modello indicativo':'Anteprima modello indicativo'):'';
  const mounting=o.technicalSpec?`<p class="small">${esc(assetLabel)}</p><p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
@@ -2379,13 +2379,20 @@ async function loadTechnicalGLB(o,placeholder){
  const key=o.technicalId||o.stairLibraryItem;
  try{
   placeholder.userData.assetStatus='loading';
-  if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{const r=await fetch('/api/technical-accessories/'+encodeURIComponent(key)+'/files/glb',{credentials:'same-origin',cache:'no-cache'});if(!r.ok)throw Error('GLB HTTP '+r.status);const bytes=await r.arrayBuffer();return await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,'',v=>resolve(v.scene),reject))})());
+  if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{const r=await fetch('/api/technical-accessories/'+encodeURIComponent(key)+'/files/glb',{credentials:'same-origin',cache:'no-cache'});if(!r.ok)throw Error('GLB HTTP '+r.status);const bytes=await r.arrayBuffer();return await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,'',v=>{v.scene.userData.vsMountCalibration=v.asset?.extras?.vsMountCalibration;resolve(v.scene)},reject))})());
   const pendingAsset=techGLBCache.get(key);const obj=await pendingAsset;if(techGLBCache.get(key)!==pendingAsset||!obj||!placeholder.parent||!V?.studio)return;
   const child=obj.clone(true);
   const mount=new THREE.Group();
   mount.add(child);
   mount.rotation.set(0,THREE.MathUtils.degToRad(N(o.mountYaw)),THREE.MathUtils.degToRad(N(o.mountSpin)));
   mount.scale.setScalar(N(o.mountScale,100)/100);
+  const raw=obj.userData.vsMountCalibration;
+  const manual=raw?.version===1&&Array.isArray(raw.anchor)&&raw.anchor.length===3&&raw.anchor.every(n=>Number.isFinite(n)&&Math.abs(n)<=100000)&&Array.isArray(raw.rotation)&&raw.rotation.length===3&&raw.rotation.every(n=>Number.isFinite(n)&&Math.abs(n)<=360)&&['front','center','back'].includes(raw.plane)?raw:null;
+  if(manual){
+   const calibration=new THREE.Quaternion().setFromEuler(new THREE.Euler(...manual.rotation.map(n=>THREE.MathUtils.degToRad(n)),'XYZ'));
+   mount.quaternion.multiply(calibration);
+  }
+
   child.traverse(mesh=>{
    if(!mesh.isMesh)return;
    mesh.geometry=mesh.geometry.clone();
@@ -2397,18 +2404,18 @@ async function loadTechnicalGLB(o,placeholder){
   const owner=glassPanels().find(panel=>panel.id===o.attachTo);
   const hinge=o.accessoryType==='cerniera'&&owner;
   const autoOrient=!Object.hasOwn(o,'mountYaw')&&!Object.hasOwn(o,'mountSpin');
-  const gasket=hinge&&autoOrient?gasketHingeSlot(mount,owner.d):null;
-  const slot=hinge&&!gasket?cachedHingeSlot(obj,mount,owner.d,autoOrient):null;
+  const gasket=hinge&&autoOrient&&!manual?gasketHingeSlot(mount,owner.d):null;
+  const slot=hinge&&!gasket&&!manual?cachedHingeSlot(obj,mount,owner.d,autoOrient):null;
   const box=new THREE.Box3().setFromObject(mount);
   const edgeMounted=['left','right','top','bottom'].includes(o.mountEdge);
-  const center=gasket?.center||slot||(edgeMounted?hardwareContact(mount,box):box.getCenter(new THREE.Vector3()));
+  const center=manual?mount.localToWorld(new THREE.Vector3(...manual.anchor)):gasket?.center||slot||(edgeMounted?hardwareContact(mount,box):box.getCenter(new THREE.Vector3()));
   const calibrated=gasket?.fits?gs304Mount(mount,o):null;
-  const depth=hinge?-center.z-owner.d/2:-box.min.z;
+  const depth=manual?-center.z-(manual.plane==='center'?N(owner?.d)/2:manual.plane==='back'?N(owner?.d):0):hinge?-center.z-owner.d/2:-box.min.z;
   mount.position.set(-center.x,-center.y,depth);
-  if(hinge)placeholder.userData.hingeFit=slot||gasket?.fits?'glb':'glb-review';
+  if(hinge)placeholder.userData.hingeFit=manual?'manual':slot||gasket?.fits?'glb':'glb-review';
   finishGS304(child);
   const oriented=orientHardware(THREE,o.mountEdge,mount);
-  let [dx,dy]=glassContactOffset(o);
+  let [dx,dy]=manual?[0,0]:glassContactOffset(o);
   if(calibrated){
    const sign=o.mountEdge==='left'?1:-1;
    const edge=o.mountEdge==='left'?0:owner.w;
