@@ -1528,6 +1528,15 @@ function placeTechnicalBatch(placements){
   if(existingId)Object.assign(o,upgrade?data:{...position,technicalSpec:data.technicalSpec,mountEdge:item.mountEdge});
   if(data.standardAccessory){
    if(['satin','chrome','black','brass'].includes(item.metalFinish))o.metalFinish=item.metalFinish;
+   if(['borchia','pomolo','morsetto'].includes(item.category)&&item.dimensions){
+    const {w,h,d}=item.dimensions;
+    if(Number.isFinite(w)&&w>=22&&w<=72&&Number.isFinite(h)&&h>=22&&h<=100&&Number.isFinite(d)&&d>=8&&d<=100){o.w=w;o.h=h;o.d=d}
+   }
+   if(['cerniera','morsetto'].includes(item.category)&&item.hardware){
+    const {plateThickness,wingWidth}=item.hardware;
+    if(Number.isFinite(plateThickness)&&plateThickness>=3&&plateThickness<=12&&(item.category==='morsetto'||Number.isFinite(wingWidth)&&wingWidth>=20&&wingWidth<=80))o.hardware={plateThickness,...(item.category==='cerniera'?{wingWidth}:{})};
+   }
+
    if(item.category==='maniglia'&&item.hardware){
     const {gripWidth,gripDepth,variant}=item.hardware;
     if(Number.isFinite(gripWidth)&&gripWidth>=12&&gripWidth<=40&&Number.isFinite(gripDepth)&&gripDepth>=35&&gripDepth<=100&&gripDepth>=gripWidth+15&&['round','square'].includes(variant)){
@@ -2088,18 +2097,19 @@ function createMesh(o){
      }else{
       const height=Math.max(23,N(o.h,45));
       const face=thickness/2;
+      const plate=standard?N(o.hardware?.plateThickness,5):5;
       if(o.stairClamp){
        const standoff=N(o.standOff),mount=-face-standoff;
        ring(diameter*.28,diameter*.28,Math.max(1,standoff-4),mount+(standoff-4)/2);
        ring(diameter*.38,diameter*.38,3,mount+1.5);
       }
-      add(roundedSection(Three,diameter,height,5,1.8),0,0,face+3.5);
-      add(roundedSection(Three,diameter,height,5,1.8),0,0,-face-3.5);
+      add(roundedSection(Three,diameter,height,plate,1.8),0,0,face+1+plate/2);
+      add(roundedSection(Three,diameter,height,plate,1.8),0,0,-face-1-plate/2);
       add(roundedSection(Three,diameter*.9,height*.88,1,.35),0,0,face+.5,gasket);
       add(roundedSection(Three,diameter*.9,height*.88,1,.35),0,0,-face-.5,gasket);
-      add(roundedSection(Three,6,height,thickness+12,1),-diameter/2+3,0,0);
+      add(roundedSection(Three,6,height,thickness+2+2*plate,1),standard?-3:-diameter/2+3,0,0);
       for(const y of [-height*.26,height*.26]){
-       screw(diameter*.28,y,face+6.5,3);
+       screw(diameter*.28,y,face+plate+1.5,3);
       }
      }
    }else if(type==='maniglia'&&String(o.technicalId).startsWith('standard:')&&o.technicalSpec?.holes?.length===2&&(!o.mountEdge||o.mountEdge==='free')){
@@ -2123,11 +2133,11 @@ function createMesh(o){
      }
    }else if(type==='pomolo'){
      const seal=new Three.MeshStandardMaterial({color:0x252728,roughness:.88});
-     add(new Three.CylinderGeometry(17,17,2,40),0,0,1,seal).rotation.x=Math.PI/2;
-     add(new Three.CylinderGeometry(17,17,4,40),0,0,4).rotation.x=Math.PI/2;
-     add(new Three.CylinderGeometry(9,11,16,40),0,0,14).rotation.x=Math.PI/2;
-     turned([[0,-10],[13,-10],[16,-8],[17,-5],[17,5],[16,8],[13,10],[0,10]],0,0,30);
-     if(standard){washer(0,0,-glassT/2,Math.max(1,N(o.technicalSpec?.holes?.[0]?.r,6)-.5),glassT);washer(0,0,-glassT-1,16,2,seal);washer(0,0,-glassT-4,17,4);screw(0,0,-glassT-7,4,-1);}
+     const radius=standard?N(o.w,35)/2:17,depth=standard?N(o.d,40):40,head=Math.min(20,depth-10),neck=depth-head-6;
+     washer(0,0,1,radius*.96,2,seal);washer(0,0,4,radius,4);
+     add(new Three.CylinderGeometry(radius*.53,radius*.65,neck,40),0,0,6+neck/2).rotation.x=Math.PI/2;
+     turned([[0,-head/2],[radius*.76,-head/2],[radius*.94,-head*.4],[radius,-head*.25],[radius,head*.25],[radius*.94,head*.4],[radius*.76,head/2],[0,head/2]],0,0,depth-head/2);
+     if(standard){washer(0,0,-glassT/2,Math.max(1,N(o.technicalSpec?.holes?.[0]?.r,6)-.5),glassT);washer(0,0,-glassT-1,radius*.94,2,seal);washer(0,0,-glassT-4,radius,4);screw(0,0,-glassT-7,Math.min(4,radius*.25),-1);}
    }else if(type==='maniglia'){
      const owner=standardDoorHandleOwner(o);
      const length=Math.max(130,o.h||220);
@@ -2163,15 +2173,16 @@ function createMesh(o){
      const spanX=pts.length?Math.max(...xs)-Math.min(...xs):32,spanY=pts.length?Math.max(...ys)-Math.min(...ys):52;
      const depth=Math.max(15,horizontal?spanY:spanX);
      const height=Math.max(45,(horizontal?spanX:spanY)+20);
+     const plate=standard?N(o.hardware?.plateThickness,5):5,wing=standard?N(o.hardware?.wingWidth,30):30;
      const gasket=new Three.MeshStandardMaterial({color:0x242728,roughness:.88});
      for(const side of [-1,1]){
-      add(roundedSection(Three,depth+10,height,5,2),depth/2,0,side*(thickness/2+3.5));
+      add(roundedSection(Three,depth+10,height,plate,2),depth/2,0,side*(thickness/2+1+plate/2));
       add(roundedSection(Three,depth+6,height-6,1,1),depth/2,0,side*(thickness/2+.5),gasket);
-      for(const y of [-height*.29,height*.29])screw(depth*.65,y,side*(thickness/2+6.6),3.2,side);
+      for(const y of [-height*.29,height*.29])screw(depth*.65,y,side*(thickness/2+plate+1.6),3.2,side);
      }
      add(new Three.CylinderGeometry(6,6,height+4,32),-7,0,0);
      for(const y of [-height/2-2,height/2+2])add(new Three.CylinderGeometry(7,7,2,32),-7,y,0);
-     add(roundedSection(Three,30,height+10,5,2),-25,0,0);
+     add(roundedSection(Three,wing,height+10,plate,2),-10-wing/2,0,0);
    }else if(type==='cerniera'){
      add(new Three.BoxGeometry(35,70,9),-24,0,0);add(new Three.BoxGeometry(35,70,9),24,0,0);add(new Three.CylinderGeometry(6,6,76,20),0,0,9);
    }else if(type==='barra'){
