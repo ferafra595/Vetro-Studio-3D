@@ -391,6 +391,20 @@ function renderStandardCut(){
   el.insertAdjacentHTML('beforeend','<div class="grid2">'+field('pickGripWidth','Diametro impugnatura (mm)',12,40)+field('pickGripDepth','Sporgenza totale (mm)',35,100)+'</div><label>Forma impugnatura<select class="field" id="pickGripVariant"><option value="round">Tonda</option><option value="square">Squadrata</option></select></label>');
   $('pickGripWidth').value=pickerItem.hardware?.gripWidth??20;$('pickGripDepth').value=pickerItem.hardware?.gripDepth??45;$('pickGripVariant').value=pickerItem.hardware?.variant||'round';
  }
+ if(['borchia','pomolo'].includes(pickerItem.category)){
+  const bolt=pickerItem.category==='borchia';
+  el.insertAdjacentHTML('beforeend','<div class="grid2">'+field('pickBodyWidth','Diametro corpo (mm)',22,72)+field('pickBodyDepth',bolt?'Distanziale posteriore (mm)':'Sporgenza frontale (mm)',bolt?8:25,100)+'</div>');
+  $('pickBodyWidth').value=pickerItem.dimensions?.w??(bolt?46:35);
+  $('pickBodyDepth').value=pickerItem.dimensions?.d??(bolt?28:40);
+ }
+ if(pickerItem.category==='cerniera'){
+  el.insertAdjacentHTML('beforeend','<div class="grid2">'+field('pickPlateThickness','Spessore piastra (mm)',3,12)+field('pickWingWidth','Larghezza ala fissa (mm)',20,80)+'</div>');
+  $('pickPlateThickness').value=pickerItem.hardware?.plateThickness??5;$('pickWingWidth').value=pickerItem.hardware?.wingWidth??30;
+ }
+ if(pickerItem.category==='morsetto'){
+  el.insertAdjacentHTML('beforeend','<div class="grid2">'+field('pickClampWidth','Larghezza ganasce (mm)',22,72)+field('pickClampHeight','Altezza ganasce (mm)',23,100)+field('pickPlateThickness','Spessore ganascia (mm)',3,12)+'</div>');
+  $('pickClampWidth').value=pickerItem.dimensions?.w??45;$('pickClampHeight').value=pickerItem.dimensions?.h??50;$('pickPlateThickness').value=pickerItem.hardware?.plateThickness??5;
+ }
  el.insertAdjacentHTML('beforeend','<label>Finitura<select class="field" id="pickMetalFinish"><option value="satin">Acciaio satinato</option><option value="chrome">Cromato</option><option value="black">Nero opaco</option><option value="brass">Ottone satinato</option></select></label>');
  $('pickMetalFinish').value=pickerItem.metalFinish||'satin';
  for(const input of el.querySelectorAll('input,select')){input.oninput=()=>{draftActive=true;previewPlacement()};}
@@ -409,6 +423,23 @@ function readStandardDimensions(){
   const gripWidth=$('pickGripWidth').valueAsNumber,gripDepth=$('pickGripDepth').valueAsNumber,variant=$('pickGripVariant').value;
   if(!(gripWidth>=12&&gripWidth<=40&&gripDepth>=35&&gripDepth<=100&&gripDepth>=gripWidth+15))throw Error('Impugnatura: diametro 12–40 mm e sporgenza 35–100 mm, almeno 15 mm oltre il diametro');
   pickerItem={...pickerItem,hardware:{gripWidth,gripDepth,variant},dimensions:{...pickerItem.dimensions,d:gripDepth}};
+ }
+ if($('pickBodyWidth')){
+  const w=$('pickBodyWidth').valueAsNumber,d=$('pickBodyDepth').valueAsNumber,bolt=pickerItem.category==='borchia',hole=2*pickerItem.cut_spec.holes[0].r;
+  if(!(w>=22&&w<=72&&d>=(bolt?8:25)&&d<=100&&w>=hole+6))throw Error('Corpo incompatibile: diametro 22–72 mm, almeno 6 mm oltre il foro; profondità nei limiti indicati');
+  pickerItem={...pickerItem,dimensions:{w,h:w,d}};
+ }
+ if($('pickPlateThickness')){
+  const t=$('pickPlateThickness').valueAsNumber;
+  if(!(t>=3&&t<=12))throw Error('Spessore piastra: 3–12 mm');
+  if($('pickWingWidth')){
+   const w=$('pickWingWidth').valueAsNumber;if(!(w>=20&&w<=80))throw Error('Ala fissa: 20–80 mm');
+   pickerItem={...pickerItem,hardware:{plateThickness:t,wingWidth:w}};
+  }else{
+   const w=$('pickClampWidth').valueAsNumber,h=$('pickClampHeight').valueAsNumber;
+   if(!(w>=22&&w<=72&&h>=23&&h<=100))throw Error('Ganasce: larghezza 22–72 mm, altezza 23–100 mm');
+   pickerItem={...pickerItem,hardware:{plateThickness:t},dimensions:{...pickerItem.dimensions,w,h}};
+  }
  }
  if($('pickMetalFinish'))pickerItem={...pickerItem,metalFinish:$('pickMetalFinish').value};
 }
