@@ -82,6 +82,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  assert.ok(await page.evaluate(()=>VSCADBridge.selected().derivedTechnicalOutline));
  // Width and height edits use the same transaction in the CAD and Studio.
  const beforeResize=await page.evaluate(()=>structuredClone(S.current.model.objects));
+ await page.locator('#cadWidth').evaluate(el=>{for(let p=el.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true});
  await page.locator('#cadWidth').fill('1400');await page.locator('#cadWidth').press('Tab');
  await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='p-test').w===1400);
  const resized=await page.evaluate(()=>S.current.model.objects.find(o=>o.technicalId==='standard:handle'));
