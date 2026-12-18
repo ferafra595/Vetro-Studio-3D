@@ -260,3 +260,26 @@ test('convex footprint narrows group sweep without disabling collision or identi
  const limit=api.sharedGroupSweep(groups,[blocker]);assert.ok(limit.fraction>0&&limit.fraction<1);
  assert.equal(limit.movingRef.meshIndex,2);assert.equal(limit.blockerRef.id,'wall');
 });
+
+test('concave sub-prisms are used in synchronized motion and preserve first interference identity',()=>{
+ const {api}=setup();
+ const ring={id:'ring',name:'Ghiera',x:0,y:0,z:0,w:40,h:10,d:40,ry:0,meshIndex:3,cells:[[-15,0,10,40],[15,0,10,40],[0,-15,20,10],[0,15,20,10]]};
+ const knob={id:'pin',name:'Perno',x:0,y:0,z:0,w:2,h:4,d:2,ry:0};
+ const groups=[{boxes:[ring],pivot:{x:0,z:0},angle:Math.PI/2},{boxes:[knob],pivot:{x:0,z:0},angle:-Math.PI/2}];
+ assert.equal(api.sharedGroupSweep(groups,[]).fraction,1);
+ groups[0].pivot.x=20;
+ const result=api.sharedGroupSweep(groups,[]);
+ assert.ok(result.fraction>0&&result.fraction<1,result.fraction);assert.equal(result.movingRef.meshIndex,3);assert.equal(result.blockerRef.id,'pin');
+});
+
+test('complex concave scenes revert to conservative footprints without altering the input',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',{...swing,axisZ:-5}).ok);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion);
+ const cells=Array.from({length:16},(_,i)=>[i-7.5,0,1,10]);
+ for(let i=0;i<5;i++)f.m.objects.push({id:'moving-'+i,name:'Mobile '+i,kind:'accessory',attachTo:'b',x:1700,y:600+i*50,z:30,w:16,h:10,d:10,ry:0,cells});
+ for(let i=0;i<5;i++)f.m.objects.push({id:'fixed-'+i,name:'Fisso '+i,kind:'accessory',x:1700,y:3000+i*50,z:30,w:16,h:10,d:10,ry:0,cells});
+ const before=JSON.stringify(f.m);
+ const result=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>({boxes:[o]}));
+ assert.equal(result.concaveFallback,true);assert.equal(result.concaveCount,0);assert.equal(result.angle,Math.PI/2);assert.equal(JSON.stringify(f.m),before);
+});

@@ -139,3 +139,40 @@ test('collision overlays isolate same-hinge mesh identities, follow the pose and
  api.clearSharedCollisionReport();assert.equal(disposed,4);assert.equal(scene.children.length,1);assert.equal(api.report(),null);
  assert.equal(b.position.x,80);assert.equal(root.children.length,2);
 });
+
+test('closed extruded hardware preserves a through-hole and still stops at the actual surrounding material',()=>{
+ const shape=new THREE.Shape();shape.moveTo(-20,-20);shape.lineTo(-20,20);shape.lineTo(20,20);shape.lineTo(20,-20);shape.closePath();
+ const hole=new THREE.Path();hole.moveTo(-10,-10);hole.lineTo(10,-10);hole.lineTo(10,10);hole.lineTo(-10,10);hole.closePath();shape.holes.push(hole);
+ const geometry=new THREE.ExtrudeGeometry(shape,{depth:10,bevelEnabled:false}),mesh=new THREE.Mesh(geometry),root=new THREE.Group();
+ mesh.rotation.x=Math.PI/2;root.userData.assetStatus='original';root.add(mesh);renderMeshes.set('ring',root);
+ const p=sharedRenderedBounds({id:'ring',kind:'accessory',name:'Ghiera',ry:0}).boxes[0];
+ assert.ok(p.cells?.length>=4&&p.cells.length<=16,'closed ring should preserve its central opening');
+ const knob={id:'pin',name:'Perno',x:p.x,y:p.y,z:p.z,w:2,h:4,d:2,ry:0},pivot={x:p.x,z:p.z};
+ assert.equal(sharedSweep({...p,cells:undefined},[knob],pivot,1,Math.PI/2).initial,true);
+ assert.equal(sharedSweep(p,[knob],pivot,1,Math.PI/2).angle,Math.PI/2);
+ // Moving the ring around an external axis brings solid material into the pin.
+ const hit=sharedSweep(p,[knob],{x:p.x+20,z:p.z},1,Math.PI/2);
+ assert.ok(hit.angle>0&&hit.angle<Math.PI/2,hit.angle);assert.equal(hit.blockerRef.id,'pin');
+ knob.x+=15;assert.equal(sharedSweep(p,[knob],pivot,1,Math.PI/2).initial,true);
+ // All projected triangles, not just vertices, are covered by at least one cell.
+ const attr=geometry.attributes.position;
+ for(let i=0;i<attr.count;i+=3){
+  const points=[0,1,2].map(j=>new THREE.Vector3().fromBufferAttribute(attr,i+j).applyMatrix4(mesh.matrixWorld));
+  for(let u=0;u<=4;u++)for(let v=0;v<=4-u;v++){
+   const point=points[0].clone().multiplyScalar(1-(u+v)/4).addScaledVector(points[1],u/4).addScaledVector(points[2],v/4);
+   assert.ok(p.cells.some(([x,z,w,d])=>Math.abs(point.x-p.x-x)<=w/2+1e-6&&Math.abs(point.z-p.z-z)<=d/2+1e-6));
+  }
+ }
+ // The hole is not inferred when a face is missing (not a closed shell).
+ const open=new THREE.BufferGeometry();open.setAttribute('position',new THREE.BufferAttribute(attr.array.slice(9),3));mesh.geometry=open;
+ const fallback=sharedRenderedBounds({id:'ring',kind:'accessory',ry:0}).boxes[0];
+ assert.equal(fallback.cells,undefined);
+});
+
+test('open triangular surfaces and fallback assets do not receive a concave solid refinement',()=>{
+ const mesh=new THREE.Mesh(new THREE.PlaneGeometry(40,40));mesh.rotation.x=Math.PI/2;
+ const root=new THREE.Group();root.userData.assetStatus='original';root.add(mesh);renderMeshes.set('open',root);
+ assert.equal(sharedRenderedBounds({id:'open',kind:'accessory',ry:0}).boxes[0].cells,undefined);
+ root.userData.assetStatus='fallback';mesh.geometry=new THREE.BoxGeometry(40,40,40);
+ assert.equal(sharedRenderedBounds({id:'open',kind:'accessory',ry:0}).boxes[0].cells,undefined);
+});
