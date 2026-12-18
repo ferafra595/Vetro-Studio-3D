@@ -222,8 +222,11 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  // Create a closed-pose interference without WebGL. The 3D helper itself is
  // verified separately with Three.js; the real property panel must persist
  // the diagnosis even when opening is blocked and no animation starts.
+ await page.getByRole('button',{name:'Configura simulazione anta',exact:true}).click();
+ await page.locator('#vsSharedSwingForm [name=confirmed]').check();
+ await page.locator('#vsSharedSwingForm button[type=submit]').click();
+ await page.waitForFunction(()=>document.querySelector('#modal').classList.contains('hidden'));
  await page.evaluate(()=>{
-  doorPreviews.clear();
   const b=S.current.model.objects.find(o=>o.id==='b');
   S.current.model.objects.push({...b,id:'obstacle',name:'Lastra ostacolo',w:40,h:80,d:40,holes:[]});
   VS.select('b');
