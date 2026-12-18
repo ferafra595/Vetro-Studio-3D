@@ -174,7 +174,8 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  assert.equal(side.holes[0].x,82);assert.equal(side.holes[0].y,435);assert.equal(side.holes[0].r,8);
  await page.locator('#cadSharedSwing').click();
  assert.match(await page.locator('#vsSharedSwingForm').innerText(),/maniglie e accessori 3D/);
- assert.match(await page.locator('#vsSharedSwingForm').innerText(),/cerniere del giunto sono escluse/);
+ assert.match(await page.locator('#vsSharedSwingForm').innerText(),/GLB calibrato sono controllate per componente/);
+ assert.match(await page.locator('#vsSharedSwingForm').innerText(),/contatti interni non revisionati non sono verificati/);
  await page.locator('#vsSharedSwingForm [name=axisX]').fill('-5');
  await page.locator('#vsSharedSwingForm [name=axisZ]').fill('8');
  await page.locator('#vsSharedSwingForm [name=maxAngle]').fill('90');
