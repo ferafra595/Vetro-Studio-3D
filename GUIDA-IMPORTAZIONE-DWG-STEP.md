@@ -28,3 +28,8 @@ Le lavorazioni risultanti non costituiscono un disegno esecutivo o un programma 
 
 ## Test automatici
 GitHub Actions: `.github/workflows/test-cad.yml`.
+
+## Verifica metrica delle cerniere condivise
+Nella libreria tecnica, aprire il GLB originale, impostare datum A/B, asse, scala, orientamento e ruoli delle parti. In **Verifica metrica documentata** calcolare gli ingombri X/Y/Z orientati, distanza A–B e distanza tra i punti dell'asse. Inserire le quote indipendenti in mm, produttore/codice, riferimento del documento o della misura fisica, operatore, data e tolleranza (0,01–5 mm). Il salvataggio della dichiarazione richiede il confronto entro tolleranza per tutte le quote. Il controllo esamina i vertici e gli indici del modello, senza alterare la geometria; modifiche a geometria, trasformazioni o calibrazione invalidano l'impronta di coerenza. Finiture visive non influiscono sulle quote. Per modelli troppo complessi il confronto completo viene rifiutato, non campionato.
+
+La dichiarazione è inserita dall'operatore, non è una firma digitale né una certificazione del produttore. La tolleranza di confronto non modifica quella di montaggio o le regole di lavorazione. Restano necessari verifica dei fori/scassi, prova del montaggio, escursione reale, giochi, serraggi e istruzioni del fabbricante.

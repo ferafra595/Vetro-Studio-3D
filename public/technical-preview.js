@@ -151,7 +151,8 @@ async function open(id,host,category){
     const select=document.createElement('select');select.className='field';
     contactsBox.querySelector('[data-contact-selects]').append(select);return select;
    });
-   const resetReview=()=>{review.checked=false;contactStatus.textContent='Configurazione modificata: riconferma i contatti previsti.'};
+   let resetMetric=()=>{};
+   const resetReview=()=>{resetMetric();review.checked=false;contactStatus.textContent='Configurazione modificata: riconferma i contatti previsti.'};
    const drawContacts=()=>{
     for(const select of contactSelects){const current=select.value;select.replaceChildren(new Option('Seleziona componente…',''));meshes.forEach((_,i)=>select.add(new Option(partLabel(i),String(i))));select.value=current||''}
     const list=contactsBox.querySelector('[data-contact-list]');list.replaceChildren();
@@ -170,15 +171,52 @@ async function open(id,host,category){
    roleFields.forEach(f=>f.addEventListener('change',()=>{contacts=[];resetReview();drawContacts()}));
    for(const fields of Object.values(vectorFields))for(const field of fields)field.addEventListener('input',resetReview);
    for(const field of Object.values(scalarFields))field.addEventListener('input',resetReview);
-   review.onchange=()=>{contactStatus.textContent=review.checked?'Contatti dichiarati per la configurazione corrente.':'Contatti interni non verificati.'};
+   review.onchange=()=>{resetMetric();contactStatus.textContent=review.checked?'Contatti dichiarati per la configurazione corrente.':'Contatti interni non verificati.'};
    drawContacts();
    const showRoles=()=>{contactsBox.hidden=!enabled.checked;roleFields.forEach(f=>f.style.display=enabled.checked?'':'none');if(!enabled.checked){pickSharedPoint=null;canvas.style.cursor='';pickStatus.textContent=''}markerUpdate()};enabled.onchange=showRoles;showRoles();
-   readShared=()=>{
-    if(!enabled.checked)return null;
+   const readCalibration=()=>{
     const data={version:1,collisionReviewed:review.checked,contacts:review.checked?contacts:[],parts:meshes.map((mesh,i)=>({...window.VSSharedHinge.identity(mesh),role:roleFields[i].value}))};
     for(const [key,fields] of Object.entries(vectorFields))data[key]=fields.map(f=>f.valueAsNumber);
     for(const [key,field] of Object.entries(scalarFields))data[key]=field.tagName==='SELECT'?field.value:field.valueAsNumber;
     return window.VSSharedHinge.match(root,data).c;
+   };
+   const metricBox=document.createElement('details');metricBox.style.marginTop='12px';
+   metricBox.innerHTML='<summary><strong>Verifica metrica documentata</strong></summary><p class="small">Confronta le quote del GLB orientato con misure indipendenti della scheda tecnica o del pezzo. Non è un collaudo funzionale né un’autorizzazione alla produzione. Modificare la calibrazione richiede una nuova conferma.</p><button type="button" class="btn" data-measure>Calcola quote dal GLB</button><div class="small" role="status" data-metric-status></div><div data-reference style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px"></div><label><input type="checkbox" data-metric-confirm> Confermo di aver confrontato le misure indipendenti con il modello corrente (se non selezionato, la verifica non viene salvata).</label>';
+   section.append(metricBox);
+   const refHost=metricBox.querySelector('[data-reference]'),metricStatus=metricBox.querySelector('[data-metric-status]'),metricConfirm=metricBox.querySelector('[data-metric-confirm]');
+   const saved=previousCalibration?.verification,metricFields={},metricLabels={x:'Ingombro X (larghezza)',y:'Ingombro Y (altezza)',z:'Ingombro Z (profondità)',datumDistance:'Distanza datum A–B',axisLength:'Distanza punti asse'};
+   function textField(key,label,type='text'){
+    const row=document.createElement('label');row.className='small';row.textContent=label;
+    const field=document.createElement('input');field.type=type;field.className='field';field.value=saved?.[key]??'';row.append(field);refHost.append(row);metricFields[key]=field;
+   }
+   const sourceRow=document.createElement('label');sourceRow.className='small';sourceRow.textContent='Provenienza misure';
+   const sourceField=document.createElement('select');sourceField.className='field';sourceField.add(new Option('Seleziona…',''));sourceField.add(new Option('Scheda tecnica','scheda'));sourceField.add(new Option('Misura fisica del pezzo','fisica'));sourceField.value=saved?.source??'';sourceRow.append(sourceField);refHost.append(sourceRow);
+   textField('product','Produttore e codice articolo');textField('document','Documento/revisione o riferimento prova');textField('reviewer','Operatore');textField('date','Data confronto','date');
+   const tolerance=input(refHost,'Tolleranza confronto (mm)',saved?.tolerance??'','0.01');tolerance.min='.01';tolerance.max='5';
+   const dimensions={};for(const [key,label] of Object.entries(metricLabels))dimensions[key]=input(refHost,label+' (mm)',saved?.reference?.[key]??'','0.001');
+   const api=window.VSSharedHinge;
+   const initialReview=api.verify(T,root,priorShared);
+   metricConfirm.checked=initialReview.status==='documented';
+   metricBox.open=!!priorShared?.verification;
+   metricStatus.textContent=metricConfirm.checked?'Confronto documentato del '+saved.date+' · scostamento massimo '+initialReview.maxDeviation.toFixed(3)+' mm.':priorShared?.verification?'Verifica precedente non valida: ricalcola e riconferma.':'Nessun confronto documentato.';
+   resetMetric=()=>{metricConfirm.checked=false;metricStatus.textContent='Configurazione modificata: ricalcola e riconferma il confronto.'};
+   metricBox.addEventListener('input',e=>{if(e.target!==metricConfirm)resetMetric()});
+   metricBox.addEventListener('change',e=>{if(e.target!==metricConfirm)resetMetric()});
+   const reference=()=>({source:sourceField.value,...Object.fromEntries(Object.entries(metricFields).map(([k,f])=>[k,f.value])),tolerance:tolerance.valueAsNumber,reference:Object.fromEntries(Object.entries(dimensions).map(([k,f])=>[k,f.valueAsNumber]))});
+   const calculation=()=>{
+    if(!enabled.checked)throw Error('Abilita la calibrazione condivisa.');
+    const data=readCalibration(),measured=api.measure(T,root,data);
+    metricStatus.textContent=Object.entries(metricLabels).map(([key,label])=>label+': '+measured.dimensions[key].toFixed(3)+' mm'+(Number.isFinite(dimensions[key].valueAsNumber)?' (Δ '+Math.abs(measured.dimensions[key]-dimensions[key].valueAsNumber).toFixed(3)+' mm)':'')).join(' · ');
+    return data;
+   };
+   metricBox.querySelector('[data-measure]').onclick=()=>{try{calculation()}catch(e){metricStatus.textContent=e.message}};
+   metricConfirm.onchange=()=>{if(metricConfirm.checked){try{api.recordVerification(T,root,calculation(),reference());metricStatus.textContent+=' · Quote entro la tolleranza dichiarata.'}catch(e){metricConfirm.checked=false;metricStatus.textContent=e.message}}};
+   enabled.addEventListener('change',()=>{metricBox.hidden=!enabled.checked;resetMetric()});metricBox.hidden=!enabled.checked;
+   readShared=()=>{
+    if(!enabled.checked)return null;
+    const data=readCalibration();
+    if(metricConfirm.checked)data.verification=api.recordVerification(T,root,data,reference());
+    return data;
    };
   }
   const a={renderer,scene,root,meshes,originals,selects,environment,frame:0,observer:null};active=a;

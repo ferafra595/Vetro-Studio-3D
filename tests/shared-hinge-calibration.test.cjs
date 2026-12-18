@@ -84,3 +84,35 @@ test('contact review normalizes valid cross-role pairs and rejects invalid or du
  const data=parse(patch(glb({asset:{version:'2.0'}}),single,[],reviewed).buffer).doc.asset.extras.vsSharedHingeCalibration;
  assert.equal(data.collisionReviewed,true);assert.deepEqual(data.contacts,[[1,2]]);
 });
+
+const independentReference=()=>({source:'fisica',product:'TEST-01',document:'Fixture sintetica, non prova fisica',reviewer:'Test automatico',date:'2026-12-18',tolerance:.1,reference:{x:12,y:20,z:3,datumDistance:4,axisLength:50}});
+test('quantitative review uses oriented vertices, scale and independently measured dimensions',()=>{
+ const {root,raw}=fixture(),ref=independentReference(),metric=api.measure(THREE,root,raw);
+ assert.deepEqual(JSON.parse(JSON.stringify(metric.dimensions)),ref.reference);
+ const record=api.recordVerification(THREE,root,raw,ref);
+ assert.equal(api.verify(THREE,root,{...raw,verification:record}).status,'documented');
+ const rotated=api.measure(THREE,root,{...raw,rotation:[0,90,0],scale:2});
+ near(rotated.dimensions.x,6);near(rotated.dimensions.z,24);near(rotated.dimensions.y,40);near(rotated.dimensions.datumDistance,8);
+ assert.throws(()=>api.recordVerification(THREE,root,raw,{...ref,reference:{...ref.reference,x:12.11}}),/fuori tolleranza/);
+ assert.throws(()=>api.recordVerification(THREE,root,raw,{...ref,date:'2026-02-30'}),/Data/);
+ assert.throws(()=>api.recordVerification(THREE,root,raw,{...ref,reviewer:''}),/reviewer/);
+ assert.throws(()=>api.recordVerification(THREE,root,raw,{...ref,tolerance:0}),/Tolleranza/);
+});
+test('review detects same-count geometry, transforms, index, datums and contact-profile changes',()=>{
+ const {root,raw,nodes,installation}=fixture();
+ const record=api.recordVerification(THREE,root,raw,independentReference()),reviewed={...raw,verification:record};
+ assert.equal(api.verify(THREE,root,raw).status,'unverified');
+ assert.equal(api.verify(THREE,root,{...reviewed,b:[4.1,0,0]}).status,'stale');
+ assert.equal(api.verify(THREE,root,{...reviewed,collisionReviewed:true,contacts:[[0,2]]}).status,'stale');
+ nodes[0].position.x+=.01;assert.equal(api.verify(THREE,root,reviewed).status,'stale');nodes[0].position.x-=.01;
+ const position=nodes[0].geometry.attributes.position;const x=position.getX(0);position.setX(0,x+.01);
+ assert.equal(api.verify(THREE,root,reviewed).status,'stale');position.setX(0,x);
+ const index=nodes[0].geometry.index,v=index.getX(0);index.setX(0,index.getX(1));
+ assert.equal(api.verify(THREE,root,reviewed).status,'stale');index.setX(0,v);
+ const bad={...reviewed,verification:{...record,reference:{...record.reference,x:40}}};
+ assert.equal(api.verify(THREE,root,bad).status,'mismatch');
+ assert.equal(api.build(THREE,root,bad,installation,[1000,400,5]).verification.status,'mismatch');
+ const source=glb({asset:{version:'2.0'}}),patched=ctx.VSTechPreview.patchGlb(source,{enabled:false,values:[],plane:'front'},[],reviewed);
+ assert.deepEqual(parse(patched.buffer).doc.asset.extras.vsSharedHingeCalibration.verification,JSON.parse(JSON.stringify(record)));
+ assert.deepEqual(parse(patched.buffer).tail,parse(source).tail);
+});
