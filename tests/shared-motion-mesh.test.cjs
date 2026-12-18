@@ -68,7 +68,7 @@ test('actual Three.js group preview preserves stationary hinge pads and restores
   ['c',{shared:true,group:true,value:0,target:1,plan:{pivot:{x:0,z:0},config:{direction:-1}},limit:{angle:Math.PI/3}}]
  ]);
  const context=vm.createContext({renderMeshes:meshes,doorPreviews:states,model:()=>({objects}),T:()=>THREE,N:(v,d=0)=>Number.isFinite(+v)?+v:d,Math,legacyHandle:()=>false,closedTrackOffset:()=>0,U:{selected:'b'},renderProps:()=>{}});
- const preview=vm.runInContext(range('function attachmentTree(','function push(')+range('function previewDoors(','function highlight(')+';previewDoors',context);
+ const preview=vm.runInContext(range('function attachmentTree(','function push(')+range('let sharedCollisionReport=','// A rendered hardware envelope')+range('function previewDoors(','function highlight(')+';previewDoors',context);
  const before=JSON.stringify(objects);
  preview(.5);
  near(states.get('b').value,.5);near(states.get('c').value,.5);
@@ -95,4 +95,47 @@ test('calibrated hinge bounds retain identities, panel ownership and original me
  for(const [i,mesh] of roleMeshes.entries()){checkContains(mesh,result.boxes[i]);assert.equal(result.boxes[i].hingePart.index,i);assert.equal(result.boxes[i].hingePart.reviewed,true)}
  roleMeshes[2].userData.sharedPartIndex=0;
  assert.ok(sharedRenderedBounds(o).error);
+});
+
+test('vertex support footprint safely removes empty box corners and retains actual collisions',()=>{
+ const root=new THREE.Group(),diamond=new THREE.Mesh(new THREE.CylinderGeometry(10,10,20,4));
+ root.userData.assetStatus='original';root.add(diamond);renderMeshes.set('diamond',root);
+ const p=sharedRenderedBounds({id:'diamond',kind:'accessory',name:'Pomolo',ry:0}).boxes[0];
+ assert.ok(p.footprint?.length>=4&&p.footprint.length<=8);
+ const original=diamond.geometry.attributes.position;
+ // Every projected vertex lies on the inside of every oriented polygon edge.
+ for(let i=0;i<original.count;i++){
+  const v=new THREE.Vector3().fromBufferAttribute(original,i).applyMatrix4(diamond.matrixWorld);
+  const x=v.x-p.x,z=v.z-p.z;
+  for(let j=0;j<p.footprint.length;j++){
+   const a=p.footprint[j],b=p.footprint[(j+1)%p.footprint.length];
+   assert.ok((b[0]-a[0])*(z-a[1])-(b[1]-a[1])*(x-a[0])>=-1e-5);
+  }
+ }
+ const corner={id:'obstacle',name:'Ostacolo',x:8,y:0,z:8,w:1,h:10,d:1,ry:0},pivot={x:0,z:0};
+ assert.equal(sharedSweep({...p,footprint:undefined},[corner],pivot,1,.05).initial,true);
+ assert.equal(sharedSweep(p,[corner],pivot,1,.05).angle,.05);
+ corner.x=6.6;corner.z=6.6;
+ const collision=sharedSweep(p,[corner],pivot,1,Math.PI/4);
+ assert.ok(collision.angle>0&&collision.angle<Math.PI/4,collision.angle);assert.equal(collision.blockerRef.id,'obstacle');
+ root.userData.assetStatus='fallback';
+ assert.equal(sharedRenderedBounds({id:'diamond',kind:'accessory',ry:0}).boxes[0].footprint,undefined);
+});
+
+test('collision overlays isolate same-hinge mesh identities, follow the pose and dispose without model changes',()=>{
+ const scene=new THREE.Scene(),modelGroup=new THREE.Group(),root=new THREE.Group(),a=box(0,0,0),b=box(60,0,0);
+ scene.add(modelGroup);modelGroup.add(root);root.add(a,b);
+ const meshes=new Map([['h',root]]),context=vm.createContext({renderMeshes:meshes,T:()=>THREE,V:{studio:true,scene},renderProps:()=>{}});
+ const api=vm.runInContext(range('let sharedCollisionReport=','// A rendered hardware envelope')+';({showSharedCollisionReport,clearSharedCollisionReport,updateSharedCollisionOverlay,sharedCollisionTarget,report:()=>sharedCollisionReport})',context);
+ assert.equal(api.sharedCollisionTarget({id:'h',meshIndex:1}),b);
+ api.showSharedCollisionReport({movingRef:{id:'h',meshIndex:1,name:'Piastra'},blockerRef:{id:'h',meshIndex:0,name:'Perno'}},['pane']);
+ const helpers=api.report().helpers;assert.equal(helpers.length,2);
+ assert.equal(helpers[0].object,b);assert.equal(helpers[1].object,a);
+ assert.equal(modelGroup.children.length,1);assert.equal(root.children.length,2);assert.equal(scene.children.length,3);
+ const old=Array.from(helpers[0].geometry.attributes.position.array);
+ b.position.x+=20;api.updateSharedCollisionOverlay();
+ assert.notDeepEqual(Array.from(helpers[0].geometry.attributes.position.array),old);
+ let disposed=0;for(const h of helpers){h.geometry.addEventListener('dispose',()=>disposed++);h.material.addEventListener('dispose',()=>disposed++)}
+ api.clearSharedCollisionReport();assert.equal(disposed,4);assert.equal(scene.children.length,1);assert.equal(api.report(),null);
+ assert.equal(b.position.x,80);assert.equal(root.children.length,2);
 });

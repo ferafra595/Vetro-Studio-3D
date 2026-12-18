@@ -219,6 +219,25 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.getByRole('button',{name:'Simula tutte le ante (2)',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),groupClosed);
  console.log('PASS simultaneous shared swing controls '+viewport.width+'px');
+ // Create a closed-pose interference without WebGL. The 3D helper itself is
+ // verified separately with Three.js; the real property panel must persist
+ // the diagnosis even when opening is blocked and no animation starts.
+ await page.evaluate(()=>{
+  doorPreviews.clear();
+  const b=S.current.model.objects.find(o=>o.id==='b');
+  S.current.model.objects.push({...b,id:'obstacle',name:'Lastra ostacolo',w:40,h:80,d:40,holes:[]});
+  VS.select('b');
+ });
+ const blockedClosed=await page.evaluate(()=>JSON.stringify(S.current.model.objects));
+ await page.getByRole('button',{name:'Simula apertura',exact:true}).click();
+ await page.getByText('Possibile interferenza',{exact:true}).waitFor();
+ assert.match(await page.locator('#vsProps').innerText(),/Lastra ostacolo/);
+ assert.match(await page.locator('#vsProps').innerText(),/posizione chiusa/);
+ assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),blockedClosed);
+ await page.getByRole('button',{name:'Nascondi',exact:true}).click();
+ assert.equal(await page.getByText('Possibile interferenza',{exact:true}).count(),0);
+ console.log('PASS blocked interference diagnosis and dismiss '+viewport.width+'px');
+
 
 
 

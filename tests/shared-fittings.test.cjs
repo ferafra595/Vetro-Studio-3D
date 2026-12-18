@@ -251,3 +251,12 @@ test('declared contacts apply only within the same physical hinge, never between
  const result=api.sharedGroupSweep(groups,[]);
  assert.ok(result.fraction>.4&&result.fraction<.5);assert.equal(result.blocker,'Piastra mobile B');
 });
+test('convex footprint narrows group sweep without disabling collision or identity diagnostics',()=>{
+ const {api}=setup(),a={id:'diamond',name:'Cerniera',x:0,y:0,z:0,w:20,h:20,d:20,ry:0,footprint:[[0,-10],[10,0],[0,10],[-10,0]],meshIndex:2};
+ const blocker={id:'wall',name:'Parete',x:8,y:0,z:8,w:1,h:10,d:1,ry:0};
+ const groups=[{boxes:[a],pivot:{x:0,z:0},angle:.05}];
+ assert.equal(api.sharedGroupSweep(groups,[blocker]).fraction,1);
+ blocker.x=6.6;blocker.z=6.6;groups[0].angle=Math.PI/4;
+ const limit=api.sharedGroupSweep(groups,[blocker]);assert.ok(limit.fraction>0&&limit.fraction<1);
+ assert.equal(limit.movingRef.meshIndex,2);assert.equal(limit.blockerRef.id,'wall');
+});

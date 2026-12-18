@@ -755,7 +755,9 @@ function renderProps(){
  const sharedPreview=doorPreviews.get(o.id),groupActive=[...doorPreviews.values()].filter(state=>state.group);
  const configured=sharedMotion?sharedConfiguredIds().length:0;
  const sharedGroupControl=configured>=2?`<button class="btn" onclick="VS.toggleSharedGroup()">${groupActive.some(state=>state.target)?'Chiudi tutte le ante':'Simula tutte le ante ('+configured+')'}</button>${groupActive.length?`<p class="small" role="status">Simulazione simultanea · ${Math.floor(groupActive[0].limit.fraction*100)}% della corsa prevista</p>`:''}`:'';
- const sharedControls=sharedMotion?`<button class="btn" onclick="VS.openSharedSwing('${o.id}')">${sharedSwingConfig(o)?'Configura simulazione anta':'Configura anta condivisa'}</button>${sharedSwingConfig(o)?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${sharedPreview?.group?(sharedPreview.target?'Chiudi gruppo':'Riapri gruppo'):sharedPreview?.target?'Chiudi anta':'Simula apertura'}</button>${sharedPreview?.shared?`<p class="small" role="status">Apertura simulata: ${Math.floor(sharedPreview.limit.angle*180/Math.PI)}° / ${sharedPreview.plan.config.maxAngle}°${sharedPreview.limit.blocker?' · limite: '+esc(sharedPreview.limit.moving||'anta')+' / '+esc(sharedPreview.limit.blocker):''}${sharedPreview.limit.approximate?.length?' · accessori indicativi: '+sharedPreview.limit.approximate.length:''} · cerniere GLB: ${sharedPreview.limit.calibratedHinges||0} · schematiche escluse: ${sharedPreview.limit.matingHingesExcluded||0} · contatti interni non verificati: ${sharedPreview.limit.internalUnreviewed?.length||0}</p>`:''}`:''}` :'';
+ const sharedControls=sharedMotion?`<button class="btn" onclick="VS.openSharedSwing('${o.id}')">${sharedSwingConfig(o)?'Configura simulazione anta':'Configura anta condivisa'}</button>${sharedSwingConfig(o)?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${sharedPreview?.group?(sharedPreview.target?'Chiudi gruppo':'Riapri gruppo'):sharedPreview?.target?'Chiudi anta':'Simula apertura'}</button>${sharedPreview?.shared?`<p class="small" role="status">Apertura simulata: ${Math.floor(sharedPreview.limit.angle*180/Math.PI)}° / ${sharedPreview.plan.config.maxAngle}°${sharedPreview.limit.blocker?' · limite: '+esc(sharedPreview.limit.moving||'anta')+' / '+esc(sharedPreview.limit.blocker):''}${sharedPreview.limit.approximate?.length?' · accessori indicativi: '+sharedPreview.limit.approximate.length:''} · cerniere GLB: ${sharedPreview.limit.calibratedHinges||0} · schematiche escluse: ${sharedPreview.limit.matingHingesExcluded||0} · contatti interni non verificati: ${sharedPreview.limit.internalUnreviewed?.length||0} · sagome GLB affinate: ${sharedPreview.limit.refinedFootprints||0}</p>`:''}`:''}` :'';
+ const report=sharedCollisionReport;
+ const collisionControls=report&&(report.panelIds.includes(o.id)||[report.limit.movingRef.id,report.limit.blockerRef.id].includes(o.id))?`<div style="border:1px solid #e08c3d;border-radius:8px;padding:10px;margin:6px 0" role="status"><strong>Possibile interferenza</strong><p class="small"><span style="color:#b86a00">Arancio · </span>${esc(report.limit.movingRef.name)}<br><span style="color:#d82c43">Rosso · </span>${esc(report.limit.blockerRef.name)}</p><p class="small">${report.limit.initial?'Sovrapposizione già in posizione chiusa.':'Limite conservativo prima del contatto.'}</p><div class="actions">${report.helpers.length?'<button class="btn" onclick="VS.frameSharedCollision()">Inquadra interferenza</button>':''}<button class="btn" onclick="VS.dismissSharedCollision()">Nascondi</button></div></div>`:'';
  const hingeSide=motion?.type==='swing'?`<label class="label">Lato cerniere<select class="field" onchange="VS.setHingeSide('${o.id}',Number(this.value))">
  <option value="-1" ${motion.side===-1?'selected':''}>Sinistra</option><option value="1" ${motion.side===1?'selected':''}>Destra</option></select></label>`:'';
  const motionControls=motion?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${doorPreviews.get(o.id)?.target?'Chiudi anta':'Apri anta'}</button>`:'';
@@ -771,7 +773,7 @@ function renderProps(){
  ${o.sharedMount?`<p class="small" role="status">${esc(assetLabel)} · ${esc(hingeFit)}</p>`:''}
  ${o.technicalSpec&&o.accessoryType==='cerniera'&&['left','right'].includes(o.mountEdge)?`<button class="btn" onclick="VS.openSharedFitting('${o.id}')">${o.sharedMount?'Scollega seconda lastra':'Collega seconda lastra'}</button>`:''}
  <div class="vsFieldGrid" ${o.technicalSpec?'hidden':''}>${fields([['w','Larghezza (mm)'],['h','Altezza (mm)'],['d',panel?'Spessore (mm)':'Profondità (mm)']])}</div>
- ${hardwareFinish}${hingeSide}${motionControls}${sharedControls}${sharedGroupControl}
+ ${hardwareFinish}${hingeSide}${motionControls}${sharedControls}${sharedGroupControl}${collisionControls}
  ${panel?`<div class="actions"><button class="btn primary" onclick="VSTech.picker()">Aggiungi accessorio</button><button class="btn" onclick="VS.openAssembly()">Assembla lastra</button>${sharedFittings(o.id).length?'<button class="btn" onclick="VS.duplicateSharedGroup()">Duplica gruppo collegato</button>':''}</div>`:''}
  <details ${toolsOpen?'open':''}><summary>Strumenti avanzati</summary>
  <div class="vsFieldGrid">${fields([['x','X (mm)'],['y','Y (mm)'],['z','Z (mm)'],['rx','Rotazione X (°)'],['ry','Rotazione Y (°)'],['rz','Rotazione Z (°)']])}</div>
@@ -1480,28 +1482,117 @@ function setSharedSwing(id,config){
  const hinge=plan.hinges[0];hinge.sharedMotion={...plan.config,leaf:hinge.attachTo===id?'A':'B'};
  doorPreviews.clear();refresh(true);return {ok:true};
 }
-// SAT for upright rectangular envelopes, with interval padding to avoid skipping a collision.
+// SAT for upright conservative envelopes, with interval padding to avoid skipping a collision.
 function sharedSweep(panel,blockers,pivot,direction,maxAngle){
- const axes=p=>{const a=N(p.ry)*Math.PI/180;return [[Math.cos(a),-Math.sin(a)],[Math.sin(a),Math.cos(a)]]};
- const dot=(a,b)=>a[0]*b[0]+a[1]*b[1],extent=(p,basis,axis)=>p.w/2*Math.abs(dot(basis[0],axis))+p.d/2*Math.abs(dot(basis[1],axis));
  const radius=Math.hypot(panel.x-pivot.x,panel.z-pivot.z)+Math.hypot(panel.w,panel.d)/2;
  const active=blockers.filter(b=>Math.abs(b.y-panel.y)<(panel.h+b.h)/2&&Math.hypot(b.x-pivot.x,b.z-pivot.z)<=radius+Math.hypot(b.w,b.d)/2);
  if(!active.length)return {angle:maxAngle,initial:false};
- const overlaps=(a,b,padding)=>{
-  const aa=axes(a),bb=axes(b),delta=[b.x-a.x,b.z-a.z];
-  return [...aa,...bb].every(axis=>extent(a,aa,axis)+extent(b,bb,axis)+padding-Math.abs(dot(delta,axis))>1e-8);
- };
  const pose=t=>{const angle=t*direction,c=Math.cos(angle),s=Math.sin(angle),x=panel.x-pivot.x,z=panel.z-pivot.z;return {...panel,x:pivot.x+x*c+z*s,z:pivot.z-x*s+z*c,ry:N(panel.ry)+angle*180/Math.PI}};
- const initial=active.find(b=>overlaps(panel,b,0));
- if(initial)return {angle:0,initial:true,blocker:initial.name||initial.id};
+ const initial=active.find(b=>sharedOverlap(panel,b,0));
+ if(initial)return {angle:0,initial:true,blocker:initial.name||initial.id,blockerRef:sharedCollisionRef(initial)};
  // Midpoint envelope covers every intermediate pose (arc displacement <= r * half interval).
  const steps=Math.max(1,Math.min(3000,Math.ceil(radius*maxAngle)));
  for(let i=0;i<steps;i++){
   const lo=maxAngle*i/steps,hi=maxAngle*(i+1)/steps,mid=(lo+hi)/2,padding=radius*(hi-lo)/2;
-  const blocker=active.find(b=>overlaps(pose(mid),b,padding));
-  if(blocker)return {angle:lo,blocker:blocker.name||blocker.id,initial:false};
+  const blocker=active.find(b=>sharedOverlap(pose(mid),b,padding));
+  if(blocker)return {angle:lo,blocker:blocker.name||blocker.id,blockerRef:sharedCollisionRef(blocker),initial:false};
  }
  return {angle:maxAngle,initial:false};
+}
+// Conservative convex footprint: clip the bounding rectangle with the four
+// diagonal support planes of ALL transformed vertices. No triangle sampling,
+// holes or concavity assumptions. The result still encloses the solid projection.
+function sharedProjectedFootprint(mesh,matrix,box,Three){
+ const attr=mesh.geometry?.attributes?.position;
+ if(!attr||attr.itemSize<3||!attr.count||attr.count>50000)return null;
+ const center=box.getCenter(new Three.Vector3()),size=box.getSize(new Three.Vector3());
+ if(size.x<.001||size.z<.001)return null;
+ const q=Math.SQRT1_2,normals=[[q,q],[-q,q],[-q,-q],[q,-q]],supports=normals.map(()=>-Infinity),v=new Three.Vector3();
+ for(let i=0;i<attr.count;i++){
+  v.fromBufferAttribute(attr,i).applyMatrix4(matrix).sub(center);
+  if(![v.x,v.y,v.z].every(Number.isFinite))return null;
+  normals.forEach(([x,z],j)=>{supports[j]=Math.max(supports[j],v.x*x+v.z*z)});
+ }
+ const w=size.x/2,d=size.z/2,epsilon=1e-6+Math.max(w,d)*1e-9;
+ let poly=[[-w,-d],[w,-d],[w,d],[-w,d]],changed=false;
+ for(const [j,[nx,nz]] of normals.entries()){
+  const bound=supports[j]+epsilon;
+  if(bound>=q*(w+d))continue;
+  const next=[];changed=true;
+  for(let i=0;i<poly.length;i++){
+   const a=poly[i],b=poly[(i+1)%poly.length],da=a[0]*nx+a[1]*nz-bound,db=b[0]*nx+b[1]*nz-bound;
+   if(da<=0)next.push(a);
+   if((da<0&&db>0)||(da>0&&db<0)){const t=da/(da-db);next.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t])}
+  }
+  poly=next;if(poly.length<3)return null;
+ }
+ return changed?poly:null;
+}
+function sharedOverlap(a,b,padding){
+ const axes=p=>{const t=N(p.ry)*Math.PI/180;return [[Math.cos(t),-Math.sin(t)],[Math.sin(t),Math.cos(t)]]};
+ const aa=axes(a),bb=axes(b),dot=(u,v)=>u[0]*v[0]+u[1]*v[1],delta=[b.x-a.x,b.z-a.z];
+ const extent=(p,basis,n)=>p.w/2*Math.abs(dot(basis[0],n))+p.d/2*Math.abs(dot(basis[1],n));
+ const base=[...aa,...bb];
+ if(!base.every(n=>extent(a,aa,n)+extent(b,bb,n)+padding-Math.abs(dot(delta,n))>1e-8))return false;
+ if(!a.footprint&&!b.footprint)return true;
+ const extra=(p,basis)=>{
+  if(!p.footprint)return [];
+  return p.footprint.flatMap((v,i)=>{const u=p.footprint[(i+1)%p.footprint.length],x=u[1]-v[1],z=v[0]-u[0],len=Math.hypot(x,z);
+   return len>1e-9?[[ (x*basis[0][0]+z*basis[1][0])/len,(x*basis[0][1]+z*basis[1][1])/len ]]:[]});
+ };
+ const interval=(p,basis,n)=>{
+  if(!p.footprint){const e=extent(p,basis,n);return [-e,e]}
+  const x=dot(basis[0],n),z=dot(basis[1],n);let lo=Infinity,hi=-Infinity;
+  for(const v of p.footprint){const t=v[0]*x+v[1]*z;lo=Math.min(lo,t);hi=Math.max(hi,t)}
+  return [lo,hi];
+ };
+ return [...base,...extra(a,aa),...extra(b,bb)].every(n=>{
+  const [al,ah]=interval(a,aa,n),[bl,bh]=interval(b,bb,n),shift=dot(delta,n);
+  return ah+padding-(bl+shift)>1e-8&&bh+shift+padding-al>1e-8;
+ });
+}
+function sharedCollisionRef(box){return {id:box.id,meshIndex:Number.isInteger(box.meshIndex)?box.meshIndex:null,name:box.name||box.id}}
+// Preview-only diagnostics: scene overlays must never enter the model group,
+// autosave, exports, picking, or the next envelope measurement.
+let sharedCollisionReport=null;
+function sharedCollisionTarget(ref){
+ const root=ref&&renderMeshes.get(ref.id);
+ if(!root||ref.meshIndex===null||ref.meshIndex===undefined)return root||null;
+ let i=0,found=null;root.traverse(mesh=>{if(mesh.isMesh&&i++===ref.meshIndex)found=mesh});
+ return found;
+}
+function clearSharedCollisionReport(){
+ if(!sharedCollisionReport)return;
+ for(const helper of sharedCollisionReport.helpers){helper.parent?.remove(helper);helper.geometry.dispose();helper.material.dispose()}
+ sharedCollisionReport=null;
+}
+function showSharedCollisionReport(limit,panelIds){
+ clearSharedCollisionReport();
+ if(!limit.movingRef||!limit.blockerRef)return;
+ sharedCollisionReport={limit,panelIds:[...panelIds],helpers:[]};
+ if(typeof V==='undefined'||!V?.studio||!T())return;
+ const Three=T();
+ for(const [ref,color] of [[limit.movingRef,0xf59e0b],[limit.blockerRef,0xff354b]]){
+  const target=sharedCollisionTarget(ref);if(!target)continue;
+  const helper=new Three.BoxHelper(target,color);
+  helper.material.depthTest=false;helper.material.depthWrite=false;helper.material.transparent=true;helper.material.opacity=.95;
+  helper.renderOrder=100;helper.frustumCulled=false;helper.userData.sharedCollisionOverlay=true;
+  V.scene.add(helper);sharedCollisionReport.helpers.push(helper);
+ }
+}
+function updateSharedCollisionOverlay(){
+ if(!sharedCollisionReport)return;
+ for(const helper of sharedCollisionReport.helpers)helper.update();
+}
+function dismissSharedCollision(){clearSharedCollisionReport();renderProps()}
+function frameSharedCollision(){
+ if(!sharedCollisionReport||typeof V==='undefined'||!V?.studio)return;
+ const Three=T(),bounds=new Three.Box3();
+ for(const ref of [sharedCollisionReport.limit.movingRef,sharedCollisionReport.limit.blockerRef]){
+  const target=sharedCollisionTarget(ref);if(target)bounds.union(new Three.Box3().setFromObject(target));
+ }
+ if(bounds.isEmpty())return;
+ orbit.target=bounds.getCenter(new Three.Vector3());orbit.dist=Math.max(160,bounds.getSize(new Three.Vector3()).length()*2.2);positionCamera();
 }
 // A rendered hardware envelope is sampled only while the scene is in its closed pose.
 // Per-mesh boxes preserve handle gaps where possible; very complex assets use their union.
@@ -1511,15 +1602,22 @@ function sharedRenderedBounds(o){
  if(['loading','shared-loading'].includes(root.userData.assetStatus))return {pending:true};
  root.updateWorldMatrix(true,true);
  const yaw=N(o.ry)*Math.PI/180,frame=new Three.Matrix4().makeRotationY(-yaw),boxes=[],union=new Three.Box3();
- const split=o.sharedMount&&root.userData.assetStatus==='shared-original',parts=[];
+ const split=o.sharedMount&&root.userData.assetStatus==='shared-original',parts=[],details=new Map(),original=['original','shared-original'].includes(root.userData.assetStatus);
+ let budget=300000;
  let invalid=false,count=0;
  root.traverse(mesh=>{
   if(!mesh.isMesh)return;
   if(mesh.isSkinnedMesh||mesh.isInstancedMesh||mesh.morphTargetInfluences?.some(v=>v!==0)||!mesh.geometry){invalid=true;return}
   if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
-  const box=mesh.geometry.boundingBox.clone().applyMatrix4(frame.clone().multiply(mesh.matrixWorld));
+  const matrix=frame.clone().multiply(mesh.matrixWorld),box=mesh.geometry.boundingBox.clone().applyMatrix4(matrix);
   if(box.isEmpty()||![...box.min.toArray(),...box.max.toArray()].every(Number.isFinite)){invalid=true;return}
-  union.union(box);count++;if(boxes.length<24)boxes.push(box);
+  const indexInRoot=count;union.union(box);count++;if(boxes.length<24)boxes.push(box);
+  if(count<=(split?64:24)){
+   const vertices=mesh.geometry.attributes?.position?.count||0;
+   let footprint=null;
+   if(original&&vertices>0&&vertices<=50000&&vertices<=budget){budget-=vertices;footprint=sharedProjectedFootprint(mesh,matrix,box,Three)}
+   details.set(box,{meshIndex:indexInRoot,footprint,name:mesh.name});
+  }
   if(split){
    const index=mesh.userData.sharedPartIndex,role=mesh.userData.sharedPartRole;
    if(!Number.isInteger(index)||index<0||!['A','B','pin'].includes(role)||parts.some(p=>p.index===index)){invalid=true;return}
@@ -1531,8 +1629,8 @@ function sharedRenderedBounds(o){
  const complex=!split&&count>24;
  const result=(split?parts.map(p=>p.box):complex?[union]:boxes).map((box,i)=>{
   const center=box.getCenter(new Three.Vector3()).applyAxisAngle(new Three.Vector3(0,1,0),yaw),size=box.getSize(new Three.Vector3());
-  const part=split?parts[i]:null;
-  return {id:o.id,name:part?(o.name||o.id)+' · '+part.name:o.name,...(part?{hingePart:{index:part.index,role:part.role,panelId:part.role==='A'?o.attachTo:part.role==='B'?o.sharedMount.panelId:null,panels:[o.attachTo,o.sharedMount.panelId],reviewed:root.userData.sharedCollisionReviewed===true,contacts:root.userData.sharedContacts||[]}}:{}),x:center.x,y:center.y,z:center.z,w:Math.max(.001,size.x),h:Math.max(.001,size.y),d:Math.max(.001,size.z),ry:N(o.ry)};
+  const part=split?parts[i]:null,detail=details.get(box);
+  return {id:o.id,...(detail?{meshIndex:detail.meshIndex,...(detail.footprint?{footprint:detail.footprint}:{})}:{}),name:part?(o.name||o.id)+' · '+part.name:detail?.name?(o.name||o.id)+' · '+detail.name:o.name,...(part?{hingePart:{index:part.index,role:part.role,panelId:part.role==='A'?o.attachTo:part.role==='B'?o.sharedMount.panelId:null,panels:[o.attachTo,o.sharedMount.panelId],reviewed:root.userData.sharedCollisionReviewed===true,contacts:root.userData.sharedContacts||[]}}:{}),x:center.x,y:center.y,z:center.z,w:Math.max(.001,size.x),h:Math.max(.001,size.y),d:Math.max(.001,size.z),ry:N(o.ry)};
  });
  const approximate=o.kind==='accessory'&&(!['original','shared-original'].includes(root.userData.assetStatus)||complex);
  return {boxes:result,approximate,split:!!split};
@@ -1589,43 +1687,36 @@ function sharedMotionEnvelopes(entries,objects,renderedBounds){
   target.push(...bounds.boxes);
  }
  if(entries.some(({panel})=>!moving.get(panel.id)?.some(o=>o.id===panel.id)))return error('Ingombro anta mancante');
- return {moving,blockers,approximate,matingHingesExcluded:ignored.size,calibratedHinges:calibrated.size,internalUnreviewed};
+ return {moving,blockers,approximate,matingHingesExcluded:ignored.size,calibratedHinges:calibrated.size,internalUnreviewed,refinedFootprints:[...moving.values()].flat().concat(blockers).filter(b=>b.footprint).length};
 }
 function sharedSwingLimit(panel,plan,objects=model().objects,renderedBounds=null){
  const envelopes=sharedMotionEnvelopes([{panel,plan}],objects,renderedBounds);
  if(!envelopes.moving)return envelopes;
- const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed}=envelopes;
+ const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints}=envelopes;
  let limit={angle:plan.config.maxAngle*Math.PI/180,initial:false};
  const maxAngle=limit.angle;
  if(moving.get(panel.id).length*blockers.length>2500)return {angle:0,unsupported:true,blocker:'Troppi ingombri: semplifica la scena per la simulazione'};
  for(const part of moving.get(panel.id)){
   const result=sharedSweep(part,blockers.filter(b=>!sharedContactExcluded(part,b)),plan.pivot,plan.config.direction,maxAngle);
-  if(result.initial||result.angle<limit.angle)limit={...result,moving:part.name||part.id};
+  if(result.initial||result.angle<limit.angle)limit={...result,moving:part.name||part.id,movingRef:sharedCollisionRef(part)};
   if(limit.initial)break;
  }
- return {...limit,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed};
+ return {...limit,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints};
 }
 // Every leaf follows the same normalized progress, but has its own measured pivot,
 // direction and angle. For each pair the displacement bounds of BOTH bodies are added.
 function sharedMotionPair(a,b,maxFraction=1){
  const radius=m=>Math.hypot(m.box.x-m.pivot.x,m.box.z-m.pivot.z)+Math.hypot(m.box.w,m.box.d)/2;
  const ra=radius(a),rb=radius(b);
- const axis=p=>{const t=N(p.ry)*Math.PI/180;return [[Math.cos(t),-Math.sin(t)],[Math.sin(t),Math.cos(t)]]};
- const dot=(u,v)=>u[0]*v[0]+u[1]*v[1];
- const extent=(p,axes,n)=>p.w/2*Math.abs(dot(axes[0],n))+p.d/2*Math.abs(dot(axes[1],n));
- const overlaps=(p,q,padding)=>{
-  const aa=axis(p),bb=axis(q),delta=[q.x-p.x,q.z-p.z];
-  return [...aa,...bb].every(n=>extent(p,aa,n)+extent(q,bb,n)+padding-Math.abs(dot(delta,n))>1e-8);
- };
  const pose=(m,t)=>{const angle=m.angle*t,c=Math.cos(angle),s=Math.sin(angle),x=m.box.x-m.pivot.x,z=m.box.z-m.pivot.z;
   return {...m.box,x:m.pivot.x+x*c+z*s,z:m.pivot.z-x*s+z*c,ry:N(m.box.ry)+angle*180/Math.PI}};
  if(Math.abs(a.box.y-b.box.y)>=(a.box.h+b.box.h)/2||Math.hypot(a.pivot.x-b.pivot.x,a.pivot.z-b.pivot.z)>ra+rb)return {fraction:maxFraction};
- if(overlaps(a.box,b.box,0))return {fraction:0,initial:true};
+ if(sharedOverlap(a.box,b.box,0))return {fraction:0,initial:true};
  const speed=ra*Math.abs(a.angle)+rb*Math.abs(b.angle);
  const steps=Math.max(1,Math.min(1800,Math.ceil(speed*maxFraction)));
  for(let i=0;i<steps;i++){
   const lo=maxFraction*i/steps,hi=maxFraction*(i+1)/steps,mid=(lo+hi)/2;
-  if(overlaps(pose(a,mid),pose(b,mid),speed*(hi-lo)/2))return {fraction:lo,initial:false};
+  if(sharedOverlap(pose(a,mid),pose(b,mid),speed*(hi-lo)/2))return {fraction:lo,initial:false};
  }
  return {fraction:maxFraction,initial:false};
 }
@@ -1636,7 +1727,7 @@ function sharedGroupSweep(groups,blockers){
  const check=(a,b)=>{
   if(sharedContactExcluded(a.box,b.box))return;
   const result=sharedMotionPair(a,b,limit.fraction);
-  if(result.initial||result.fraction<limit.fraction)limit={...result,moving:a.box.name||a.box.id,blocker:b.box.name||b.box.id};
+  if(result.initial||result.fraction<limit.fraction)limit={...result,moving:a.box.name||a.box.id,blocker:b.box.name||b.box.id,movingRef:sharedCollisionRef(a.box),blockerRef:sharedCollisionRef(b.box)};
  };
  for(let i=0;i<moving.length;i++)for(const a of moving[i]){
   for(const b of fixed){check(a,b);if(limit.fraction===0)return limit}
@@ -1647,18 +1738,18 @@ function sharedGroupSweep(groups,blockers){
 function sharedGroupLimit(entries,objects=model().objects,renderedBounds=null){
  const envelopes=sharedMotionEnvelopes(entries,objects,renderedBounds);
  if(!envelopes.moving)return {...envelopes,fraction:0};
- const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed}=envelopes;
+ const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints}=envelopes;
  const groups=entries.map(({panel,plan})=>({id:panel.id,pivot:plan.pivot,angle:plan.config.direction*plan.config.maxAngle*Math.PI/180,boxes:moving.get(panel.id)}));
  const counts=groups.map(g=>g.boxes.length),total=counts.reduce((sum,n)=>sum+n,0);
  const pairs=total*blockers.length+counts.reduce((sum,n,i)=>sum+n*counts.slice(i+1).reduce((s,v)=>s+v,0),0);
  if(pairs>2500)return {fraction:0,unsupported:true,blocker:'Troppi ingombri per la simulazione simultanea: verifica le ante singolarmente'};
- return {...sharedGroupSweep(groups,blockers),approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed};
+ return {...sharedGroupSweep(groups,blockers),approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints};
 }
 function openSharedSwing(id){
  const panel=glassPanels().find(p=>p.id===id);
  if(!panel)return;
  const existing=sharedSwingConfig(panel)?.sharedMotion;
- openModal(`<div class="vsAssembly"><h3>Simulazione anta con cerniere condivise</h3><p class="small">Asse verticale: offset X dal bordo dell’anta (positivo verso destra locale), Z dal piano medio (positivo verso la faccia anteriore locale). Usa le quote reali di tutte le cerniere.</p><form id="vsSharedSwingForm"><div class="vsFieldGrid"><label>Offset asse X (mm)<input name="axisX" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisX??''}"></label><label>Offset asse Z (mm)<input name="axisZ" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisZ??''}"></label><label>Verso (rotazione Y)<select name="direction" class="field"><option value="1">Positivo</option><option value="-1" ${existing?.direction===-1?'selected':''}>Negativo</option></select></label><label>Angolo massimo (°)<input name="maxAngle" class="field" type="number" step="0.1" min="0.1" max="180" required value="${existing?.maxAngle??''}"></label></div><label><input name="confirmed" type="checkbox" required> Ho verificato l’asse comune e il limite di apertura di tutte le cerniere.</label><p class="small">Controllo indicativo degli ingombri di vetri, pareti, profili, maniglie e accessori 3D, senza sottrarre fori o scassi. Le cerniere con GLB calibrato sono controllate per componente; i contatti con le proprie lastre e le coppie interne dichiarate sono esclusi. Le cerniere schematiche e i contatti interni non revisionati non sono verificati. Con più ante configurate puoi simulare l’apertura simultanea dal 3D: tutte vengono limitate insieme. Non verifica portata o montaggio reale.</p><p id="vsSharedSwingError" role="status" class="danger"></p><button class="btn primary" type="submit">Salva simulazione</button>${existing?'<button type="button" class="btn" id="vsSharedSwingRemove">Disattiva simulazione</button>':''}</form></div>`);
+ openModal(`<div class="vsAssembly"><h3>Simulazione anta con cerniere condivise</h3><p class="small">Asse verticale: offset X dal bordo dell’anta (positivo verso destra locale), Z dal piano medio (positivo verso la faccia anteriore locale). Usa le quote reali di tutte le cerniere.</p><form id="vsSharedSwingForm"><div class="vsFieldGrid"><label>Offset asse X (mm)<input name="axisX" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisX??''}"></label><label>Offset asse Z (mm)<input name="axisZ" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisZ??''}"></label><label>Verso (rotazione Y)<select name="direction" class="field"><option value="1">Positivo</option><option value="-1" ${existing?.direction===-1?'selected':''}>Negativo</option></select></label><label>Angolo massimo (°)<input name="maxAngle" class="field" type="number" step="0.1" min="0.1" max="180" required value="${existing?.maxAngle??''}"></label></div><label><input name="confirmed" type="checkbox" required> Ho verificato l’asse comune e il limite di apertura di tutte le cerniere.</label><p class="small">Controllo indicativo degli ingombri di vetri, pareti, profili, maniglie e accessori 3D, senza sottrarre fori o scassi. I GLB originali utilizzano sagome convesse ricavate dai vertici quando disponibili; non è una verifica esatta delle superfici. Le cerniere con GLB calibrato sono controllate per componente; i contatti con le proprie lastre e le coppie interne dichiarate sono esclusi. Le cerniere schematiche e i contatti interni non revisionati non sono verificati. Con più ante configurate puoi simulare l’apertura simultanea dal 3D: tutte vengono limitate insieme. Non verifica portata o montaggio reale.</p><p id="vsSharedSwingError" role="status" class="danger"></p><button class="btn primary" type="submit">Salva simulazione</button>${existing?'<button type="button" class="btn" id="vsSharedSwingRemove">Disattiva simulazione</button>':''}</form></div>`);
  const form=$id('vsSharedSwingForm');
  form.onsubmit=e=>{e.preventDefault();const f=form.elements,r=setSharedSwing(id,{axisX:f.axisX.valueAsNumber,axisZ:f.axisZ.valueAsNumber,direction:Number(f.direction.value),maxAngle:f.maxAngle.valueAsNumber,confirmed:f.confirmed.checked});if(!r.ok){$id('vsSharedSwingError').textContent=r.error;return}closeModal();toast('Simulazione configurata')};
  if(existing)$id('vsSharedSwingRemove').onclick=()=>{setSharedSwing(id,null);closeModal()};
@@ -3160,6 +3251,7 @@ async function loadSharedTechnicalGLB(o,placeholder){
  }
 }
 function drawScene(){
+ clearSharedCollisionReport();
  if(!V?.studio)return;
  // Rebuilt shared references start in the closed pose.
  for(const [id,state] of doorPreviews)if(state.shared)doorPreviews.delete(id);
@@ -3215,6 +3307,7 @@ function toggleSharedGroup(){
   renderProps();return;
  }
  if([...doorPreviews.values()].some(state=>state.value>0||state.target))return toast('Chiudi la simulazione singola prima di aprire il gruppo');
+ clearSharedCollisionReport();renderProps();
  const group=sharedGroupPlans();if(!group.ok)return toast(group.error);
  const checked=new Set();
  for(const {panel,plan} of group.entries)for(const pane of [panel,plan.fixed]){
@@ -3224,6 +3317,7 @@ function toggleSharedGroup(){
  const limit=sharedGroupLimit(group.entries,model().objects,sharedRenderedBounds);
  if(limit.pending)return toast('Attendi il caricamento del modello 3D: '+limit.blocker);
  if(limit.unsupported)return toast('Simulazione bloccata: '+limit.blocker);
+ showSharedCollisionReport(limit,group.entries.map(e=>e.panel.id));renderProps();
  if(limit.fraction<.0001)return toast('Apertura simultanea bloccata: '+(limit.moving||'anta')+' / '+(limit.blocker||'possibile interferenza'));
  if(limit.fraction<1)toast('Gruppo limitato al '+Math.floor(limit.fraction*100)+'%: '+limit.moving+' / '+limit.blocker);
  else if(limit.matingHingesExcluded||limit.internalUnreviewed?.length||limit.approximate.length)toast('Simulazione parziale: verifica contatti e ingombri non controllati nel riepilogo');
@@ -3242,10 +3336,12 @@ function toggleDoor(id){
   if(preview?.target){preview.target=0;renderProps();return}
   if(preview?.shared&&preview.value>0){preview.target=1;renderProps();return}
   if([...doorPreviews].some(([other,state])=>other!==id&&(state.value>0||state.target)))return toast('Chiudi l’altra anta prima di verificare questa apertura');
+  clearSharedCollisionReport();renderProps();
   const plan=sharedSwingPlan(panel,anchor.sharedMotion);if(!plan.ok)return toast(plan.error);
   for(const pane of [panel,plan.fixed]){const issue=panelDeliveryIssue(pane);if(issue)return toast(pane.name+' · '+issue)}
   const limit=sharedSwingLimit(panel,plan,model().objects,sharedRenderedBounds);
   if(limit.pending)return toast('Attendi il caricamento del modello 3D: '+limit.blocker);
+  showSharedCollisionReport(limit,[id]);renderProps();
   if(limit.angle<.001)return toast(limit.unsupported?'Simulazione bloccata: ingombro non verificabile · '+(limit.blocker||''): 'Apertura bloccata: '+(limit.moving||'anta')+' / '+(limit.blocker||'possibile interferenza'));
   if(limit.angle<plan.config.maxAngle*Math.PI/180-.001)toast('Apertura limitata a '+Math.floor(limit.angle*180/Math.PI)+'°: '+(limit.moving||'anta')+' / '+(limit.blocker||'possibile interferenza'));
   else if(limit.matingHingesExcluded||limit.internalUnreviewed?.length||limit.approximate.length)toast('Simulazione parziale: verifica contatti e ingombri non controllati nel riepilogo');
@@ -3322,7 +3418,7 @@ function previewDoors(dt){
     mesh.position.set(o.x,o.y,o.z+closedTrackOffset(o)).sub(pivot).applyQuaternion(rotation).add(pivot);
     mesh.rotation.set(...['rx','ry','rz'].map(key=>Three.MathUtils.degToRad(N(o[key]))));mesh.quaternion.premultiply(rotation);
    }
-   if(!state.value&&!state.target){doorPreviews.delete(id);if(U.selected===id||state.group&&![...doorPreviews.values()].some(o=>o.group))renderProps()}
+   if(!state.value&&!state.target){doorPreviews.delete(id);if(![...doorPreviews.values()].some(o=>o.shared))clearSharedCollisionReport();if(U.selected===id||state.group&&![...doorPreviews.values()].some(o=>o.group))renderProps()}
    continue;
   }
   const opening=panel&&doorOpening(panel);
@@ -3433,6 +3529,7 @@ function frameModel(){
  positionCamera();
 }
 function disposeStudio(){
+ clearSharedCollisionReport();
  doorPreviews.clear();
  hingePlates.clear();slideLimits.clear();
  if(!V?.studio)return;
@@ -4093,7 +4190,7 @@ function initStudio(){
  canvas.addEventListener('pointercancel',()=>{if(drag?.technicalPosition)drawScene();drag=null;});
 canvas.addEventListener('wheel',e=>{e.preventDefault();orbit.dist=Math.max(250,Math.min(70000,orbit.dist*(e.deltaY>0?1.1:.9)));positionCamera()},{passive:false});
  let lastFrame=performance.now();
- function tick(now=lastFrame){if(!V?.studio||V.renderer!==renderer||!document.contains(canvas))return;let rect=canvas.parentElement.getBoundingClientRect(),w=Math.max(1,Math.floor(rect.width)),h=Math.max(1,Math.floor(rect.height));if(canvas.width!==Math.round(w*renderer.getPixelRatio())||canvas.height!==Math.round(h*renderer.getPixelRatio())){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}previewDoors(Math.max(0,Math.min(.1,(now-lastFrame)/620)));lastFrame=now;renderer.render(scene,camera);requestAnimationFrame(tick)}tick()}
+ function tick(now=lastFrame){if(!V?.studio||V.renderer!==renderer||!document.contains(canvas))return;let rect=canvas.parentElement.getBoundingClientRect(),w=Math.max(1,Math.floor(rect.width)),h=Math.max(1,Math.floor(rect.height));if(canvas.width!==Math.round(w*renderer.getPixelRatio())||canvas.height!==Math.round(h*renderer.getPixelRatio())){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}previewDoors(Math.max(0,Math.min(.1,(now-lastFrame)/620)));lastFrame=now;updateSharedCollisionOverlay();renderer.render(scene,camera);requestAnimationFrame(tick)}tick()}
 function select(id){U.selected=id;highlight();renderProps();renderSidebar()}
 function add(kind){if(['wall','floor','stair','balcony'].includes(kind))return toast('Gli elementi ambientali sono definiti dal modello');remember();let data={glass:[1000,1700,10],wall:[1900,2300,150],floor:[2000,90,1500],stair:[950,50,285],balcony:[2600,130,1100],profile:[50,1200,35],mirror:[800,1400,6]}[kind]||[900,1200,10],o=object(kind,{glass:'Lastra',wall:'Muro',floor:'Pavimento',stair:'Gradino',balcony:'Balcone',profile:'Profilo',mirror:'Specchio'}[kind],0,data[1]/2,0,...data);if(['wall','floor','balcony','stair'].includes(kind))o.finish=kind==='stair'?'wood':kind==='floor'?'stone':'concrete';model().objects.push(o);U.selected=o.id;refresh(true)}
 function accessory(kind){let owner=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!owner)return toast('Seleziona prima un vetro');remember();let o=object('accessory',kind,owner.x+owner.w*.28,owner.y,owner.z+owner.d/2+25,50,kind==='maniglia'?220:65,35,{accessoryType:kind,attachTo:owner.id});model().objects.push(o);U.selected=o.id;refresh(true)}
@@ -4573,7 +4670,7 @@ window.VSCADBridge={
 };
 // Capture the visible saved project only; never change geometry or camera.
 function commercialPreview(){try{if(!V?.studio||!V.renderer||!V.scene||!V.camera)return null;V.renderer.render(V.scene,V.camera);const source=V.renderer.domElement,canvas=document.createElement('canvas'),scale=Math.min(1,1000/Math.max(source.width,source.height));canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.72);return data.length<=300000?data:null}catch{return null}}
-window.VS={openSharedSwing,toggleSharedGroup,duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={dismissSharedCollision,frameSharedCollision,openSharedSwing,toggleSharedGroup,duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId,format='dxf',approved=null){
