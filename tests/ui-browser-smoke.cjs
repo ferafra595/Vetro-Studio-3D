@@ -232,8 +232,10 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
   VS.select('b');
  });
  const blockedClosed=await page.evaluate(()=>JSON.stringify(S.current.model.objects));
- await page.getByRole('button',{name:'Simula apertura',exact:true}).click();
- await page.getByText('Possibile interferenza',{exact:true}).waitFor();
+ // Both schematic mating hinges must be part of the preview: no WebGL
+ // is available to measure the unrelated stationary hardware in this test.
+ await page.getByRole('button',{name:'Simula tutte le ante (2)',exact:true}).click();
+ assert.match(await page.locator('#vsProps').innerText(),/Possibile interferenza/,await page.locator('#toast').innerText());
  assert.match(await page.locator('#vsProps').innerText(),/Lastra ostacolo/);
  assert.match(await page.locator('#vsProps').innerText(),/posizione chiusa/);
  assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),blockedClosed);
