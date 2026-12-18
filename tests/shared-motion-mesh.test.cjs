@@ -113,7 +113,7 @@ test('vertex support footprint safely removes empty box corners and retains actu
   }
  }
  const corner={id:'obstacle',name:'Ostacolo',x:8,y:0,z:8,w:1,h:10,d:1,ry:0},pivot={x:0,z:0};
- assert.equal(sharedSweep({...p,footprint:undefined},[corner],pivot,1,.05).initial,true);
+ assert.equal(sharedSweep({...p,footprint:undefined,cells:undefined,volumes:undefined},[corner],pivot,1,.05).initial,true);
  assert.equal(sharedSweep(p,[corner],pivot,1,.05).angle,.05);
  corner.x=6.6;corner.z=6.6;
  const collision=sharedSweep(p,[corner],pivot,1,Math.PI/4);
@@ -148,7 +148,7 @@ test('closed extruded hardware preserves a through-hole and still stops at the a
  const p=sharedRenderedBounds({id:'ring',kind:'accessory',name:'Ghiera',ry:0}).boxes[0];
  assert.ok(p.cells?.length>=4&&p.cells.length<=16,'closed ring should preserve its central opening');
  const knob={id:'pin',name:'Perno',x:p.x,y:p.y,z:p.z,w:2,h:4,d:2,ry:0},pivot={x:p.x,z:p.z};
- assert.equal(sharedSweep({...p,cells:undefined},[knob],pivot,1,Math.PI/2).initial,true);
+ assert.equal(sharedSweep({...p,cells:undefined,volumes:undefined},[knob],pivot,1,Math.PI/2).initial,true);
  assert.equal(sharedSweep(p,[knob],pivot,1,Math.PI/2).angle,Math.PI/2);
  // Moving the ring around an external axis brings solid material into the pin.
  const hit=sharedSweep(p,[knob],{x:p.x+20,z:p.z},1,Math.PI/2);
@@ -175,4 +175,40 @@ test('open triangular surfaces and fallback assets do not receive a concave soli
  assert.equal(sharedRenderedBounds({id:'open',kind:'accessory',ry:0}).boxes[0].cells,undefined);
  root.userData.assetStatus='fallback';mesh.geometry=new THREE.BoxGeometry(40,40,40);
  assert.equal(sharedRenderedBounds({id:'open',kind:'accessory',ry:0}).boxes[0].cells,undefined);
+});
+
+test('volumetric closed shell distinguishes a horizontal tunnel from its solid surroundings and filled interior',()=>{
+ const shape=new THREE.Shape();shape.moveTo(-20,-20);shape.lineTo(-20,20);shape.lineTo(20,20);shape.lineTo(20,-20);shape.closePath();
+ const hole=new THREE.Path();hole.moveTo(-10,-10);hole.lineTo(10,-10);hole.lineTo(10,10);hole.lineTo(-10,10);hole.closePath();shape.holes.push(hole);
+ const geometry=new THREE.ExtrudeGeometry(shape,{depth:10,bevelEnabled:false}),mesh=new THREE.Mesh(geometry),root=new THREE.Group();
+ root.userData.assetStatus='original';root.add(mesh);renderMeshes.set('horizontal-ring',root);
+ const p=sharedRenderedBounds({id:'horizontal-ring',kind:'accessory',name:'Ghiera',ry:0}).boxes[0];
+ assert.ok(p.volumes?.length>=4&&p.volumes.length<=24,'closed horizontal tunnel should keep vertically distinct prisms');
+ const pin={id:'pin',name:'Perno',x:p.x,y:p.y,z:p.z,w:2,h:2,d:2,ry:0},pivot={x:p.x,z:p.z};
+ assert.equal(sharedSweep({...p,volumes:undefined},[pin],pivot,1,.1).initial,true);
+ assert.equal(sharedSweep(p,[pin],pivot,1,Math.PI/2).angle,Math.PI/2);
+ // Interior volume, not merely the triangulated boundary, must be occupied.
+ pin.y+=15;assert.equal(sharedSweep(p,[pin],pivot,1,.1).initial,true);
+ pin.y=p.y;pin.x+=15;assert.equal(sharedSweep(p,[pin],pivot,1,.1).initial,true);
+ // Every sampled point of every triangle is retained, including vertical faces.
+ const attr=geometry.attributes.position;
+ for(let i=0;i<attr.count;i+=3){
+  const points=[0,1,2].map(j=>new THREE.Vector3().fromBufferAttribute(attr,i+j).applyMatrix4(mesh.matrixWorld));
+  for(let u=0;u<=4;u++)for(let v=0;v<=4-u;v++){
+   const point=points[0].clone().multiplyScalar(1-(u+v)/4).addScaledVector(points[1],u/4).addScaledVector(points[2],v/4);
+   assert.ok(p.volumes.some(([x,y,z,w,h,d])=>Math.abs(point.x-p.x-x)<=w/2+1e-6&&Math.abs(point.y-p.y-y)<=h/2+1e-6&&Math.abs(point.z-p.z-z)<=d/2+1e-6));
+  }
+ }
+ const open=new THREE.BufferGeometry();open.setAttribute('position',new THREE.BufferAttribute(attr.array.slice(9),3));mesh.geometry=open;
+ assert.equal(sharedRenderedBounds({id:'horizontal-ring',kind:'accessory',ry:0}).boxes[0].volumes,undefined);
+});
+
+test('configured clearance checks both height and footprint, without changing geometry',()=>{
+ const a={id:'a',x:0,y:0,z:0,w:10,h:10,d:10,ry:0},b={id:'b',x:12,y:0,z:0,w:10,h:10,d:10,ry:0},pivot={x:0,z:0};
+ assert.equal(sharedSweep(a,[b],pivot,1,.01,0).angle,.01);
+ const horizontal=sharedSweep(a,[b],pivot,1,.01,3);assert.equal(horizontal.initial,true);assert.equal(horizontal.clearanceMm,3);
+ b.x=0;b.y=12;
+ assert.equal(sharedSweep(a,[b],pivot,1,.01,0).angle,.01);
+ assert.equal(sharedSweep(a,[b],pivot,1,.01,3).initial,true);
+ b.y=14;assert.equal(sharedSweep(a,[b],pivot,1,.01,3).angle,.01);
 });

@@ -283,3 +283,33 @@ test('complex concave scenes revert to conservative footprints without altering 
  const result=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>({boxes:[o]}));
  assert.equal(result.concaveFallback,true);assert.equal(result.concaveCount,0);assert.equal(result.angle,Math.PI/2);assert.equal(JSON.stringify(f.m),before);
 });
+
+test('simulation clearance is optional for legacy projects, validated and retained without altering DXF',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',swing).ok);delete f.hinge.sharedMotion.clearanceMm;
+ assert.equal(api.sharedSwingPlan(f.b,f.hinge.sharedMotion).config.clearanceMm,0);
+ api.exportDXF('b');const dxf=f.downloaded.data;
+ for(const clearanceMm of [-1,21,NaN,null,'2']){const before=JSON.stringify(f.m);assert.equal(api.setSharedSwing('b',{...swing,clearanceMm}).ok,false);assert.equal(JSON.stringify(f.m),before)}
+ assert.ok(api.setSharedSwing('b',{...swing,clearanceMm:2.5}).ok);
+ assert.equal(f.hinge.sharedMotion.clearanceMm,2.5);api.exportDXF('b');assert.equal(f.downloaded.data,dxf);
+ assert.equal(api.pricingModel().accessories,65);
+ const copy=api.duplicateSharedAssembly('b');assert.ok(copy.ok,copy.error);
+ assert.equal(f.m.objects.find(o=>o.id!=='hinge'&&o.sharedMotion).sharedMotion.clearanceMm,2.5);
+});
+test('simultaneous movement uses the larger of the two margins and compares vertical sub-volumes',()=>{
+ const {api}=setup(),a={id:'frame',x:0,y:0,z:0,w:20,h:40,d:20,ry:0,volumes:[[0,-15,0,20,10,20],[0,15,0,20,10,20]]},b={id:'pin',x:0,y:0,z:0,w:2,h:2,d:2,ry:0};
+ const groups=[{boxes:[a],pivot:{x:0,z:0},angle:Math.PI/2,clearanceMm:1},{boxes:[b],pivot:{x:0,z:0},angle:-Math.PI/2,clearanceMm:0}];
+ assert.equal(api.sharedGroupSweep(groups,[]).fraction,1);
+ groups[1].clearanceMm=10;const result=api.sharedGroupSweep(groups,[]);
+ assert.equal(result.initial,true);assert.equal(result.clearanceMm,10);
+ groups[1].clearanceMm=0;b.y=15;assert.equal(api.sharedGroupSweep(groups,[]).initial,true);
+});
+test('volume complexity falls back conservatively without changing project or source bounds',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',{...swing,axisZ:-5}).ok);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion),volumes=Array.from({length:24},(_,i)=>[i-11.5,0,0,1,10,10]);
+ for(let i=0;i<4;i++)f.m.objects.push({id:'vm'+i,kind:'accessory',attachTo:'b',x:1700,y:600+i*50,z:30,w:24,h:10,d:10,ry:0,volumes});
+ for(let i=0;i<4;i++)f.m.objects.push({id:'vf'+i,kind:'accessory',x:1700,y:3000+i*50,z:30,w:24,h:10,d:10,ry:0,volumes});
+ const before=JSON.stringify(f.m),result=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>({boxes:[o]}));
+ assert.equal(result.volumeFallback,true);assert.equal(result.volumeCount,0);assert.equal(result.angle,Math.PI/2);assert.equal(JSON.stringify(f.m),before);
+});

@@ -176,14 +176,16 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  assert.match(await page.locator('#vsSharedSwingForm').innerText(),/maniglie e accessori 3D/);
  assert.match(await page.locator('#vsSharedSwingForm').innerText(),/GLB calibrato sono controllate per componente/);
  assert.match(await page.locator('#vsSharedSwingForm').innerText(),/mesh chiuse compatibili/);
- assert.match(await page.locator('#vsSharedSwingForm').innerText(),/l’altezza resta un ingombro intero/);
+ assert.match(await page.locator('#vsSharedSwingForm').innerText(),/margine di simulazione è indicativo, non una tolleranza produttiva/);
  assert.match(await page.locator('#vsSharedSwingForm').innerText(),/contatti interni non revisionati non sono verificati/);
  await page.locator('#vsSharedSwingForm [name=axisX]').fill('-5');
  await page.locator('#vsSharedSwingForm [name=axisZ]').fill('8');
+ await page.locator('#vsSharedSwingForm [name=clearanceMm]').fill('1.5');
  await page.locator('#vsSharedSwingForm [name=maxAngle]').fill('90');
  await page.locator('#vsSharedSwingForm [name=confirmed]').check();
  await page.locator('#vsSharedSwingForm button[type=submit]').click();
  await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMotion?.leaf==='B');
+ assert.equal(await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMotion.clearanceMm),1.5);
  assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes[0].x),82);
 
  await page.evaluate(()=>saveCurrent());

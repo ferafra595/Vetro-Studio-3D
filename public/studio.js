@@ -755,9 +755,9 @@ function renderProps(){
  const sharedPreview=doorPreviews.get(o.id),groupActive=[...doorPreviews.values()].filter(state=>state.group);
  const configured=sharedMotion?sharedConfiguredIds().length:0;
  const sharedGroupControl=configured>=2?`<button class="btn" onclick="VS.toggleSharedGroup()">${groupActive.some(state=>state.target)?'Chiudi tutte le ante':'Simula tutte le ante ('+configured+')'}</button>${groupActive.length?`<p class="small" role="status">Simulazione simultanea · ${Math.floor(groupActive[0].limit.fraction*100)}% della corsa prevista</p>`:''}`:'';
- const sharedControls=sharedMotion?`<button class="btn" onclick="VS.openSharedSwing('${o.id}')">${sharedSwingConfig(o)?'Configura simulazione anta':'Configura anta condivisa'}</button>${sharedSwingConfig(o)?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${sharedPreview?.group?(sharedPreview.target?'Chiudi gruppo':'Riapri gruppo'):sharedPreview?.target?'Chiudi anta':'Simula apertura'}</button>${sharedPreview?.shared?`<p class="small" role="status">Apertura simulata: ${Math.floor(sharedPreview.limit.angle*180/Math.PI)}° / ${sharedPreview.plan.config.maxAngle}°${sharedPreview.limit.blocker?' · limite: '+esc(sharedPreview.limit.moving||'anta')+' / '+esc(sharedPreview.limit.blocker):''}${sharedPreview.limit.approximate?.length?' · accessori indicativi: '+sharedPreview.limit.approximate.length:''} · cerniere GLB: ${sharedPreview.limit.calibratedHinges||0} · schematiche escluse: ${sharedPreview.limit.matingHingesExcluded||0} · contatti interni non verificati: ${sharedPreview.limit.internalUnreviewed?.length||0} · sagome GLB affinate: ${sharedPreview.limit.refinedFootprints||0} · sagome concave: ${sharedPreview.limit.concaveCount||0}${sharedPreview.limit.concaveFallback?' · verifica concava semplificata per complessità':''}</p>`:''}`:''}` :'';
+ const sharedControls=sharedMotion?`<button class="btn" onclick="VS.openSharedSwing('${o.id}')">${sharedSwingConfig(o)?'Configura simulazione anta':'Configura anta condivisa'}</button>${sharedSwingConfig(o)?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${sharedPreview?.group?(sharedPreview.target?'Chiudi gruppo':'Riapri gruppo'):sharedPreview?.target?'Chiudi anta':'Simula apertura'}</button>${sharedPreview?.shared?`<p class="small" role="status">Apertura simulata: ${Math.floor(sharedPreview.limit.angle*180/Math.PI)}° / ${sharedPreview.plan.config.maxAngle}°${sharedPreview.limit.blocker?' · limite: '+esc(sharedPreview.limit.moving||'anta')+' / '+esc(sharedPreview.limit.blocker):''}${sharedPreview.limit.approximate?.length?' · accessori indicativi: '+sharedPreview.limit.approximate.length:''} · cerniere GLB: ${sharedPreview.limit.calibratedHinges||0} · schematiche escluse: ${sharedPreview.limit.matingHingesExcluded||0} · contatti interni non verificati: ${sharedPreview.limit.internalUnreviewed?.length||0} · sagome GLB affinate: ${sharedPreview.limit.refinedFootprints||0} · sagome concave: ${sharedPreview.limit.concaveCount||0} · volumi 3D: ${sharedPreview.limit.volumeCount||0} · margine anta: ${sharedPreview.plan.config.clearanceMm??0} mm${sharedPreview.limit.volumeFallback?' · verifica volumetrica semplificata per complessità':''}${sharedPreview.limit.concaveFallback?' · verifica concava semplificata per complessità':''}</p>`:''}`:''}` :'';
  const report=sharedCollisionReport;
- const collisionControls=report&&(report.panelIds.includes(o.id)||[report.limit.movingRef.id,report.limit.blockerRef.id].includes(o.id))?`<div style="border:1px solid #e08c3d;border-radius:8px;padding:10px;margin:6px 0" role="status"><strong>Possibile interferenza</strong><p class="small"><span style="color:#b86a00">Arancio · </span>${esc(report.limit.movingRef.name)}<br><span style="color:#d82c43">Rosso · </span>${esc(report.limit.blockerRef.name)}</p><p class="small">${report.limit.initial?'Sovrapposizione già in posizione chiusa.':'Limite conservativo prima del contatto.'}</p><div class="actions">${report.helpers.length?'<button class="btn" onclick="VS.frameSharedCollision()">Inquadra interferenza</button>':''}<button class="btn" onclick="VS.dismissSharedCollision()">Nascondi</button></div></div>`:'';
+ const collisionControls=report&&(report.panelIds.includes(o.id)||[report.limit.movingRef.id,report.limit.blockerRef.id].includes(o.id))?`<div style="border:1px solid #e08c3d;border-radius:8px;padding:10px;margin:6px 0" role="status"><strong>Possibile interferenza</strong><p class="small"><span style="color:#b86a00">Arancio · </span>${esc(report.limit.movingRef.name)}<br><span style="color:#d82c43">Rosso · </span>${esc(report.limit.blockerRef.name)}</p><p class="small">${report.limit.initial?'Ingombri sovrapposti o margine insufficiente già in posizione chiusa.':'Limite conservativo prima del contatto o del margine richiesto.'} Margine della coppia: ${report.limit.clearanceMm??0} mm.</p><div class="actions">${report.helpers.length?'<button class="btn" onclick="VS.frameSharedCollision()">Inquadra interferenza</button>':''}<button class="btn" onclick="VS.dismissSharedCollision()">Nascondi</button></div></div>`:'';
  const hingeSide=motion?.type==='swing'?`<label class="label">Lato cerniere<select class="field" onchange="VS.setHingeSide('${o.id}',Number(this.value))">
  <option value="-1" ${motion.side===-1?'selected':''}>Sinistra</option><option value="1" ${motion.side===1?'selected':''}>Destra</option></select></label>`:'';
  const motionControls=motion?`<button class="btn" onclick="VS.toggleDoor('${o.id}')">${doorPreviews.get(o.id)?.target?'Chiudi anta':'Apri anta'}</button>`:'';
@@ -1462,11 +1462,13 @@ function sharedSwingPlan(panel,config,objects=model().objects){
  if(sharedSwingConfig(fixed,objects))return fail('Disattiva prima la simulazione dell’altra lastra');
  if(objects.some(o=>o.attachTo===panel.id&&o.accessoryType==='cerniera'&&!o.sharedMount))return fail('Rimuovi o collega le altre cerniere dell’anta');
  if(!config?.confirmed||!Number.isFinite(config.axisX)||!Number.isFinite(config.axisZ)||Math.abs(config.axisX)>100||Math.abs(config.axisZ)>100||![-1,1].includes(config.direction)||!Number.isFinite(config.maxAngle)||config.maxAngle<=0||config.maxAngle>180)return fail('Verifica asse comune, offset (±100 mm), verso e limite (0–180°) dalla scheda');
+ const clearanceMm=config.clearanceMm===undefined?0:config.clearanceMm;
+ if(!Number.isFinite(clearanceMm)||clearanceMm<0||clearanceMm>20)return fail('Margine di simulazione: inserisci un valore tra 0 e 20 mm');
  const ids=hinges.map(o=>o.id).sort();
  if(config.hingeIds&&(!Array.isArray(config.hingeIds)||JSON.stringify([...config.hingeIds].sort())!==JSON.stringify(ids)))return fail('Le cerniere sono cambiate: riconferma l’asse comune');
  if(![panel,fixed].every(p=>['x','y','z','w','h','d'].every(k=>Number.isFinite(p[k]))&&p.w>0&&p.h>0&&p.d>0))return fail('Dimensioni o posizione non valide');
  const [dx,,dz]=panelVector(panel,(edge==='right'?panel.w/2:-panel.w/2)+config.axisX,0,config.axisZ);
- return {ok:true,hinges,edge,fixed,pivot:{x:panel.x+dx,z:panel.z+dz},config:{axisX:config.axisX,axisZ:config.axisZ,direction:config.direction,maxAngle:config.maxAngle,confirmed:true,hingeIds:ids}};
+ return {ok:true,hinges,edge,fixed,pivot:{x:panel.x+dx,z:panel.z+dz},config:{axisX:config.axisX,axisZ:config.axisZ,direction:config.direction,maxAngle:config.maxAngle,clearanceMm,confirmed:true,hingeIds:ids}};
 }
 function setSharedSwing(id,config){
  const panel=glassPanels().find(p=>p.id===id);
@@ -1483,19 +1485,19 @@ function setSharedSwing(id,config){
  doorPreviews.clear();refresh(true);return {ok:true};
 }
 // SAT for upright conservative envelopes, with interval padding to avoid skipping a collision.
-function sharedSweep(panel,blockers,pivot,direction,maxAngle){
+function sharedSweep(panel,blockers,pivot,direction,maxAngle,clearance=0){
  const radius=Math.hypot(panel.x-pivot.x,panel.z-pivot.z)+Math.hypot(panel.w,panel.d)/2;
- const active=blockers.filter(b=>Math.abs(b.y-panel.y)<(panel.h+b.h)/2&&Math.hypot(b.x-pivot.x,b.z-pivot.z)<=radius+Math.hypot(b.w,b.d)/2);
+ const active=blockers.filter(b=>Math.abs(b.y-panel.y)<(panel.h+b.h)/2+clearance&&Math.hypot(b.x-pivot.x,b.z-pivot.z)<=radius+Math.hypot(b.w,b.d)/2+clearance);
  if(!active.length)return {angle:maxAngle,initial:false};
  const pose=t=>{const angle=t*direction,c=Math.cos(angle),s=Math.sin(angle),x=panel.x-pivot.x,z=panel.z-pivot.z;return {...panel,x:pivot.x+x*c+z*s,z:pivot.z-x*s+z*c,ry:N(panel.ry)+angle*180/Math.PI}};
- const initial=active.find(b=>sharedOverlap(panel,b,0));
- if(initial)return {angle:0,initial:true,blocker:initial.name||initial.id,blockerRef:sharedCollisionRef(initial)};
+ const initial=active.find(b=>sharedOverlap(panel,b,0,clearance));
+ if(initial)return {angle:0,initial:true,blocker:initial.name||initial.id,blockerRef:sharedCollisionRef(initial),clearanceMm:clearance};
  // Midpoint envelope covers every intermediate pose (arc displacement <= r * half interval).
  const steps=Math.max(1,Math.min(3000,Math.ceil(radius*maxAngle)));
  for(let i=0;i<steps;i++){
   const lo=maxAngle*i/steps,hi=maxAngle*(i+1)/steps,mid=(lo+hi)/2,padding=radius*(hi-lo)/2;
-  const blocker=active.find(b=>sharedOverlap(pose(mid),b,padding));
-  if(blocker)return {angle:lo,blocker:blocker.name||blocker.id,blockerRef:sharedCollisionRef(blocker),initial:false};
+  const blocker=active.find(b=>sharedOverlap(pose(mid),b,padding,clearance));
+  if(blocker)return {angle:lo,blocker:blocker.name||blocker.id,blockerRef:sharedCollisionRef(blocker),initial:false,clearanceMm:clearance};
  }
  return {angle:maxAngle,initial:false};
 }
@@ -1537,7 +1539,7 @@ function sharedProjectedCells(mesh,matrix,box,Three){
  const count=index?.count??attr?.count??0;
  if(!attr||attr.itemSize<3||!count||count%3||count>36000||attr.count>20000)return null;
  const center=box.getCenter(new Three.Vector3()),size=box.getSize(new Three.Vector3()),grid=16;
- if(size.x<.001||size.z<.001)return null;
+ if(size.x<.001||size.y<.001||size.z<.001)return null;
  const vertices=[],welded=new Map(),edges=new Map(),v=new Three.Vector3();
  for(let i=0;i<attr.count;i++){
   v.fromBufferAttribute(attr,i);
@@ -1546,9 +1548,9 @@ function sharedProjectedCells(mesh,matrix,box,Three){
   if(!welded.has(key))welded.set(key,welded.size);
   const id=welded.get(key);
   v.applyMatrix4(matrix).sub(center);
-  const x=(v.x/size.x+.5)*grid,z=(v.z/size.z+.5)*grid;
-  if(![x,z,v.y].every(Number.isFinite)||x<-.00001||z<-.00001||x>grid+.00001||z>grid+.00001)return null;
-  vertices.push({id,x,z});
+  const x=(v.x/size.x+.5)*grid,y=(v.y/size.y+.5)*grid,z=(v.z/size.z+.5)*grid;
+  if(![x,y,z].every(n=>Number.isFinite(n)&&n>=-.00001&&n<=grid+.00001))return null;
+  vertices.push({id,x,y,z});
  }
  const triangles=[];
  for(let i=0;i<count;i+=3){
@@ -1561,6 +1563,7 @@ function sharedProjectedCells(mesh,matrix,box,Three){
   triangles.push(tri);
  }
  if([...edges.values()].some(e=>e[0]!==2||e[1]!==0))return null;
+ const volumes=sharedVoxelVolumes(triangles,size,grid);
  const occupied=new Uint8Array(grid*grid),eps=1e-8,cell=n=>Math.min(grid-1,Math.max(0,Math.floor(n)));
  let work=0;
  for(const tri of triangles){
@@ -1571,12 +1574,12 @@ function sharedProjectedCells(mesh,matrix,box,Three){
    return {nx,nz,lo:Math.min(...values),hi:Math.max(...values),half:(Math.abs(nx)+Math.abs(nz))/2,tol:eps*(Math.abs(nx)+Math.abs(nz)+1)};
   });
   for(let z=minZ;z<=maxZ;z++)for(let x=minX;x<=maxX;x++){
-   if(++work>500000)return null;
+   if(++work>500000)return {volumes,cells:null};
    const k=z*grid+x;if(occupied[k])continue;
    if(axes.every(a=>{const p=(x+.5)*a.nx+(z+.5)*a.nz;return p+a.half+a.tol>=a.lo&&p-a.half-a.tol<=a.hi}))occupied[k]=1;
   }
  }
- if(!occupied.includes(0)||!occupied.includes(1))return null;
+ if(!occupied.includes(0)||!occupied.includes(1))return {volumes,cells:null};
  // Merge equal horizontal runs vertically. Keep only a small bounded set of
  // prisms; every occupied cell is retained, no sampling or simplification loss.
  const rects=[];let previous=new Map();
@@ -1590,18 +1593,83 @@ function sharedProjectedCells(mesh,matrix,box,Three){
   }
   previous=next;
  }
- if(rects.length>16)return null;
- return rects.map(r=>[(r.x0+r.x1-grid)*size.x/(2*grid),(r.z0+r.z1-grid)*size.z/(2*grid),(r.x1-r.x0)*size.x/grid,(r.z1-r.z0)*size.z/grid]);
+ if(rects.length>16)return {volumes,cells:null};
+ return {volumes,cells:rects.map(r=>[(r.x0+r.x1-grid)*size.x/(2*grid),(r.z0+r.z1-grid)*size.z/(2*grid),(r.x1-r.x0)*size.x/grid,(r.z1-r.z0)*size.z/grid])};
+}
+// Rasterize every triangle against closed voxel boxes using the triangle/box
+// separating axes. Flood-fill exterior through face-adjacent unmarked cells;
+// interior and boundary cells are both retained. An empty cell can only be
+// omitted if connected to the outside without crossing the closed shell.
+function sharedVoxelVolumes(triangles,size,grid){
+ const side=grid+2,area=side*side,occupancy=new Uint8Array(side*area),eps=1e-8;
+ const at=(x,y,z)=>(y+1)*area+(z+1)*side+(x+1),clamp=n=>Math.min(grid-1,Math.max(0,Math.floor(n)));
+ const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],basis=[[1,0,0],[0,1,0],[0,0,1]];
+ let work=0;
+ for(const tri of triangles){
+  const ps=tri.map(t=>[t.x,t.y,t.z]),edges=ps.map((p,i)=>sub(ps[(i+1)%3],p));
+  const min=basis.map((_,i)=>clamp(Math.min(...ps.map(p=>p[i]))-eps)),max=basis.map((_,i)=>clamp(Math.max(...ps.map(p=>p[i]))+eps));
+  const axes=[cross(edges[0],edges[1]),...edges.flatMap(e=>basis.map(a=>cross(e,a)))].filter(n=>n.some(v=>v!==0)).map(n=>{
+   const values=ps.map(p=>dot(p,n)),scale=n.reduce((sum,v)=>sum+Math.abs(v),0);
+   return {n,lo:Math.min(...values),hi:Math.max(...values),half:scale/2,tol:eps*(scale+1)};
+  });
+  for(let y=min[1];y<=max[1];y++)for(let z=min[2];z<=max[2];z++)for(let x=min[0];x<=max[0];x++){
+   if(++work>300000)return null;
+   const k=at(x,y,z);if(occupancy[k])continue;
+   if(axes.every(a=>{const p=dot([x+.5,y+.5,z+.5],a.n);return p+a.half+a.tol>=a.lo&&p-a.half-a.tol<=a.hi}))occupancy[k]=1;
+  }
+ }
+ const queue=[0];occupancy[0]=2;
+ for(let i=0;i<queue.length;i++){
+  const k=queue[i],x=k%side,z=Math.floor(k/side)%side,y=Math.floor(k/area);
+  for(const [delta,allowed] of [[-1,x>0],[1,x<side-1],[-side,z>0],[side,z<side-1],[-area,y>0],[area,y<side-1]]){
+   const next=k+delta;if(allowed&&occupancy[next]===0){occupancy[next]=2;queue.push(next)}
+  }
+ }
+ // No vertical distinction? The existing projected envelope is sufficient.
+ let verticalDifference=false;
+ for(let z=0;z<grid&&!verticalDifference;z++)for(let x=0;x<grid&&!verticalDifference;x++){
+  const first=occupancy[at(x,0,z)]!==2;
+  for(let y=1;y<grid;y++)if((occupancy[at(x,y,z)]!==2)!==first){verticalDifference=true;break}
+ }
+ if(!verticalDifference)return null;
+ const volumes=[];let previousSlice=new Map();
+ for(let y=0;y<grid;y++){
+  const rects=[];let previousRow=new Map();
+  for(let z=0;z<grid;z++){
+   const nextRow=new Map();
+   for(let x=0;x<grid;){
+    if(occupancy[at(x,y,z)]===2){x++;continue}
+    const start=x;while(x<grid&&occupancy[at(x,y,z)]!==2)x++;
+    const key=start+':'+x,r=previousRow.get(key)||{x0:start,x1:x,z0:z,z1:z};
+    r.z1=z+1;if(!previousRow.has(key))rects.push(r);nextRow.set(key,r);
+   }
+   previousRow=nextRow;
+  }
+  const nextSlice=new Map();
+  for(const r of rects){
+   const key=[r.x0,r.x1,r.z0,r.z1].join(':'),v=previousSlice.get(key)||{...r,y0:y,y1:y};
+   v.y1=y+1;if(!previousSlice.has(key))volumes.push(v);nextSlice.set(key,v);
+  }
+  if(volumes.length>24)return null;previousSlice=nextSlice;
+ }
+ return volumes.length?volumes.map(v=>[(v.x0+v.x1-grid)*size.x/(2*grid),(v.y0+v.y1-grid)*size.y/(2*grid),(v.z0+v.z1-grid)*size.z/(2*grid),(v.x1-v.x0)*size.x/grid,(v.y1-v.y0)*size.y/grid,(v.z1-v.z0)*size.z/grid]):null;
 }
 function sharedCellPose(p,cell){
  const t=N(p.ry)*Math.PI/180,c=Math.cos(t),s=Math.sin(t),[x,z,w,d]=cell;
- return {x:p.x+x*c+z*s,z:p.z-x*s+z*c,w,d,ry:p.ry};
+ return {x:p.x+x*c+z*s,y:p.y,z:p.z-x*s+z*c,w,h:p.h,d,ry:p.ry};
 }
-function sharedOverlap(a,b,padding){
- if(!sharedConvexOverlap(a,b,padding))return false;
- if(!a.cells&&!b.cells)return true;
- const aa=a.cells?a.cells.map(cell=>sharedCellPose(a,cell)):[a],bb=b.cells?b.cells.map(cell=>sharedCellPose(b,cell)):[b];
- return aa.some(p=>bb.some(q=>sharedConvexOverlap(p,q,padding)));
+function sharedVolumePose(p,volume){
+ const [x,y,z,w,h,d]=volume;
+ return {...sharedCellPose(p,[x,z,w,d]),y:p.y+y,h};
+}
+function sharedOverlap(a,b,padding,clearance=0){
+ const nearY=(p,q)=>Math.abs(p.y-q.y)<(p.h+q.h)/2+clearance;
+ const overlap=(p,q)=>nearY(p,q)&&sharedConvexOverlap(p,q,padding+clearance);
+ if(!overlap(a,b))return false;
+ if(!a.cells&&!b.cells&&!a.volumes&&!b.volumes)return true;
+ const parts=p=>p.volumes?p.volumes.map(v=>sharedVolumePose(p,v)):p.cells?p.cells.map(c=>sharedCellPose(p,c)):[p];
+ const aa=parts(a),bb=parts(b);return aa.some(p=>bb.some(q=>overlap(p,q)));
 }
 function sharedConvexOverlap(a,b,padding){
  const axes=p=>{const t=N(p.ry)*Math.PI/180;return [[Math.cos(t),-Math.sin(t)],[Math.sin(t),Math.cos(t)]]};
@@ -1689,11 +1757,11 @@ function sharedRenderedBounds(o){
   const indexInRoot=count;union.union(box);count++;if(boxes.length<24)boxes.push(box);
   if(count<=(split?64:24)){
    const vertices=mesh.geometry.attributes?.position?.count||0;
-   let footprint=null,cells=null;
+   let footprint=null,cells=null,volumes=null;
    if(original&&vertices>0&&vertices<=50000&&vertices<=budget){budget-=vertices;footprint=sharedProjectedFootprint(mesh,matrix,box,Three)}
    const triangles=(mesh.geometry.index?.count??vertices)/3;
-   if(original&&triangles>0&&triangles<=12000&&triangles<=triangleBudget){triangleBudget-=triangles;cells=sharedProjectedCells(mesh,matrix,box,Three)}
-   details.set(box,{meshIndex:indexInRoot,footprint,cells,name:mesh.name});
+   if(original&&triangles>0&&triangles<=12000&&triangles<=triangleBudget){triangleBudget-=triangles;const refined=sharedProjectedCells(mesh,matrix,box,Three);cells=refined?.cells;volumes=refined?.volumes}
+   details.set(box,{meshIndex:indexInRoot,footprint,cells,volumes,name:mesh.name});
   }
   if(split){
    const index=mesh.userData.sharedPartIndex,role=mesh.userData.sharedPartRole;
@@ -1707,7 +1775,7 @@ function sharedRenderedBounds(o){
  const result=(split?parts.map(p=>p.box):complex?[union]:boxes).map((box,i)=>{
   const center=box.getCenter(new Three.Vector3()).applyAxisAngle(new Three.Vector3(0,1,0),yaw),size=box.getSize(new Three.Vector3());
   const part=split?parts[i]:null,detail=details.get(box);
-  return {id:o.id,...(detail?{meshIndex:detail.meshIndex,...(detail.footprint?{footprint:detail.footprint}:{}),...(detail.cells?{cells:detail.cells}:{})}:{}),name:part?(o.name||o.id)+' · '+part.name:detail?.name?(o.name||o.id)+' · '+detail.name:o.name,...(part?{hingePart:{index:part.index,role:part.role,panelId:part.role==='A'?o.attachTo:part.role==='B'?o.sharedMount.panelId:null,panels:[o.attachTo,o.sharedMount.panelId],reviewed:root.userData.sharedCollisionReviewed===true,contacts:root.userData.sharedContacts||[]}}:{}),x:center.x,y:center.y,z:center.z,w:Math.max(.001,size.x),h:Math.max(.001,size.y),d:Math.max(.001,size.z),ry:N(o.ry)};
+  return {id:o.id,...(detail?{meshIndex:detail.meshIndex,...(detail.footprint?{footprint:detail.footprint}:{}),...(detail.cells?{cells:detail.cells}:{}),...(detail.volumes?{volumes:detail.volumes}:{})}:{}),name:part?(o.name||o.id)+' · '+part.name:detail?.name?(o.name||o.id)+' · '+detail.name:o.name,...(part?{hingePart:{index:part.index,role:part.role,panelId:part.role==='A'?o.attachTo:part.role==='B'?o.sharedMount.panelId:null,panels:[o.attachTo,o.sharedMount.panelId],reviewed:root.userData.sharedCollisionReviewed===true,contacts:root.userData.sharedContacts||[]}}:{}),x:center.x,y:center.y,z:center.z,w:Math.max(.001,size.x),h:Math.max(.001,size.y),d:Math.max(.001,size.z),ry:N(o.ry)};
  });
  const approximate=o.kind==='accessory'&&(!['original','shared-original'].includes(root.userData.assetStatus)||complex);
  return {boxes:result,approximate,split:!!split};
@@ -1764,50 +1832,50 @@ function sharedMotionEnvelopes(entries,objects,renderedBounds){
   target.push(...bounds.boxes);
  }
  if(entries.some(({panel})=>!moving.get(panel.id)?.some(o=>o.id===panel.id)))return error('Ingombro anta mancante');
- const all=[...moving.values()].flat().concat(blockers),concaveCount=all.filter(b=>b.cells).length;
- const weight=boxes=>boxes.reduce((sum,b)=>sum+(b.cells?.length||1),0);
- const weights=[...moving.values()].map(weight),weightedPairs=weights.reduce((sum,n,i)=>sum+n*(weight(blockers)+weights.slice(i+1).reduce((a,b)=>a+b,0)),0);
- const concaveFallback=concaveCount>0&&weightedPairs>5000;
- if(concaveFallback){
-  const coarse=b=>{if(!b.cells)return b;const {cells,...rest}=b;return rest};
-  for(const [id,boxes] of moving)moving.set(id,boxes.map(coarse));
-  blockers.splice(0,blockers.length,...blockers.map(coarse));
- }
- return {moving,blockers,approximate,matingHingesExcluded:ignored.size,calibratedHinges:calibrated.size,internalUnreviewed,refinedFootprints:all.filter(b=>b.footprint).length,concaveCount:concaveFallback?0:concaveCount,concaveFallback};
+ const all=[...moving.values()].flat().concat(blockers);
+ const weight=boxes=>boxes.reduce((sum,b)=>sum+(b.volumes?.length||b.cells?.length||1),0);
+ const weightedPairs=()=>{const weights=[...moving.values()].map(weight);return weights.reduce((sum,n,i)=>sum+n*(weight(blockers)+weights.slice(i+1).reduce((a,b)=>a+b,0)),0)};
+ const remap=coarse=>{for(const [id,boxes] of moving)moving.set(id,boxes.map(coarse));blockers.splice(0,blockers.length,...blockers.map(coarse))};
+ const volumeFallback=all.some(b=>b.volumes)&&weightedPairs()>5000;
+ if(volumeFallback)remap(b=>{if(!b.volumes)return b;const {volumes,...rest}=b;return rest});
+ const concaveFallback=all.some(b=>b.cells)&&weightedPairs()>5000;
+ if(concaveFallback)remap(b=>{if(!b.cells)return b;const {cells,...rest}=b;return rest});
+ const used=[...moving.values()].flat().concat(blockers);
+ return {moving,blockers,approximate,matingHingesExcluded:ignored.size,calibratedHinges:calibrated.size,internalUnreviewed,refinedFootprints:used.filter(b=>b.footprint).length,concaveCount:used.filter(b=>b.cells&&!b.volumes).length,concaveFallback,volumeCount:used.filter(b=>b.volumes).length,volumeFallback};
 }
 function sharedSwingLimit(panel,plan,objects=model().objects,renderedBounds=null){
  const envelopes=sharedMotionEnvelopes([{panel,plan}],objects,renderedBounds);
  if(!envelopes.moving)return envelopes;
- const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback}=envelopes;
+ const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback,volumeCount,volumeFallback}=envelopes;
  let limit={angle:plan.config.maxAngle*Math.PI/180,initial:false};
  const maxAngle=limit.angle;
  if(moving.get(panel.id).length*blockers.length>2500)return {angle:0,unsupported:true,blocker:'Troppi ingombri: semplifica la scena per la simulazione'};
  for(const part of moving.get(panel.id)){
-  const result=sharedSweep(part,blockers.filter(b=>!sharedContactExcluded(part,b)),plan.pivot,plan.config.direction,maxAngle);
+  const result=sharedSweep(part,blockers.filter(b=>!sharedContactExcluded(part,b)),plan.pivot,plan.config.direction,maxAngle,plan.config.clearanceMm??0);
   if(result.initial||result.angle<limit.angle)limit={...result,moving:part.name||part.id,movingRef:sharedCollisionRef(part)};
   if(limit.initial)break;
  }
- return {...limit,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback};
+ return {...limit,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback,volumeCount,volumeFallback};
 }
 // Every leaf follows the same normalized progress, but has its own measured pivot,
 // direction and angle. For each pair the displacement bounds of BOTH bodies are added.
 function sharedMotionPair(a,b,maxFraction=1){
  const radius=m=>Math.hypot(m.box.x-m.pivot.x,m.box.z-m.pivot.z)+Math.hypot(m.box.w,m.box.d)/2;
- const ra=radius(a),rb=radius(b);
+ const ra=radius(a),rb=radius(b),clearance=Math.max(a.clearanceMm??0,b.clearanceMm??0);
  const pose=(m,t)=>{const angle=m.angle*t,c=Math.cos(angle),s=Math.sin(angle),x=m.box.x-m.pivot.x,z=m.box.z-m.pivot.z;
   return {...m.box,x:m.pivot.x+x*c+z*s,z:m.pivot.z-x*s+z*c,ry:N(m.box.ry)+angle*180/Math.PI}};
- if(Math.abs(a.box.y-b.box.y)>=(a.box.h+b.box.h)/2||Math.hypot(a.pivot.x-b.pivot.x,a.pivot.z-b.pivot.z)>ra+rb)return {fraction:maxFraction};
- if(sharedOverlap(a.box,b.box,0))return {fraction:0,initial:true};
+ if(Math.abs(a.box.y-b.box.y)>=(a.box.h+b.box.h)/2+clearance||Math.hypot(a.pivot.x-b.pivot.x,a.pivot.z-b.pivot.z)>ra+rb+clearance)return {fraction:maxFraction};
+ if(sharedOverlap(a.box,b.box,0,clearance))return {fraction:0,initial:true,clearanceMm:clearance};
  const speed=ra*Math.abs(a.angle)+rb*Math.abs(b.angle);
  const steps=Math.max(1,Math.min(1800,Math.ceil(speed*maxFraction)));
  for(let i=0;i<steps;i++){
   const lo=maxFraction*i/steps,hi=maxFraction*(i+1)/steps,mid=(lo+hi)/2;
-  if(sharedOverlap(pose(a,mid),pose(b,mid),speed*(hi-lo)/2))return {fraction:lo,initial:false};
+  if(sharedOverlap(pose(a,mid),pose(b,mid),speed*(hi-lo)/2,clearance))return {fraction:lo,initial:false,clearanceMm:clearance};
  }
  return {fraction:maxFraction,initial:false};
 }
 function sharedGroupSweep(groups,blockers){
- const moving=groups.map(g=>g.boxes.map(box=>({box,pivot:g.pivot,angle:g.angle})));
+ const moving=groups.map(g=>g.boxes.map(box=>({box,pivot:g.pivot,angle:g.angle,clearanceMm:g.clearanceMm})));
  const fixed=blockers.map(box=>({box,pivot:{x:box.x,z:box.z},angle:0}));
  let limit={fraction:1,initial:false};
  const check=(a,b)=>{
@@ -1824,20 +1892,20 @@ function sharedGroupSweep(groups,blockers){
 function sharedGroupLimit(entries,objects=model().objects,renderedBounds=null){
  const envelopes=sharedMotionEnvelopes(entries,objects,renderedBounds);
  if(!envelopes.moving)return {...envelopes,fraction:0};
- const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback}=envelopes;
- const groups=entries.map(({panel,plan})=>({id:panel.id,pivot:plan.pivot,angle:plan.config.direction*plan.config.maxAngle*Math.PI/180,boxes:moving.get(panel.id)}));
+ const {moving,blockers,approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback,volumeCount,volumeFallback}=envelopes;
+ const groups=entries.map(({panel,plan})=>({id:panel.id,pivot:plan.pivot,angle:plan.config.direction*plan.config.maxAngle*Math.PI/180,clearanceMm:plan.config.clearanceMm??0,boxes:moving.get(panel.id)}));
  const counts=groups.map(g=>g.boxes.length),total=counts.reduce((sum,n)=>sum+n,0);
  const pairs=total*blockers.length+counts.reduce((sum,n,i)=>sum+n*counts.slice(i+1).reduce((s,v)=>s+v,0),0);
  if(pairs>2500)return {fraction:0,unsupported:true,blocker:'Troppi ingombri per la simulazione simultanea: verifica le ante singolarmente'};
- return {...sharedGroupSweep(groups,blockers),approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback};
+ return {...sharedGroupSweep(groups,blockers),approximate,matingHingesExcluded,calibratedHinges,internalUnreviewed,refinedFootprints,concaveCount,concaveFallback,volumeCount,volumeFallback};
 }
 function openSharedSwing(id){
  const panel=glassPanels().find(p=>p.id===id);
  if(!panel)return;
  const existing=sharedSwingConfig(panel)?.sharedMotion;
- openModal(`<div class="vsAssembly"><h3>Simulazione anta con cerniere condivise</h3><p class="small">Asse verticale: offset X dal bordo dell’anta (positivo verso destra locale), Z dal piano medio (positivo verso la faccia anteriore locale). Usa le quote reali di tutte le cerniere.</p><form id="vsSharedSwingForm"><div class="vsFieldGrid"><label>Offset asse X (mm)<input name="axisX" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisX??''}"></label><label>Offset asse Z (mm)<input name="axisZ" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisZ??''}"></label><label>Verso (rotazione Y)<select name="direction" class="field"><option value="1">Positivo</option><option value="-1" ${existing?.direction===-1?'selected':''}>Negativo</option></select></label><label>Angolo massimo (°)<input name="maxAngle" class="field" type="number" step="0.1" min="0.1" max="180" required value="${existing?.maxAngle??''}"></label></div><label><input name="confirmed" type="checkbox" required> Ho verificato l’asse comune e il limite di apertura di tutte le cerniere.</label><p class="small">Controllo indicativo degli ingombri di vetri, pareti, profili, maniglie e accessori 3D, senza sottrarre fori o scassi. I GLB originali con mesh chiuse compatibili utilizzano una proiezione concava conservativa delle superfici; negli altri casi restano le sagome convesse o rettangolari. Non è una verifica 3D esatta delle superfici: l’altezza resta un ingombro intero. Le cerniere con GLB calibrato sono controllate per componente; i contatti con le proprie lastre e le coppie interne dichiarate sono esclusi. Le cerniere schematiche e i contatti interni non revisionati non sono verificati. Con più ante configurate puoi simulare l’apertura simultanea dal 3D: tutte vengono limitate insieme. Non verifica portata o montaggio reale.</p><p id="vsSharedSwingError" role="status" class="danger"></p><button class="btn primary" type="submit">Salva simulazione</button>${existing?'<button type="button" class="btn" id="vsSharedSwingRemove">Disattiva simulazione</button>':''}</form></div>`);
+ openModal(`<div class="vsAssembly"><h3>Simulazione anta con cerniere condivise</h3><p class="small">Asse verticale: offset X dal bordo dell’anta (positivo verso destra locale), Z dal piano medio (positivo verso la faccia anteriore locale). Usa le quote reali di tutte le cerniere.</p><form id="vsSharedSwingForm"><div class="vsFieldGrid"><label>Offset asse X (mm)<input name="axisX" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisX??''}"></label><label>Offset asse Z (mm)<input name="axisZ" class="field" type="number" step="0.1" min="-100" max="100" required value="${existing?.axisZ??''}"></label><label>Verso (rotazione Y)<select name="direction" class="field"><option value="1">Positivo</option><option value="-1" ${existing?.direction===-1?'selected':''}>Negativo</option></select></label><label>Angolo massimo (°)<input name="maxAngle" class="field" type="number" step="0.1" min="0.1" max="180" required value="${existing?.maxAngle??''}"></label><label>Margine di simulazione (mm)<input name="clearanceMm" class="field" type="number" step="0.1" min="0" max="20" required value="${existing?.clearanceMm??0}"></label></div><label><input name="confirmed" type="checkbox" required> Ho verificato l’asse comune e il limite di apertura di tutte le cerniere.</label><p class="small">Controllo indicativo degli ingombri di vetri, pareti, profili, maniglie e accessori 3D, senza sottrarre fori o scassi. I GLB originali con mesh chiuse compatibili utilizzano volumi 3D conservativi o proiezioni concave; negli altri casi restano le sagome convesse o rettangolari. Il margine di simulazione è indicativo, non una tolleranza produttiva; tra ante mobili si applica il maggiore dei due margini. Non è una verifica 3D esatta delle superfici. Le cerniere con GLB calibrato sono controllate per componente; i contatti con le proprie lastre e le coppie interne dichiarate sono esclusi. Le cerniere schematiche e i contatti interni non revisionati non sono verificati. Con più ante configurate puoi simulare l’apertura simultanea dal 3D: tutte vengono limitate insieme. Non verifica portata o montaggio reale.</p><p id="vsSharedSwingError" role="status" class="danger"></p><button class="btn primary" type="submit">Salva simulazione</button>${existing?'<button type="button" class="btn" id="vsSharedSwingRemove">Disattiva simulazione</button>':''}</form></div>`);
  const form=$id('vsSharedSwingForm');
- form.onsubmit=e=>{e.preventDefault();const f=form.elements,r=setSharedSwing(id,{axisX:f.axisX.valueAsNumber,axisZ:f.axisZ.valueAsNumber,direction:Number(f.direction.value),maxAngle:f.maxAngle.valueAsNumber,confirmed:f.confirmed.checked});if(!r.ok){$id('vsSharedSwingError').textContent=r.error;return}closeModal();toast('Simulazione configurata')};
+ form.onsubmit=e=>{e.preventDefault();const f=form.elements,r=setSharedSwing(id,{axisX:f.axisX.valueAsNumber,axisZ:f.axisZ.valueAsNumber,direction:Number(f.direction.value),maxAngle:f.maxAngle.valueAsNumber,clearanceMm:f.clearanceMm.valueAsNumber,confirmed:f.confirmed.checked});if(!r.ok){$id('vsSharedSwingError').textContent=r.error;return}closeModal();toast('Simulazione configurata')};
  if(existing)$id('vsSharedSwingRemove').onclick=()=>{setSharedSwing(id,null);closeModal()};
 }
 function sharedSideSheet(item){
