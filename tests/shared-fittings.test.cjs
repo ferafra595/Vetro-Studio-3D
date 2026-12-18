@@ -313,3 +313,17 @@ test('volume complexity falls back conservatively without changing project or so
  const before=JSON.stringify(f.m),result=api.sharedSwingLimit(f.b,plan,f.m.objects,o=>({boxes:[o]}));
  assert.equal(result.volumeFallback,true);assert.equal(result.volumeCount,0);assert.equal(result.angle,Math.PI/2);assert.equal(JSON.stringify(f.m),before);
 });
+
+test('production limits on shared mount block DXF without changing geometry or preventing editing',()=>{
+ const f=setup(),{api}=f;assert.equal(api.linkSharedFitting('hinge','b',4,true).ok,true);
+ f.b.productionProfile={version:1,reference:'Test sintetico',limits:{edge:30},scope:{thickness:10,material:'clear'}};
+ const original=JSON.stringify(f.m);
+ assert.equal(api.panelDeliveryIssue(f.b),null);
+ assert.match(api.panelDeliveryIssue(f.b,true),/minimo 30 mm/);
+ api.exportDXF('b');assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),original);
+ f.b.productionProfile.limits.edge=24;
+ assert.equal(api.panelDeliveryIssue(f.b,true),null);
+ api.exportDXF('b');assert.match(f.downloaded.data,/CIRCLE/);
+ f.b.productionProfile.scope.thickness=8;
+ assert.match(api.panelDeliveryIssue(f.b,true),/riconferma/);
+});

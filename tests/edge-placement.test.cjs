@@ -46,3 +46,32 @@ test('adjacent right and inclined bottom references allow extension past the phy
  assert.ok(Math.abs(G.edgeDistance(shortRight,[],1,nearCorner,'center','x')-400)<.002);
  assert.equal(G.validate(p,[G.locateFromEdges(p,[],h,{...lock,d1:1400})]).ok,false);
 });
+
+test('production control calculates real capsule clearances and independent limits',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const shape={outline:[[0,0],[200,0],[200,150],[0,150]],voids:[[[100,60],[120,60],[120,80],[100,80]]]};
+ const holes=[{x:30,y:50,r:5},{x:70,y:50,r:5,type:'slot',length:30,angle:0}];
+ const cuts=[shape.voids[0],[[140,60],[160,60],[160,80],[140,80]]];
+ const profile={version:1,reference:'Fixture sintetica',limits:{diameter:10,edge:25,holes:20,void:20,cutEdge:55,cuts:21}};
+ const snapshot=JSON.stringify([shape,holes,cuts,profile]),r=G.productionCheck(shape,holes,cuts,profile);
+ assert.equal(r.minima.diameter.value,10);assert.equal(r.minima.edge.value,25);assert.equal(r.minima.holes.value,20);
+ assert.ok(Math.abs(r.minima.void.value-(Math.hypot(20,10)-5))<1e-8);
+ assert.equal(r.minima.cutEdge.value,60);assert.equal(r.minima.cuts.value,20);
+ assert.deepEqual(r.failedKeys,['void','cuts']);assert.equal(JSON.stringify([shape,holes,cuts,profile]),snapshot);
+ assert.equal(G.productionCheck(shape,holes,cuts).issues.length,0);
+ assert.throws(()=>G.productionProfile({...profile,limits:{edge:-1}}),/Limite/);
+ assert.throws(()=>G.productionProfile({...profile,reference:''}),/riferimento/);
+});
+test('capsules detect crossing concave edges and internal cutouts even with no configured profile',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const outline=[[0,0],[100,0],[100,100],[60,100],[60,40],[40,40],[40,100],[0,100]];
+ const crossing={x:50,y:70,r:3,type:'slot',length:80,angle:0};
+ assert.ok(G.productionCheck({outline,voids:[]},[crossing]).issues.some(i=>i.key==='edge'&&i.conflict));
+ const shape={outline:[[0,0],[100,0],[100,100],[0,100]],voids:[[[50,50],[65,50],[65,65],[50,65]]]};
+ assert.ok(G.productionCheck(shape,[{x:47,y:55,r:4}]).issues.some(i=>i.key==='void'&&i.conflict));
+ assert.ok(G.productionCheck(shape,[{x:52,y:55,r:1}]).issues.some(i=>i.key==='void'&&i.conflict));
+ const tangent=G.productionCheck(shape,[{x:10,y:15,r:5},{x:20,y:15,r:5}]);
+ assert.ok(tangent.issues.some(i=>i.key==='holes'&&i.conflict));
+ const tilted=G.productionCheck({outline:shape.outline,voids:[]},[{x:30,y:30,r:5,type:'slot',length:30,angle:45}],[],null,true);
+ assert.equal(tilted.approximate,true);assert.ok(Math.abs(tilted.minima.edge.value-(25-10/Math.sqrt(2)))<1e-8);
+});

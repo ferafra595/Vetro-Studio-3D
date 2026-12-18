@@ -1183,6 +1183,7 @@ function reconcileStairCad(generated,cfg,current,previous){
   const key=p.stairBinding.key,index=p.stairBinding.index;
   const candidate=next.find(n=>n.stairBinding.key===key&&n.stairBinding.index===index);
   const oldCount=old.filter(n=>n.stairBinding.key===key).length,newCount=next.filter(n=>n.stairBinding.key===key).length;
+  if(p.productionProfile&&(!candidate||changedTopology||oldCount!==newCount))throw Error(p.name+': limiti produzione associati alla lastra; conserva la suddivisione o rivedi i limiti prima di rigenerare.');
   if(edited(p)&&!candidate&&oldCount===newCount)throw Error(p.name+': riferimento lastra non trovato; rigenerazione bloccata.');
   if(edited(p)&&(!candidate||oldCount!==newCount))continue;
   if(!candidate||changedTopology||oldCount!==newCount)continue;
@@ -1226,7 +1227,7 @@ function reconcileStairCad(generated,cfg,current,previous){
    }
    for(const a of pending){const [x,y,z]=panelVector(candidate,a.localX-candidate.w/2,a.localY-candidate.h/2,candidate.d/2);Object.assign(a,{x:mm(candidate.x+x),y:mm(candidate.y+y),z:mm(candidate.z+z),rx:candidate.rx,ry:candidate.ry,rz:candidate.rz});generated.push(a)}
   }
-  candidate.id=oldId;candidate.name=p.name;candidate.glassMaterial=p.glassMaterial;
+  candidate.id=oldId;candidate.name=p.name;candidate.glassMaterial=p.glassMaterial;if(p.productionProfile)candidate.productionProfile=structuredClone(p.productionProfile);
   for(const a of generated)if(a.attachTo===newId)a.attachTo=oldId;
  }
  // Transfer machining as a transaction, by station and distance to the stair datum.
@@ -4477,13 +4478,14 @@ function deliveryRevision(){
 function deliveryFilename(){
  return safeFile(S.current.title)+(deliveryRevision()==='Bozza'?'-bozza':'-r'+S.current.revision);
 }
-function panelDeliveryIssue(panel){
+function panelDeliveryIssue(panel,production=false){
  if(panel.curve)return 'Lastra curva: mancano gli elaborati piani';
  try{
   for(const part of sharedFittings(panel.id)){const next=sharedMountPlan(part,part.sharedMount.panelId,part.sharedMount.gap,part.sharedMount.confirmed);if(!next.ok)return next.error;if(JSON.stringify(next.mount)!==JSON.stringify(part.sharedMount))return 'Collegamento condiviso incoerente: scollega e riconfigura la cerniera';}
   const shape=technicalGlassShape(panel),holes=technicalHoles(panel);
   const result=window.VSGeometry.validate(shape.outline,holes);
   if(!result.ok)return result.error;
+  if(production){const issue=productionIssue(productionReport(panel,shape,holes));if(issue)return issue;}
   for(const part of panelMounts(panel.id)){
    const error=technicalPatternValid(panel,part.technicalSpec,part.localX,part.localY,part.id);
    if(error)return part.name+' · '+error;
@@ -4491,13 +4493,58 @@ function panelDeliveryIssue(panel){
  }catch(e){return e.message;}
  return null;
 }
+function productionReport(panel,shape=technicalGlassShape(panel),holes=technicalHoles(panel)){
+ const scope=panel.productionProfile?.scope;
+ if(panel.productionProfile&&(!scope||scope.thickness!==panel.d||scope.material!==cadMaterial(panel)))throw Error('Materiale o spessore diverso dal profilo produzione: riconferma i limiti');
+ const approximate=panel.cadProfile?.bulges?.some(b=>Math.abs(b)>1e-9)||panelMounts(panel.id).some(p=>p.technicalSpec?.exactPaths?.some(path=>path.bulges?.some(b=>Math.abs(b)>1e-9)));
+ return window.VSGeometry.productionCheck(shape,holes,technicalCutouts(panel),panel.productionProfile,approximate);
+}
+function productionIssue(report){
+ const issue=report.issues[0];if(!issue)return null;
+ return issue.where+' · '+window.VSGeometry.productionFields[issue.key]+': '+(issue.conflict?'contatto o intersezione':issue.value.toFixed(3)+' mm, minimo '+issue.limit+' mm');
+}
 let deliveryReview;
+function productionMarkup(report){
+ if(!report)return '<p class="small">Controllo distanze non disponibile.</p>';
+ const labels=window.VSGeometry.productionFields;
+ const rows=Object.entries(report.minima).map(([key,m])=>{
+  const limit=report.profile?.limits[key],failed=report.failedKeys.includes(key);
+  return `<tr><td>${esc(labels[key])}<br><small>${esc(m.where)}</small></td><td>${m.value.toFixed(3)}</td><td>${limit??'—'}</td><td>${failed?'Non conforme':limit==null?'Non impostato':report.approximate?'Indicativo · entro limite':'Entro limite'}</td></tr>`;
+ }).join('');
+ const missing=report.unconfigured.length;
+ return `<p class="small">${report.profile?'Riferimento: '+esc(report.profile.reference):'Nessun profilo produzione impostato: solo controllo geometrico.'}${report.approximate?' · Contorni curvi approssimati: verifica manuale obbligatoria.':''}</p>
+ ${rows?`<div style="overflow:auto"><table style="width:100%;font-size:12px"><thead><tr><th>Controllo</th><th>Min. mm</th><th>Limite mm</th><th>Esito</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="small">Nessuna lavorazione da misurare.</p>'}
+ ${missing&&report.profile?'<p class="small">Alcuni controlli non hanno un limite configurato.</p>':''}
+ ${report.issues.length?`<p class="danger">${report.issueCount} conflitti o limiti non rispettati. Correggi le lavorazioni prima di esportare.</p><ul>${report.issues.slice(0,8).map(i=>`<li>${esc(i.where)} · ${esc(labels[i.key])}: ${i.conflict?'contatto/intersezione':i.value.toFixed(3)+' / '+i.limit+' mm'}</li>`).join('')}</ul>`:''}`;
+}
+function editProductionProfile(index){
+ const review=deliveryReview,item=review?.panels.find(p=>p.index===index);if(!item||review.signature!==projectSignature())return;
+ const panel=item.panel,profile=item.metric?.profile||panel.productionProfile,fields=window.VSGeometry.productionFields;
+ openModal(`<div class="vsProduction"><h3>Limiti produzione · ${esc(panel.name)}</h3><p class="small">Inserisci esclusivamente i limiti concordati con la vetreria per questo materiale e spessore (${N(panel.d)} mm). Lascia vuoti quelli non definiti. Lo scasso aperto è parte del contorno; la distanza tra scassi usa i poligoni originali anche se sporgono dalla lastra (controllo conservativo).</p><form id="vsProductionForm"><label>Riferimento tecnico<input class="field" name="reference" maxlength="240" required value="${esc(profile?.reference||'')}"></label><div class="vsFieldGrid">${Object.entries(fields).map(([k,label])=>`<label>${esc(label)} (mm)<input type="number" step="0.001" min="0" max="10000" name="${k}" class="field" value="${Number.isFinite(profile?.limits?.[k])?profile.limits[k]:''}"></label>`).join('')}</div><label><input type="checkbox" name="all"> Applica anche alle lastre di pari materiale e spessore nel controllo aperto</label><p class="danger" id="vsProductionError" role="status"></p><div class="actions"><button type="submit" class="btn primary">Salva limiti</button><button type="button" class="btn" id="vsProductionClear">Rimuovi limiti da questa lastra</button><button type="button" class="btn" onclick="VS.backToReview()">Annulla</button></div></form></div>`);
+ const form=$id('vsProductionForm');if(!form)return;
+ const apply=(value,all=false)=>{
+  if(review.signature!==projectSignature())return toast('Commessa modificata: riapri il controllo');
+  remember();
+  for(const p of review.panels.map(p=>p.panel).filter(p=>p===panel||all&&p.kind===panel.kind&&p.d===panel.d&&cadMaterial(p)===cadMaterial(panel))){
+   if(value)p.productionProfile={...structuredClone(value),scope:{thickness:p.d,material:cadMaterial(p)}};else delete p.productionProfile;
+  }
+  refresh(false);reviewDelivery(review.format,review.panelId);
+ };
+ form.onsubmit=e=>{e.preventDefault();try{const f=form.elements,limits=Object.fromEntries(Object.keys(fields).map(k=>[k,f[k].value===''?null:f[k].valueAsNumber]));apply(window.VSGeometry.productionProfile({version:1,reference:f.reference.value,limits}),f.all.checked)}catch(err){$id('vsProductionError').textContent=err.message}};
+ $id('vsProductionClear').onclick=()=>apply(null);
+}
+function downloadProductionReport(){
+ const review=deliveryReview;if(!review||review.signature!==projectSignature())return toast('Riapri il controllo della commessa');
+ const sections=review.panels.map(({panel,metric,issue,index})=>`<section><h2>Lastra ${index+1} · ${esc(panel.name)}</h2><p>${N(panel.w)} × ${N(panel.h)} × ${N(panel.d)} mm</p>${issue?'<p class="danger">'+esc(issue)+'</p>':''}${productionMarkup(metric)}</section>`).join('');
+ const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(deliveryRevision())} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi sono approssimati e gli scassi sporgenti sono controllati conservativamente.</p>${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
+ download('controllo-lavorazioni-'+deliveryFilename()+'.html',html,'text/html;charset=utf-8');
+}
 function reviewMarkup(review){
  const {panels,format,panelId,library,error}=review;
  const blocked=panels.some(p=>p.issue);
  const label={pdf:'Apri preventivo',workshop:'Scarica scheda',dxf:'Scarica DXF',dwg:'Scarica DWG'}[format];
  const revision=deliveryRevision();
- const cards=panels.map(({panel,index,parts,issue})=>`<section class="panel">
+ const cards=panels.map(({panel,index,parts,issue,metric})=>`<section class="panel">
  <strong>Lastra ${index+1} · ${esc(panel.name)}</strong>
  <p>${panel.w} × ${panel.h} × ${panel.d} mm · ${technicalHoles(panel).length} forature/asole · ${parts.reduce((n,p)=>n+(p.technicalSpec.cutouts?.length||0),0)} scassi</p>
  ${issue?`<p class="danger">${esc(issue)}</p>`:''}
@@ -4510,12 +4557,15 @@ function reviewMarkup(review){
    <button class="btn" onclick="VS.reviewInspect(${index},${key})">Apri in 2D</button>
    ${library&&!row?'<span class="small">Scheda non disponibile</span>':row?.status==='draft'?'<span class="small">Scheda in bozza</span>':compare?`<button class="btn" onclick="VS.compareFitting(${key})">${newer?'Confronta revisione':'Confronta scheda'}</button>`:''}</li>`;
  }).join('')}</ul>`:''}
+ <details ${metric?.issues.length?'open':''}><summary>Distanze e limiti di produzione</summary>${productionMarkup(metric)}</details>
+ <button class="btn" onclick="VS.editProductionProfile(${index})" ${panel.curve?'disabled':''}>Configura limiti</button>
  <button class="btn" onclick="VS.reviewInspect(${index})" ${panel.curve?'disabled':''}>Controlla lastra in 2D</button>
  </section>`).join('');
  return `<div class="vsDelivery"><h3>Controllo commessa</h3><p>${esc(revision)}${revision==='Bozza'?' · Salva la commessa per assegnare la revisione.':''}</p>
  ${error?`<p class="small">${esc(error)}</p>`:!library&&review.parts.length?'<p class="small">Verifica Libreria tecnica in corso…</p>':''}
  ${cards}
  <div class="actions">
+ <button class="btn" onclick="VS.downloadProductionReport()">Scarica rapporto controlli</button>
  ${revision==='Bozza'?'<button class="btn" onclick="VS.saveDelivery()">Salva revisione</button>':''}
  ${label?`<button class="btn primary" onclick="VS.finishDelivery()" ${blocked&&format!=='pdf'?'disabled':''}>${label}</button>`:`<button class="btn primary" onclick="VS.reviewDelivery('workshop')">Scheda lavorazioni</button><button class="btn" onclick="VS.reviewDelivery('dxf')">DXF commessa</button><button class="btn" onclick="VS.reviewDelivery('dwg')">DWG commessa</button>`}
  </div></div>`;
@@ -4526,7 +4576,8 @@ async function reviewDelivery(format=null,panelId){
  if(!panels.length&&format!=='pdf')return toast('Nessuna lastra da controllare');
  for(const item of panels){
   item.parts=panelMounts(item.panel.id);
-  item.issue=panelDeliveryIssue(item.panel);
+  item.issue=panelDeliveryIssue(item.panel,true);
+  try{if(!item.panel.curve)item.metric=productionReport(item.panel)}catch(err){item.issue??=err.message}
  }
  const review={format,panelId,panels,parts:panels.flatMap(o=>o.parts.map(p=>p.id)),signature:projectSignature()};
  deliveryReview=review;
@@ -4614,11 +4665,11 @@ function finishDelivery(){
  const review=deliveryReview;
  if(!review)return;
  if(review.signature!==projectSignature())return reviewDelivery(review.format,review.panelId);
- if(review.format!=='pdf'&&review.panels.some(p=>panelDeliveryIssue(p.panel)))return reviewDelivery(review.format,review.panelId);
+ if(review.format!=='pdf'&&review.panels.some(p=>panelDeliveryIssue(p.panel,true)))return reviewDelivery(review.format,review.panelId);
  closeModal();
  if(review.format==='dxf')exportDXF(review.panelId);
  if(review.format==='dwg')exportDXF(review.panelId,'dwg');
- if(review.format==='workshop')exportWorkshopSheet();
+ if(review.format==='workshop')exportWorkshopSheet(review.panelId);
  if(review.format==='pdf')exportQuote();
 }
 function downloadDxf(id=selectedPanel()?.id){return reviewDelivery('dxf',id);}
@@ -4826,7 +4877,7 @@ window.VSCADBridge={
 };
 // Capture the visible saved project only; never change geometry or camera.
 function commercialPreview(){try{if(!V?.studio||!V.renderer||!V.scene||!V.camera)return null;V.renderer.render(V.scene,V.camera);const source=V.renderer.domElement,canvas=document.createElement('canvas'),scale=Math.min(1,1000/Math.max(source.width,source.height));canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.72);return data.length<=300000?data:null}catch{return null}}
-window.VS={dismissSharedCollision,frameSharedCollision,openSharedSwing,toggleSharedGroup,duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={dismissSharedCollision,frameSharedCollision,openSharedSwing,toggleSharedGroup,duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,editProductionProfile,downloadProductionReport,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId,format='dxf',approved=null){
@@ -4847,7 +4898,7 @@ exportDXF=function(panelId,format='dxf',approved=null){
  };
  for(const [i,o] of panels.entries()){
   if(panelId!==undefined&&o.id!==panelId)continue;
-  const issue=panelDeliveryIssue(o);if(issue)return toast('Esportazione bloccata · '+o.name+': '+issue);
+  const issue=panelDeliveryIssue(o,true);if(issue)return toast('Esportazione bloccata · '+o.name+': '+issue);
   let derived;
   try{derived=technicalGlassShape(o)}catch(error){return toast('Esportazione DXF bloccata per '+o.name+': '+error.message)}
   const layer='LASTRA_'+(i+1),pts=derived.outline;
@@ -4867,7 +4918,7 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
  const sections=[];
  for(const [i,panel] of panels.entries()){
   if(panelId!==undefined&&panel.id!==panelId)continue;
-  const issue=panelDeliveryIssue(panel);if(issue)return toast('Scheda bloccata · '+panel.name+': '+issue);
+  const issue=panelDeliveryIssue(panel,true);if(issue)return toast('Scheda bloccata · '+panel.name+': '+issue);
   let shape;
   try{shape=technicalGlassShape(panel)}catch(error){return toast('Scheda bloccata per '+panel.name+': '+error.message)}
   const holes=technicalHoles(panel);
@@ -4886,7 +4937,7 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
     <polygon points="${points(shape.outline)}" fill="#e5f3f7" stroke="#333" vector-effect="non-scaling-stroke"/>${innerCuts}${drillMarks}
    </svg>
    ${holes.length?`<table><thead><tr><th>N.</th><th>X (mm)</th><th>Y (mm)</th><th>Ø (mm)</th><th>Tipo</th></tr></thead><tbody>${holeRows}</tbody></table>`:'<p>Nessuna foratura.</p>'}
-   ${fittings?`<h3>Ferramenta tecnica</h3><ul>${fittings}</ul>`:''}</section>`);
+   ${fittings?`<h3>Ferramenta tecnica</h3><ul>${fittings}</ul>`:''}<h3>Controllo distanze</h3>${productionMarkup(productionReport(panel,shape,holes))}</section>`);
  }
  const title=esc(approved?.title||S.current.title);
  const page=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Scheda lavorazioni · ${title}</title>
@@ -4897,7 +4948,7 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
 }
 exportCSV=function(){const p=pricingModel(),rows=[['Voce','Valore'],['Superficie vetro m²',p.area.toFixed(2)],['Materiali €',p.material.toFixed(2)],['Accessori €',p.accessories.toFixed(2)],['Imponibile €',p.net.toFixed(2)],['IVA €',p.tax.toFixed(2)],['Totale €',p.total.toFixed(2)]];download('distinta-'+safeFile(S.current.title)+'.csv','\uFEFF'+rows.map(r=>r.map(v=>String(v)).join(';')).join('\r\n'),'text/csv')};
 const style=document.createElement('style');style.textContent=`
-.modal:has(.vsDelivery),.modal:has(#vsSharedForm),.modal:has(#vsSharedSwingForm){z-index:100001}.vsDelivery section{margin:.6rem 0}.vsDelivery li{margin:.4rem 0}#vsSaveState{display:block;margin-top:3px;font-size:11px;color:#536f79}.vsMode{display:flex;align-items:center;gap:5px;font-size:12px;padding-left:6px}.vsMode select{width:auto;padding:6px;margin:0;font:inherit}.vsFieldGrid[hidden]{display:none}.vsTreeGroup{display:grid;gap:4px}.vsTreeChildren{display:grid;gap:4px;margin-left:14px}.vsTreeRow[aria-pressed=true]{font-weight:700}.vsAssignSlot{border:1px solid #dce6ea;border-radius:8px;padding:10px;margin:8px 0}.vsAssignSlot small{display:block;color:#526b76;margin:4px 0}.vsAssemblyAxes{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.vsAssemblyAxes span{background:#edf5f6;border-radius:6px;padding:6px 9px;font-size:12px;color:#176c73}.vsAssembly h4{margin:12px 0 6px}.vsAssembly .vsFieldGrid{grid-template-columns:repeat(3,minmax(0,1fr))}.vsAssembly #vsAssemblyError{color:#b42318}.cadOverviewMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.cadOverviewMetrics>div{border:1px solid #dce6ea;border-radius:10px;padding:12px;background:#f7fafb}.cadOverviewMetrics small,.cadOverviewMetrics strong{display:block}.cadOverviewMetrics strong{font-size:21px;color:#176c73;margin-top:5px}.cadOverviewBar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.cadOverviewBar input,.cadOverviewBar select{width:auto;min-width:160px;padding:9px;border:1px solid #cddde2;border-radius:8px}.cadOverviewGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.cadOverviewCard{border:1px solid #dce6ea;border-radius:12px;padding:12px;min-width:0;background:#fff}.cadOverviewCard[hidden]{display:none!important}.cadOverviewCard.selected{border-color:#176c73}.cadOverviewTitle,.cadOverviewDetails{display:grid;gap:4px}.cadOverviewTitle small,.cadOverviewDetails span{font-size:12px;color:#526b76}.cadOverviewPreview{display:block;width:100%;height:230px;border:0;border-radius:8px;background:#f0f6f8;margin:10px 0;cursor:pointer}.cadOverviewPreview svg{width:100%;height:100%}.cadOverviewCard .actions{gap:5px;flex-wrap:wrap;margin-top:10px}.cadOverviewCard .btn{font-size:12px;padding:7px}.cadOverviewError{color:#b42318!important}.cadOverviewList{grid-template-columns:1fr}.cadOverviewList .cadOverviewCard{display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:center}.cadOverviewList .cadOverviewPreview{grid-row:1/4;height:145px;margin:0}.cadOverviewPlan{margin-top:18px;border:1px solid #dce6ea;padding:12px;border-radius:8px}.cadOverviewPlan summary{cursor:pointer;font-weight:650}@media(max-width:650px){.cadOverviewMetrics{grid-template-columns:repeat(2,1fr)}.cadOverviewList .cadOverviewCard{grid-template-columns:100px 1fr}.cadOverviewGrid{grid-template-columns:1fr}}.cadPanelCard{display:flex;align-items:center;gap:12px;text-align:left}.cadPanelCard svg{flex:none}body.vsActive{overflow:hidden}body.vsActive .sidebar,body.vsActive .top{display:none!important}body.vsActive .main{width:100%;height:100vh;overflow:hidden}body.vsActive #page{padding:0;max-width:none;margin:0;height:100vh;overflow:hidden}
+.modal:has(.vsDelivery),.modal:has(.vsProduction),.modal:has(#vsSharedForm),.modal:has(#vsSharedSwingForm){z-index:100001}.vsDelivery section{margin:.6rem 0}.vsDelivery li{margin:.4rem 0}#vsSaveState{display:block;margin-top:3px;font-size:11px;color:#536f79}.vsMode{display:flex;align-items:center;gap:5px;font-size:12px;padding-left:6px}.vsMode select{width:auto;padding:6px;margin:0;font:inherit}.vsFieldGrid[hidden]{display:none}.vsTreeGroup{display:grid;gap:4px}.vsTreeChildren{display:grid;gap:4px;margin-left:14px}.vsTreeRow[aria-pressed=true]{font-weight:700}.vsAssignSlot{border:1px solid #dce6ea;border-radius:8px;padding:10px;margin:8px 0}.vsAssignSlot small{display:block;color:#526b76;margin:4px 0}.vsAssemblyAxes{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.vsAssemblyAxes span{background:#edf5f6;border-radius:6px;padding:6px 9px;font-size:12px;color:#176c73}.vsAssembly h4{margin:12px 0 6px}.vsAssembly .vsFieldGrid{grid-template-columns:repeat(3,minmax(0,1fr))}.vsAssembly #vsAssemblyError{color:#b42318}.cadOverviewMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.cadOverviewMetrics>div{border:1px solid #dce6ea;border-radius:10px;padding:12px;background:#f7fafb}.cadOverviewMetrics small,.cadOverviewMetrics strong{display:block}.cadOverviewMetrics strong{font-size:21px;color:#176c73;margin-top:5px}.cadOverviewBar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.cadOverviewBar input,.cadOverviewBar select{width:auto;min-width:160px;padding:9px;border:1px solid #cddde2;border-radius:8px}.cadOverviewGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.cadOverviewCard{border:1px solid #dce6ea;border-radius:12px;padding:12px;min-width:0;background:#fff}.cadOverviewCard[hidden]{display:none!important}.cadOverviewCard.selected{border-color:#176c73}.cadOverviewTitle,.cadOverviewDetails{display:grid;gap:4px}.cadOverviewTitle small,.cadOverviewDetails span{font-size:12px;color:#526b76}.cadOverviewPreview{display:block;width:100%;height:230px;border:0;border-radius:8px;background:#f0f6f8;margin:10px 0;cursor:pointer}.cadOverviewPreview svg{width:100%;height:100%}.cadOverviewCard .actions{gap:5px;flex-wrap:wrap;margin-top:10px}.cadOverviewCard .btn{font-size:12px;padding:7px}.cadOverviewError{color:#b42318!important}.cadOverviewList{grid-template-columns:1fr}.cadOverviewList .cadOverviewCard{display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:center}.cadOverviewList .cadOverviewPreview{grid-row:1/4;height:145px;margin:0}.cadOverviewPlan{margin-top:18px;border:1px solid #dce6ea;padding:12px;border-radius:8px}.cadOverviewPlan summary{cursor:pointer;font-weight:650}@media(max-width:650px){.cadOverviewMetrics{grid-template-columns:repeat(2,1fr)}.cadOverviewList .cadOverviewCard{grid-template-columns:100px 1fr}.cadOverviewGrid{grid-template-columns:1fr}}.cadPanelCard{display:flex;align-items:center;gap:12px;text-align:left}.cadPanelCard svg{flex:none}body.vsActive{overflow:hidden}body.vsActive .sidebar,body.vsActive .top{display:none!important}body.vsActive .main{width:100%;height:100vh;overflow:hidden}body.vsActive #page{padding:0;max-width:none;margin:0;height:100vh;overflow:hidden}
 .vsWorkspace{display:flex;flex-direction:column;height:100vh;background:#edf1f2}.vsHeader{height:66px;background:white;border-bottom:1px solid #dce7e8;display:flex;align-items:center;justify-content:space-between;padding:8px 18px;gap:12px}.vsLogo{font-weight:900;font-size:19px;white-space:nowrap}.vsLogo span{color:#22a994}.vsLogo small{font-size:12px;color:#8b9da6;margin-left:12px;font-weight:500}.vsHeadActions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.vsHeadActions .btn{font-size:12px;padding:9px 11px}.vsExport{width:105px;font-size:12px;padding:9px}.vsContent{flex:1;display:flex;min-height:0}.vsRail{width:76px;background:#103240;display:flex;flex-direction:column;gap:9px;padding:14px 6px;flex-shrink:0}.vsRail button{border:0;color:#daebed;background:transparent;padding:10px 2px;border-radius:10px;font-size:11px;cursor:pointer}.vsRail button b{display:block;font-size:22px;margin-bottom:6px}.vsRail button.active,.vsRail button:hover{background:#205b65}.vsLeft{width:288px;background:#fff;border-right:1px solid #dce6e8;padding:20px;overflow:auto;flex-shrink:0;transition:width .2s,padding .2s}.vsLeft h3{margin:0 0 12px}.vsCollapse{float:right;border:0;background:#e9f3f3;border-radius:7px;padding:6px 10px;cursor:pointer}.vsModels{display:grid;gap:7px;margin:12px 0}.vsModel{display:flex;justify-content:space-between;gap:10px;text-align:left;background:#f8fafb;border:1px solid #d9e4e7;padding:12px;border-radius:10px;cursor:pointer;color:#1b3a46}.vsModel:hover{border-color:#1a9c92;background:#ecfaf7}.vsModel strong{color:#15827b}.vsModel span{flex:1}.vsTree{display:grid;gap:5px}.vsTreeRow{background:white;text-align:left;border:1px solid #e0e8ea;padding:9px;border-radius:8px;cursor:pointer}.vsTreeRow small{float:right;color:#91a2a8}.vsTreeRow.active{background:#def5ef;border-color:#3aab9d}.vsViewport{position:relative;flex:1;min-width:0;overflow:hidden;background:#61737b}.vsViewport canvas{display:block;width:100%;height:100%;touch-action:none}.vsCam,.vsViewTools,.vsBottom{position:absolute;display:flex;gap:5px;padding:5px;background:#ffffffed;border-radius:10px;box-shadow:0 3px 12px #3343}.vsCam{top:14px;left:14px}.vsViewTools{top:14px;right:14px}.vsBottom{bottom:16px;right:16px}.vsCam button,.vsViewTools button,.vsBottom button{border:0;background:white;color:#203b48;padding:10px 12px;border-radius:7px;cursor:pointer;font-weight:650;font-size:12px}.vsCam button:hover,.vsViewTools button:hover,.vsBottom button:hover{background:#def5ef}.vsHelp{position:absolute;bottom:16px;left:12px;background:#14343bd9;color:white;padding:8px 12px;border-radius:8px;font-size:11px;pointer-events:none}.vsRight{width:300px;background:white;border-left:1px solid #dde7e9;padding:20px;overflow:auto;flex-shrink:0;transition:width .2s,padding .2s}.vsRightHead{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e0e8ea;padding-bottom:12px;margin-bottom:15px}.vsFieldGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}.vsFieldGrid label{font-size:11px;font-weight:650;color:#70858e}.vsFieldGrid input{margin-top:4px;font-size:13px;padding:7px}.vsRight details{padding:15px 0;border-top:1px solid #e3ebed;margin-top:15px}.vsRight summary{font-weight:700;cursor:pointer}.vsMetric{display:flex;justify-content:space-between;gap:8px;margin:11px 0;font-size:12px}.vsMetric strong{color:#16756c}.vsLeftClosed .vsLeft,.vsRightClosed .vsRight{width:0;padding:0;border:0;overflow:hidden}.vsWorkspace .btn{white-space:nowrap}@media(max-width:1050px){.vsLeft{width:230px}.vsRight{width:255px}.vsHeader{height:auto;min-height:65px}.vsHeadActions{justify-content:flex-end}}@media(max-width:760px){.vsRail{width:52px}.vsRail button{font-size:9px}.vsLogo small{display:none}.vsLeft,.vsRight{position:absolute;z-index:5;top:66px;bottom:0;box-shadow:0 8px 24px #1234}.vsLeft{left:52px}.vsRight{right:0}.vsHeadActions .btn{font-size:10px}.vsHelp{display:none}}`;
 style.textContent+=`
 .vsCadHead h3{margin:0 0 6px}.vsCadTools,.vsCadActions{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:12px 0}.vsCadTools label{font-size:12px}.vsCadTools select{width:auto;min-width:105px;padding:7px}.vsCadDrawing{height:min(53vh,460px);background:#eaf0f3;border:1px solid #cddce2;border-radius:12px;overflow:hidden}.vsCadDrawing svg{width:100%;height:100%;touch-action:none}.vsCadStatus{margin:8px 0;padding:9px 12px;border-radius:7px;font-size:12px}.vsCadOk{background:#e9f6f1;color:#146c57}.vsCadError{background:#fff0ed;color:#a13b26}.vsCadTabs{display:grid;grid-template-columns:1fr 1fr;gap:16px}.vsCadTabs h4{margin:5px 0}.vsCadField{display:flex;gap:6px;align-items:center;margin:5px 0}.vsCadField b{width:28px;font-size:11px}.vsCadField label{font-size:10px;color:#667f8a;flex:1}.vsCadField input{width:100%;padding:6px;font-size:12px;border:1px solid #c9dbe1;border-radius:6px}.vsCadField button{background:#fff;border:1px solid #dde6e8;border-radius:6px;cursor:pointer}.modal>div:has(.vsCadDrawing){width:min(1020px,98vw);max-height:94vh}@media(max-width:700px){.vsCadTabs{grid-template-columns:1fr}.vsCadDrawing{height:330px}}
@@ -4913,7 +4964,7 @@ window.VS.productionExport=function(payload,panelId,format,printWindow=null){
  S.current={id:p.id,title:p.title,revision:p.revision,model:structuredClone(p.model)};
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind)&&(panelId===undefined||o.id===panelId));
  if(!panels.length)throw Error('Lastra non disponibile');
- for(const panel of panels){const issue=panelDeliveryIssue(panel);if(issue)throw Error(panel.name+': '+issue)}
+ for(const panel of panels){const issue=panelDeliveryIssue(panel,true);if(issue)throw Error(panel.name+': '+issue)}
  const approved={revision:p.revision,title:p.title,jobTitle:payload.job.title};
  if(format==='pdf')return exportWorkshopSheet(panelId,approved,printWindow);
  return exportDXF(panelId,format,approved);
