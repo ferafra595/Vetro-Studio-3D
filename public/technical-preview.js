@@ -132,7 +132,7 @@ async function open(id,host,category){
    for(const fields of Object.values(vectorFields))for(const field of fields)field.addEventListener('input',markerUpdate);
    const legend=document.createElement('p');legend.className='small';legend.textContent='Riferimenti visivi: A turchese, B arancio, asse viola.';section.append(legend);
    const selectedPart=new T.BoxHelper(root,0xf6a21a);selectedPart.visible=false;scene.add(selectedPart);
-   let previousValid=false;try{previousValid=!!window.VSSharedHinge.match(root,priorShared)}catch{}
+   let previousValid=false,previousCalibration=null;try{previousCalibration=window.VSSharedHinge.match(root,priorShared).c;previousValid=true}catch{}
    for(const [i,row] of partRows.entries()){
     const select=document.createElement('select');select.className='field';select.setAttribute('aria-label','Ruolo cerniera componente '+(i+1));
     for(const [value,name] of [['','Assegna componente…'],['A','Lato A'],['B','Lato B'],['pin','Perno / parte fissa']])select.add(new Option(name,value));
@@ -140,10 +140,42 @@ async function open(id,host,category){
     select.onfocus=()=>{selectedPart.setFromObject(meshes[i]);selectedPart.visible=true};
     select.onblur=()=>{selectedPart.visible=false};
    }
-   const showRoles=()=>{roleFields.forEach(f=>f.style.display=enabled.checked?'':'none');if(!enabled.checked){pickSharedPoint=null;canvas.style.cursor='';pickStatus.textContent=''}markerUpdate()};enabled.onchange=showRoles;showRoles();
+   const contactsBox=document.createElement('div');
+   contactsBox.innerHTML='<strong>Contatti interni della ferramenta</strong><p class="small">Dichiara solo le coppie che possono toccarsi durante tutta la corsa (es. perno e boccola). Le coppie dichiarate saranno escluse dal controllo. Gli altri componenti sono confrontati per ingombro, non per superficie esatta.</p><div data-contact-selects style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px"></div><button type="button" class="btn" data-contact-add>Aggiungi contatto previsto</button><div data-contact-list></div><label><input type="checkbox" data-contact-review> Ho verificato la lista dei contatti previsti, anche se vuota.</label><p class="small" role="status" data-contact-status></p>';
+   section.append(contactsBox);
+   const review=contactsBox.querySelector('[data-contact-review]'),contactStatus=contactsBox.querySelector('[data-contact-status]');
+   let contacts=previousCalibration?.collisionReviewed?previousCalibration.contacts.map(pair=>[...pair]):[];
+   review.checked=previousCalibration?.collisionReviewed===true;
+   const partLabel=i=>(i+1)+' · '+(meshes[i].name||'Componente')+' ('+(roleFields[i].value||'non assegnato')+')';
+   const contactSelects=[0,1].map(()=>{
+    const select=document.createElement('select');select.className='field';
+    contactsBox.querySelector('[data-contact-selects]').append(select);return select;
+   });
+   const resetReview=()=>{review.checked=false;contactStatus.textContent='Configurazione modificata: riconferma i contatti previsti.'};
+   const drawContacts=()=>{
+    for(const select of contactSelects){const current=select.value;select.replaceChildren(new Option('Seleziona componente…',''));meshes.forEach((_,i)=>select.add(new Option(partLabel(i),String(i))));select.value=current||''}
+    const list=contactsBox.querySelector('[data-contact-list]');list.replaceChildren();
+    contacts.forEach(([a,b],index)=>{
+     const row=document.createElement('div');row.className='small';row.textContent=partLabel(a)+' / '+partLabel(b)+' ';
+     const remove=document.createElement('button');remove.type='button';remove.className='btn';remove.textContent='Rimuovi';remove.onclick=()=>{contacts.splice(index,1);resetReview();drawContacts()};row.append(remove);list.append(row);
+    });
+   };
+   contactsBox.querySelector('[data-contact-add]').onclick=()=>{
+    if(contactSelects.some(f=>f.value==='')){contactStatus.textContent='Seleziona due componenti.';return}
+    const pair=contactSelects.map(f=>Number(f.value)).sort((a,b)=>a-b),[a,b]=pair;
+    if(a===b||!roleFields[a].value||!roleFields[b].value||roleFields[a].value===roleFields[b].value){contactStatus.textContent='Seleziona due componenti di ruoli diversi.';return}
+    if(contacts.some(p=>p[0]===a&&p[1]===b)){contactStatus.textContent='Contatto già presente.';return}
+    contacts.push(pair);resetReview();drawContacts();
+   };
+   roleFields.forEach(f=>f.addEventListener('change',()=>{contacts=[];resetReview();drawContacts()}));
+   for(const fields of Object.values(vectorFields))for(const field of fields)field.addEventListener('input',resetReview);
+   for(const field of Object.values(scalarFields))field.addEventListener('input',resetReview);
+   review.onchange=()=>{contactStatus.textContent=review.checked?'Contatti dichiarati per la configurazione corrente.':'Contatti interni non verificati.'};
+   drawContacts();
+   const showRoles=()=>{contactsBox.hidden=!enabled.checked;roleFields.forEach(f=>f.style.display=enabled.checked?'':'none');if(!enabled.checked){pickSharedPoint=null;canvas.style.cursor='';pickStatus.textContent=''}markerUpdate()};enabled.onchange=showRoles;showRoles();
    readShared=()=>{
     if(!enabled.checked)return null;
-    const data={version:1,parts:meshes.map((mesh,i)=>({...window.VSSharedHinge.identity(mesh),role:roleFields[i].value}))};
+    const data={version:1,collisionReviewed:review.checked,contacts:review.checked?contacts:[],parts:meshes.map((mesh,i)=>({...window.VSSharedHinge.identity(mesh),role:roleFields[i].value}))};
     for(const [key,fields] of Object.entries(vectorFields))data[key]=fields.map(f=>f.valueAsNumber);
     for(const [key,field] of Object.entries(scalarFields))data[key]=field.tagName==='SELECT'?field.value:field.valueAsNumber;
     return window.VSSharedHinge.match(root,data).c;

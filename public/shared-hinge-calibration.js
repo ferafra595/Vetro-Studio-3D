@@ -12,7 +12,16 @@ function validate(c){
  if(![c.thicknessA,c.thicknessB].every(n=>Number.isFinite(n)&&n>=1&&n<=100))throw Error('Spessori A/B non validi');
  if(Math.hypot(...c.axisStart.map((n,i)=>(n-c.axisEnd[i])*c.scale))<1)throw Error('Indica due punti distinti dell’asse (almeno 1 mm)');
  if(!Array.isArray(c.parts)||c.parts.length<2||c.parts.length>500||c.parts.some(p=>typeof p?.name!=='string'||p.name.length>512||!Number.isInteger(p.vertices)||p.vertices<=0||!roles.has(p.role))||!['A','B'].every(role=>c.parts.some(p=>p.role===role)))throw Error('Assegna ogni mesh al lato A, B o perno fisso; entrambi i lati sono obbligatori');
- return {version:1,a:[...c.a],b:[...c.b],axisStart:[...c.axisStart],axisEnd:[...c.axisEnd],rotation:[...c.rotation],scale:c.scale,edgeA:c.edgeA,edgeB:c.edgeB,yaw:c.yaw,thicknessA:c.thicknessA,thicknessB:c.thicknessB,parts:c.parts.map(p=>({name:p.name,vertices:p.vertices,role:p.role}))};
+ const reviewed=c.collisionReviewed===true,contacts=[];
+ if(c.collisionReviewed!==undefined&&typeof c.collisionReviewed!=='boolean'||c.contacts!==undefined&&!Array.isArray(c.contacts))throw Error('Profilo contatti non valido');
+ if(c.contacts?.length>2500)throw Error('Troppi contatti dichiarati');
+ for(const pair of c.contacts||[]){
+  if(!Array.isArray(pair)||pair.length!==2||!pair.every(i=>Number.isInteger(i)&&i>=0&&i<c.parts.length)||pair[0]===pair[1]||c.parts[pair[0]].role===c.parts[pair[1]].role)throw Error('Contatto: scegli due componenti di ruoli diversi');
+  const sorted=[...pair].sort((a,b)=>a-b);
+  if(contacts.some(p=>p[0]===sorted[0]&&p[1]===sorted[1]))throw Error('Contatto duplicato');
+  contacts.push(sorted);
+ }
+ return {collisionReviewed:reviewed,contacts:reviewed?contacts:[],version:1,a:[...c.a],b:[...c.b],axisStart:[...c.axisStart],axisEnd:[...c.axisEnd],rotation:[...c.rotation],scale:c.scale,edgeA:c.edgeA,edgeB:c.edgeB,yaw:c.yaw,thicknessA:c.thicknessA,thicknessB:c.thicknessB,parts:c.parts.map(p=>({name:p.name,vertices:p.vertices,role:p.role}))};
 }
 function meshes(source){
  const result=[];source.traverse(n=>{if(n.isMesh)result.push(n)});return result;
@@ -55,10 +64,10 @@ function build(Three,source,raw,installation,origin){
  for(const [i,node] of nodes.entries()){
   const mesh=node.clone(false);mesh.geometry=node.geometry.clone();mesh.material=Array.isArray(node.material)?node.material.map(m=>m.clone()):node.material.clone();
   mesh.matrix.copy(local).multiply(node.matrixWorld);mesh.matrixAutoUpdate=false;
-  mesh.userData.sharedStudioMaps=true;mesh.userData.studioId=installation.id;mesh.castShadow=true;mesh.receiveShadow=true;
+  mesh.userData.sharedPartIndex=i;mesh.userData.sharedPartRole=c.parts[i].role;mesh.userData.sharedStudioMaps=true;mesh.userData.studioId=installation.id;mesh.castShadow=true;mesh.receiveShadow=true;
   groups.get(c.parts[i].role).add(mesh);
  }
- return {group,axis};
+ return {group,axis,collisionReviewed:c.collisionReviewed,contacts:c.contacts};
 }
 window.VSSharedHinge={validate,identity,match,fit,build};
 })();

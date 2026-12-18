@@ -83,3 +83,16 @@ test('actual Three.js group preview preserves stationary hinge pads and restores
  for(const o of objects){const mesh=meshes.get(o.id);near(mesh.position.x,o.x);near(mesh.position.y,o.y);near(mesh.position.z,o.z);near(mesh.rotation.y,0)}
  near(mobile.position.x,30);near(mobile.position.z,5);near(fixed.position.x,-30);assert.equal(JSON.stringify(objects),before);
 });
+
+test('calibrated hinge bounds retain identities, panel ownership and original mesh envelopes',()=>{
+ const root=new THREE.Group();root.userData.assetStatus='shared-original';root.userData.sharedCollisionReviewed=true;root.userData.sharedContacts=[[0,2]];
+ const roleMeshes=['A','B','pin'].map((role,i)=>{const mesh=box(i*30,20,10);mesh.name='Part '+i;mesh.userData.sharedPartIndex=i;mesh.userData.sharedPartRole=role;root.add(mesh);return mesh});
+ renderMeshes.set('shared',root);
+ const o={id:'shared',name:'Cerniera',kind:'accessory',attachTo:'a',sharedMount:{panelId:'b'},ry:45};
+ const result=sharedRenderedBounds(o);
+ assert.equal(result.split,true);assert.equal(result.boxes.length,3);assert.equal(result.approximate,false);
+ assert.deepEqual(Array.from(result.boxes,b=>b.hingePart.panelId),['a','b',null]);
+ for(const [i,mesh] of roleMeshes.entries()){checkContains(mesh,result.boxes[i]);assert.equal(result.boxes[i].hingePart.index,i);assert.equal(result.boxes[i].hingePart.reviewed,true)}
+ roleMeshes[2].userData.sharedPartIndex=0;
+ assert.ok(sharedRenderedBounds(o).error);
+});

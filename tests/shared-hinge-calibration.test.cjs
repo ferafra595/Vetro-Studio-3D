@@ -70,3 +70,17 @@ test('Studio swaps schematic only after matching calibrated original, otherwise 
  install={...install,pivot:{x:999,z:0}};
  await load(object,other);assert.equal(other.userData.assetStatus,'shared-review');assert.equal(other.children[0],schematic);assert.match(other.userData.sharedReason,/asse di apertura/);
 });
+
+test('contact review normalizes valid cross-role pairs and rejects invalid or duplicate exemptions',()=>{
+ const {raw,root,installation}=fixture();
+ assert.equal(api.validate(raw).collisionReviewed,false);
+ const reviewed={...raw,collisionReviewed:true,contacts:[[2,1]]};
+ const c=api.validate(reviewed);
+ assert.deepEqual(JSON.parse(JSON.stringify(c.contacts)),[[1,2]]);
+ const result=api.build(THREE,root,reviewed,installation,[1000,400,5]);
+ assert.equal(result.collisionReviewed,true);assert.equal(result.group.children[1].children[0].userData.sharedPartIndex,1);assert.equal(result.group.children[2].children[0].userData.sharedPartRole,'pin');
+ for(const contacts of [[[0,0]],[[1,3]],[[1,2],[2,1]],[[0,'1']]])assert.throws(()=>api.validate({...reviewed,contacts}),/Contatto/);
+ const single={enabled:false,values:[],plane:'front'},patch=ctx.VSTechPreview.patchGlb;
+ const data=parse(patch(glb({asset:{version:'2.0'}}),single,[],reviewed).buffer).doc.asset.extras.vsSharedHingeCalibration;
+ assert.equal(data.collisionReviewed,true);assert.deepEqual(data.contacts,[[1,2]]);
+});

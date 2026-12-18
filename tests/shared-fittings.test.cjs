@@ -11,7 +11,7 @@ function setup(modify=()=>{}){
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
  const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
- return {m,U,api,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
+ return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
  const f=setup(),{api,m}=f;assert.equal(api.linkSharedFitting('hinge','b',4,true).ok,true);
@@ -208,4 +208,46 @@ test('group shares earliest limit from static obstacles, rejects conflicts and l
  const waiting=api.sharedGroupLimit(group.entries,f.m.objects,o=>o.id==='pending'?{pending:true}:{boxes:[o]});assert.equal(waiting.pending,true);
  f.m.objects.pop();wall.x=f.b.x;wall.z=f.b.z;
  const blocked=api.sharedGroupLimit(group.entries);assert.equal(blocked.fraction,0);assert.equal(blocked.initial,true);
+});
+
+test('calibrated movable hinge part detects external collision even with unreviewed internal contacts',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',{...swing,axisZ:-5}).ok);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion),{x,z}=plan.pivot;
+ f.meshes.set('hinge',{userData:{assetStatus:'shared-original'}});
+ const part=(index,role,px,pz,reviewed=false,contacts=[])=>({id:'hinge',name:role+' '+index,x:px,y:400,z:pz,w:4,h:10,d:4,ry:0,hingePart:{index,role,panelId:role==='B'?'b':role==='A'?'a':null,panels:['a','b'],reviewed,contacts}});
+ const boxes=[part(0,'A',x-10,z+40),part(1,'B',x,z+40),part(2,'pin',x,z)];
+ const bounds=o=>o.id==='hinge'?{split:true,boxes}:{boxes:[o]};
+ const free=api.sharedSwingLimit(f.b,plan,f.m.objects,bounds);assert.equal(free.angle,Math.PI/2);assert.equal(free.calibratedHinges,1);assert.equal(free.matingHingesExcluded,0);assert.equal(free.internalUnreviewed.length,1);
+ const obstacle={id:'knob',name:'Ostacolo',kind:'accessory',x:x+20,y:400,z:z+Math.sqrt(1200),w:4,h:10,d:4};
+ f.m.objects.push(obstacle);
+ const result=api.sharedSwingLimit(f.b,plan,f.m.objects,bounds);
+ assert.ok(result.angle>.2&&result.angle<.7,result.angle);assert.equal(result.moving,'B 1');assert.equal(result.blocker,'Ostacolo');
+ assert.equal(api.sharedSwingLimit(f.b,plan,f.m.objects,()=>({error:'Mesh mancante'})).unsupported,true);
+});
+test('reviewed internal hinge pairs restrict travel, only explicit contact pairs are skipped',()=>{
+ const f=setup(),{api}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.setSharedSwing('b',{...swing,axisZ:-5}).ok);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion),{x,z}=plan.pivot;
+ f.meshes.set('hinge',{userData:{assetStatus:'shared-original'}});
+ const part=(index,role,px,pz)=>({id:'hinge',name:role+' '+index,x:px,y:400,z:pz,w:4,h:10,d:4,ry:0,hingePart:{index,role,panelId:role==='B'?'b':role==='A'?'a':null,panels:['a','b'],reviewed:true,contacts:[]}});
+ const boxes=[part(0,'A',x+20,z+Math.sqrt(1200)),part(1,'B',x,z+40),part(2,'pin',x,z)];
+ const bounds=()=>({split:true,boxes});
+ const result=api.sharedSwingLimit(f.b,plan,f.m.objects,bounds);
+ assert.ok(result.angle>.2&&result.angle<.7,result.angle);assert.equal(result.blocker,'A 0');assert.equal(result.internalUnreviewed.length,0);
+ const groupResult=api.sharedGroupLimit([{panel:f.b,plan}],f.m.objects,bounds);assert.ok(groupResult.fraction>0&&groupResult.fraction<1);
+ for(const box of boxes)box.hingePart.contacts=[[0,1]];
+ assert.equal(api.sharedSwingLimit(f.b,plan,f.m.objects,bounds).angle,Math.PI/2);
+ assert.equal(api.sharedGroupLimit([{panel:f.b,plan}],f.m.objects,bounds).fraction,1);
+ // A different pin contact is still checked.
+ boxes[2].x=boxes[1].x;boxes[2].z=boxes[1].z;
+ assert.equal(api.sharedSwingLimit(f.b,plan,f.m.objects,bounds).initial,true);
+});
+test('declared contacts apply only within the same physical hinge, never between independent hinges',()=>{
+ const {api}=setup();
+ const a={id:'hinge-1',name:'Piastra mobile A',x:500,y:500,z:0,w:20,h:20,d:20,ry:0,hingePart:{index:0,role:'B',panelId:'b',panels:['a','b'],reviewed:true,contacts:[[0,1]]}};
+ const b={id:'hinge-2',name:'Piastra mobile B',x:706,y:500,z:-500,w:20,h:20,d:20,ry:0,hingePart:{index:1,role:'A',panelId:'c',panels:['a','c'],reviewed:true,contacts:[[0,1]]}};
+ const groups=[{boxes:[a],pivot:{x:0,z:0},angle:Math.PI/2},{boxes:[b],pivot:{x:706,z:0},angle:Math.PI/2}];
+ const result=api.sharedGroupSweep(groups,[]);
+ assert.ok(result.fraction>.4&&result.fraction<.5);assert.equal(result.blocker,'Piastra mobile B');
 });
