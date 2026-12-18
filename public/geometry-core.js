@@ -230,47 +230,117 @@ function capsule(h){
  const l=h.type==='slot'?(h.length-2*h.r)/2:0,dx=l*Math.cos(h.type==='slot'?angle:0),dy=l*Math.sin(h.type==='slot'?angle:0);
  return {a:[h.x-dx,h.y-dy],b:[h.x+dx,h.y+dy],r:h.r};
 }
-function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false){
+// Analytic primitives of the exported closed DXF profiles (lines and circular arcs).
+const TAU=Math.PI*2;
+function arcOffset(arc,theta){let t=((theta-arc.start)*Math.sign(arc.angle)%TAU+TAU)%TAU;return TAU-t<1e-10?0:t}
+function arcHas(arc,theta){return arcOffset(arc,theta)<=Math.abs(arc.angle)+1e-10}
+function arcPoint(arc,theta){return [arc.center[0]+arc.radius*Math.cos(theta),arc.center[1]+arc.radius*Math.sin(theta)]}
+function pathEdges(points,bulges=[]){
+ if(!Array.isArray(bulges)||bulges.length>points.length||bulges.some(b=>!finite(b)))throw Error('Archi del profilo non validi');
+ return points.map((a,i)=>{const b=points[(i+1)%points.length];return {a,b,arc:arcGeometry(a,b,bulges[i]||0)}});
+}
+function pointArcDistance(p,e){
+ const a=e.arc,theta=Math.atan2(p[1]-a.center[1],p[0]-a.center[0]);
+ return Math.min(dist(p,e.a),dist(p,e.b),arcHas(a,theta)?Math.abs(dist(p,a.center)-a.radius):Infinity);
+}
+function segmentArcDistance(a,b,e){
+ const arc=e.arc,c=arc.center,r=arc.radius,dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+ let best=Math.min(pointArcDistance(a,e),pointArcDistance(b,e),distanceToSegment(e.a,a,b),distanceToSegment(e.b,a,b));
+ if(len<1e-10)return best;
+ const ux=dx/len,uy=dy/len,nx=-uy,ny=ux,along=(c[0]-a[0])*ux+(c[1]-a[1])*uy,normal=(c[0]-a[0])*nx+(c[1]-a[1])*ny;
+ // All interior extrema are line/circle intersections or the two normal radii.
+ if(Math.abs(normal)<=r+1e-9){
+  const half=Math.sqrt(Math.max(0,r*r-normal*normal));
+  for(const t of [along-half,along+half])if(t>=-1e-9&&t<=len+1e-9){
+   const p=[a[0]+t*ux,a[1]+t*uy];
+   if(arcHas(arc,Math.atan2(p[1]-c[1],p[0]-c[0])))return 0;
+  }
+ }
+ if(along>=0&&along<=len)for(const theta of [Math.atan2(ny,nx),Math.atan2(-ny,-nx)])if(arcHas(arc,theta))best=Math.min(best,distanceToSegment(arcPoint(arc,theta),a,b));
+ return best;
+}
+function arcArcDistance(e,f){
+ const a=e.arc,b=f.arc,d=dist(a.center,b.center);
+ let best=Math.min(pointArcDistance(e.a,f),pointArcDistance(e.b,f),pointArcDistance(f.a,e),pointArcDistance(f.b,e));
+ if(d<1e-10)return best; // Concentric arcs: overlapping angular spans include an endpoint.
+ const theta=Math.atan2(b.center[1]-a.center[1],b.center[0]-a.center[0]);
+ if(d<=a.radius+b.radius+1e-9&&d>=Math.abs(a.radius-b.radius)-1e-9){
+  const cos=(a.radius*a.radius+d*d-b.radius*b.radius)/(2*a.radius*d),delta=Math.acos(Math.max(-1,Math.min(1,cos)));
+  for(const t of [theta-delta,theta+delta]){
+   const p=arcPoint(a,t);
+   if(arcHas(a,t)&&arcHas(b,Math.atan2(p[1]-b.center[1],p[0]-b.center[0])))return 0;
+  }
+ }
+ for(const t of [theta,theta+Math.PI])if(arcHas(a,t))for(const u of [theta,theta+Math.PI])if(arcHas(b,u))best=Math.min(best,dist(arcPoint(a,t),arcPoint(b,u)));
+ return best;
+}
+function edgeDistanceExact(e,f){
+ if(e.arc&&f.arc)return arcArcDistance(e,f);
+ if(e.arc)return segmentArcDistance(f.a,f.b,e);
+ if(f.arc)return segmentArcDistance(e.a,e.b,f);
+ return segmentDistance(e.a,e.b,f.a,f.b);
+}
+function insideExact(p,edges){
+ // Half-open horizontal-ray crossing. Split arcs at horizontal tangencies
+ // into y-monotone pieces; count the unique crossing on each piece.
+ let inside=false;
+ const crossRay=(a,b,x)=>{if((a[1]>p[1])!==(b[1]>p[1])&&x()>p[0])inside=!inside};
+ for(const e of edges){
+  if(!e.arc){crossRay(e.a,e.b,()=>e.a[0]+(p[1]-e.a[1])*(e.b[0]-e.a[0])/(e.b[1]-e.a[1]));continue}
+  const arc=e.arc,span=Math.abs(arc.angle),sign=Math.sign(arc.angle),stops=[0,span];
+  for(const theta of [Math.PI/2,3*Math.PI/2]){const t=arcOffset(arc,theta);if(t>1e-10&&t<span-1e-10)stops.push(t)}
+  stops.sort((a,b)=>a-b);
+  for(let i=1;i<stops.length;i++){
+   const t=arc.start+sign*stops[i-1],u=arc.start+sign*stops[i];
+   const a=i===1?e.a:arcPoint(arc,t),b=i===stops.length-1?e.b:arcPoint(arc,u);
+   crossRay(a,b,()=>arc.center[0]+Math.sign(Math.cos((t+u)/2))*Math.sqrt(Math.max(0,arc.radius**2-(p[1]-arc.center[1])**2)));
+  }
+ }
+ return inside;
+}
+function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profiles={}){
  const profile=productionProfile(raw),minima={},issues=[],failedKeys=new Set(),entries=Object.keys(productionFields);
  let work=0,issueCount=0;
+ const affected={holes:new Set(),voids:new Set(),cuts:new Set(),contour:false};
  const budget=()=>{if(++work>2500000)throw Error('Controllo distanze: geometria troppo complessa per una verifica completa')};
  const polygon=poly=>{if(!Array.isArray(poly)||poly.length<3||poly.length>1000||poly.some(p=>!Array.isArray(p)||p.length!==2||!p.every(finite)))throw Error('Contorno/scasso non valido');return poly};
  if(!Array.isArray(holes)||!Array.isArray(cuts)||!Array.isArray(shape?.voids))throw Error('Lavorazioni non valide');
- const outline=polygon(shape.outline),voids=shape.voids.map(polygon),cutPolys=cuts.map(polygon);
- const record=(key,value,where,conflict=false)=>{
-  if(!minima[key]||value<minima[key].value)minima[key]={value,where};
+ const boundary=(poly,exact)=>{polygon(poly);return exact?pathEdges(polygon(exact.points),exact.bulges):pathEdges(poly)};
+ const outline=boundary(shape.outline,profiles.outline),voids=shape.voids.map((p,i)=>boundary(p,profiles.voids?.[i])),cutPolys=cuts.map((p,i)=>boundary(p,profiles.cuts?.[i]));
+ const record=(key,value,where,conflict=false,targets={})=>{
+  if(!minima[key]||value<minima[key].value)minima[key]={value,where,targets};
   const limit=profile?.limits[key];
-  if(conflict||limit!=null&&value<limit-1e-7){issueCount++;failedKeys.add(key);if(issues.length<100)issues.push({key,value,limit:conflict?null:limit,where,conflict})}
+  if(conflict||limit!=null&&value<limit-1e-7){issueCount++;failedKeys.add(key);for(const type of ['holes','voids','cuts'])for(const i of targets[type]||[])affected[type].add(i);affected.contour||=!!targets.contour;if(issues.length<100)issues.push({key,value,limit:conflict?null:limit,where,conflict,targets})}
  };
  const axisDistance=(h,poly)=>{
   let min=Infinity;
-  for(let i=0;i<poly.length;i++){budget();min=Math.min(min,segmentDistance(h.a,h.b,poly[i],poly[(i+1)%poly.length]))}
+  for(let i=0;i<poly.length;i++){budget();min=Math.min(min,edgeDistanceExact({a:h.a,b:h.b},poly[i]))}
   return min-h.r;
  };
  const polyDistance=(a,b,filled=true)=>{
-  if(filled&&(pointInside(a[0],b)||pointInside(b[0],a)))return 0;
+  if(filled&&(insideExact(a[0].a,b)||insideExact(b[0].a,a)))return 0;
   let min=Infinity;
-  for(let i=0;i<a.length;i++)for(let j=0;j<b.length;j++){budget();min=Math.min(min,segmentDistance(a[i],a[(i+1)%a.length],b[j],b[(j+1)%b.length]));if(min===0)return 0}
+  for(let i=0;i<a.length;i++)for(let j=0;j<b.length;j++){budget();min=Math.min(min,edgeDistanceExact(a[i],b[j]));if(min===0)return 0}
   return min;
  };
  const hs=holes.map(capsule);
  for(let i=0;i<hs.length;i++){
-  const h=hs[i],name='Foro/asola '+(i+1),edge=axisDistance(h,outline),inside=pointInside(h.a,outline)&&pointInside(h.b,outline);
-  record('diameter',2*h.r,name);
-  record('edge',edge,name,!inside||edge<=1e-7);
+  const h=hs[i],name='Foro/asola '+(i+1),edge=axisDistance(h,outline),inside=insideExact(h.a,outline)&&insideExact(h.b,outline);
+  record('diameter',2*h.r,name,false,{holes:[i]});
+  record('edge',edge,name,!inside||edge<=1e-7,{holes:[i],contour:true});
   for(let j=0;j<voids.length;j++){
    const p=voids[j],d=axisDistance(h,p);
-   record('void',d,name+' / scasso interno '+(j+1),d<=1e-7||pointInside(h.a,p)||pointInside(h.b,p));
+   record('void',d,name+' / scasso interno '+(j+1),d<=1e-7||insideExact(h.a,p)||insideExact(h.b,p),{holes:[i],voids:[j]});
   }
   for(let j=0;j<i;j++){
    budget();const other=hs[j],d=segmentDistance(h.a,h.b,other.a,other.b)-h.r-other.r;
-   record('holes',d,'Foro/asola '+(j+1)+' / '+(i+1),d<=1e-7);
+   record('holes',d,'Foro/asola '+(j+1)+' / '+(i+1),d<=1e-7,{holes:[j,i]});
   }
  }
- for(let i=0;i<voids.length;i++)record('cutEdge',polyDistance(voids[i],outline,false),'Scasso interno '+(i+1),false);
+ for(let i=0;i<voids.length;i++)record('cutEdge',polyDistance(voids[i],outline,false),'Scasso interno '+(i+1),false,{voids:[i],contour:true});
  // Distinct original cut polygons: conservative if they extend outside glass.
- for(let i=0;i<cutPolys.length;i++)for(let j=0;j<i;j++)record('cuts',polyDistance(cutPolys[i],cutPolys[j]),'Scasso '+(j+1)+' / '+(i+1),false);
- return {profile,approximate:!!approximate,minima,issues,issueCount,failedKeys:[...failedKeys],checked:entries.filter(k=>profile?.limits[k]!=null&&minima[k]),unconfigured:entries.filter(k=>minima[k]&&profile?.limits[k]==null)};
+ for(let i=0;i<cutPolys.length;i++)for(let j=0;j<i;j++)record('cuts',polyDistance(cutPolys[i],cutPolys[j]),'Scasso '+(j+1)+' / '+(i+1),false,{cuts:[j,i]});
+ return {profile,approximate:!!approximate,minima,issues,issueCount,affected:{holes:[...affected.holes],voids:[...affected.voids],cuts:[...affected.cuts],contour:affected.contour},failedKeys:[...failedKeys],checked:entries.filter(k=>profile?.limits[k]!=null&&minima[k]),unconfigured:entries.filter(k=>minima[k]&&profile?.limits[k]==null)};
 }
 return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });

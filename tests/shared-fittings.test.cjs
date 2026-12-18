@@ -327,3 +327,15 @@ test('production limits on shared mount block DXF without changing geometry or p
  f.b.productionProfile.scope.thickness=8;
  assert.match(api.panelDeliveryIssue(f.b,true),/riconferma/);
 });
+
+test('production export checks the same preserved bulges written to DXF',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const f=setup(),b=f.b;
+ const q=Math.tan(Math.PI/8),points=[[200,100],[100,200],[0,100],[100,0]],bulges=[q,q,q,q];
+ b.w=200;b.h=200;b.cadProfile={points,bulges};b.shape=G.tessellateProfile(points,bulges,.35);
+ const at=100+90/Math.sqrt(2);b.holes=[{x:at,y:at,r:5}];
+ b.productionProfile={version:1,reference:'Synthetic arc test',limits:{edge:5},scope:{thickness:10,material:'clear'}};
+ assert.equal(f.api.panelDeliveryIssue(b,true),null);
+ f.api.exportDXF('b');assert.match(f.downloaded.data,/LWPOLYLINE/);assert.match(f.downloaded.data,/\n42\n0\.414213/);
+ b.productionProfile.limits.edge=5.1;assert.match(f.api.panelDeliveryIssue(b,true),/minimo 5.1 mm/);
+});

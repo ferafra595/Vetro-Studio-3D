@@ -75,3 +75,42 @@ test('capsules detect crossing concave edges and internal cutouts even with no c
  const tilted=G.productionCheck({outline:shape.outline,voids:[]},[{x:30,y:30,r:5,type:'slot',length:30,angle:45}],[],null,true);
  assert.equal(tilted.approximate,true);assert.ok(Math.abs(tilted.minima.edge.value-(25-10/Math.sqrt(2)))<1e-8);
 });
+
+test('analytic circle and slot clearances use arcs instead of inscribed polygon chords, including reversed winding',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const b=Math.tan(Math.PI/8),points=[[100,0],[0,100],[-100,0],[0,-100]],bulges=[b,b,b,b],circle={points,bulges};
+ const shape={outline:G.tessellateProfile(points,bulges,2),voids:[]};
+ const at=90/Math.sqrt(2),hole={x:at,y:at,r:5},profile={version:1,reference:'Fixture sintetica',limits:{edge:5}};
+ const r=G.productionCheck(shape,[hole],[],profile,false,{outline:circle});
+ assert.ok(Math.abs(r.minima.edge.value-5)<1e-8);assert.equal(r.issueCount,0);
+ assert.ok(G.productionCheck(shape,[hole],[],profile,true).minima.edge.value<5);
+ const reverse={points:[...points].reverse(),bulges:[-b,-b,-b,-b]};
+ assert.equal(G.productionCheck(shape,[hole],[],profile,false,{outline:reverse}).issueCount,0);
+ const slot={x:60,y:0,r:5,type:'slot',length:60,angle:0};
+ assert.ok(Math.abs(G.productionCheck(shape,[slot],[],null,false,{outline:circle}).minima.edge.value-10)<1e-8);
+ const tangent={...slot,x:70};
+ const conflict=G.productionCheck(shape,[tangent],[],null,false,{outline:circle});
+ assert.equal(conflict.issues[0].conflict,true);assert.deepEqual(conflict.issues[0].targets,{holes:[0],contour:true});
+ const outside=G.productionCheck(shape,[{x:110,y:0,r:2}],[],null,false,{outline:circle});
+ assert.ok(outside.issues.some(i=>i.conflict));
+});
+test('analytic arc-to-arc and line-to-arc distances cover internal voids, crossings and containment',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry,b=Math.tan(Math.PI/8);
+ const circ=(x,y,r)=>({points:[[x+r,y],[x,y+r],[x-r,y],[x,y-r]],bulges:[b,b,b,b]});
+ const poly=c=>G.tessellateProfile(c.points,c.bulges,.5);
+ const outer=circ(0,0,100),voidA=circ(40,0,10),voidB=circ(70,0,10);
+ const shape={outline:poly(outer),voids:[poly(voidA),poly(voidB)]};
+ const profiles={outline:outer,voids:[voidA,voidB],cuts:[voidA,voidB]};
+ const report=G.productionCheck(shape,[{x:20,y:0,r:4}],shape.voids,null,false,profiles);
+ assert.ok(Math.abs(report.minima.void.value-6)<1e-8);
+ assert.ok(Math.abs(report.minima.cutEdge.value-20)<1e-8);
+ assert.ok(Math.abs(report.minima.cuts.value-10)<1e-8);
+ const slot={x:40,y:0,r:2,length:50,angle:0,type:'slot'};
+ assert.ok(G.productionCheck(shape,[slot],shape.voids,null,false,profiles).issues.some(i=>i.key==='void'&&i.conflict));
+ const overlap=circ(45,0,10),inside=circ(40,0,2);
+ for(const other of [overlap,inside,circ(60,0,10)]){
+  assert.equal(G.productionCheck(shape,[],[poly(voidA),poly(other)],null,false,{...profiles,cuts:[voidA,other]}).minima.cuts.value,0);
+ }
+ const rectangular={outline:[[0,0],[200,0],[200,200],[0,200]],voids:[poly(circ(30,40,10))]};
+ assert.ok(Math.abs(G.productionCheck(rectangular,[],[],null,false,{voids:[circ(30,40,10)]}).minima.cutEdge.value-20)<1e-8);
+});

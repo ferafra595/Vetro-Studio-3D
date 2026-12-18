@@ -71,6 +71,16 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  assert.ok(await page.locator('#pickApply').isEnabled(),await page.locator('#pickNotchHint').innerText());
  await page.locator('#pickApply').click();await page.locator('#cadRoot').waitFor();
  const handle=await page.evaluate(()=>S.current.model.objects.find(o=>o.technicalId==='standard:handle'));
+ // The optional production layer flags both mounted holes and preserves geometry.
+ await page.evaluate(()=>{S.current.model.objects.find(o=>o.id==='p-test').productionProfile={version:1,reference:'Synthetic browser test',limits:{diameter:15},scope:{thickness:10,material:'clear'}}});
+ const beforeOverlay=await page.evaluate(()=>JSON.stringify(S.current.model.objects));
+ await page.locator('#cadLayerProduction').check();
+ assert.match(await page.locator('#cadProductionSummary').innerText(),/2 anomalie/);
+ assert.equal(await page.locator('#cadCanvas g[aria-label="Anomalie produzione"] polygon').count(),2);
+ assert.equal(await page.evaluate(()=>JSON.stringify(S.current.model.objects)),beforeOverlay);
+ await page.locator('#cadLayerProduction').uncheck();
+ assert.equal(await page.locator('#cadCanvas g[aria-label="Anomalie produzione"]').count(),0);
+ await page.evaluate(()=>{delete S.current.model.objects.find(o=>o.id==='p-test').productionProfile});
  assert.equal(handle.technicalSpec.holes[0].r,7);assert.equal(handle.h,270);assert.equal(handle.hardware.variant,'square');assert.equal(handle.d,55);assert.equal(handle.metalFinish,'black');
  await page.evaluate(id=>{window.VSCAD2D.close();VS.openCad('p-test',id)},handle.id);
  await page.locator('#cadEditFitting').click();await page.locator('#pickHoleSpacing').waitFor();

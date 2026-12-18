@@ -4493,11 +4493,24 @@ function panelDeliveryIssue(panel,production=false){
  }catch(e){return e.message;}
  return null;
 }
-function productionReport(panel,shape=technicalGlassShape(panel),holes=technicalHoles(panel)){
+function productionReport(panel,shape=technicalGlassShape(panel),holes=technicalHoles(panel),draftProfile=null){
  const scope=panel.productionProfile?.scope;
  if(panel.productionProfile&&(!scope||scope.thickness!==panel.d||scope.material!==cadMaterial(panel)))throw Error('Materiale o spessore diverso dal profilo produzione: riconferma i limiti');
- const approximate=panel.cadProfile?.bulges?.some(b=>Math.abs(b)>1e-9)||panelMounts(panel.id).some(p=>p.technicalSpec?.exactPaths?.some(path=>path.bulges?.some(b=>Math.abs(b)>1e-9)));
- return window.VSGeometry.productionCheck(shape,holes,technicalCutouts(panel),panel.productionProfile,approximate);
+ const cuts=technicalCutouts(panel),base=draftProfile||panel.cadProfile;
+ const arcCount=profile=>(profile?.bulges||[]).filter(b=>Math.abs(b)>1e-9).length;
+ // Reuse the exact same profile construction as DXF. Arcs affected by
+ // polygon clipping may not be restorable: flag them, never imply precision.
+ const profiles={
+  outline:!cuts.length&&base?.points?.length>=3?base:technicalContourProfile(panel,shape.outline),
+  voids:shape.voids.map(p=>technicalContourProfile(panel,p)),
+  cuts:cuts.map(p=>technicalContourProfile(panel,p))
+ };
+ const originalCount=panelMounts(panel.id).reduce((n,p)=>n+(p.technicalSpec?.exactPaths||[]).reduce((m,path)=>m+arcCount(path),0),0);
+ const restoredCount=arcCount(profiles.outline)+profiles.voids.reduce((n,p)=>n+arcCount(p),0);
+ const cutCount=profiles.cuts.reduce((n,p)=>n+arcCount(p),0);
+ const approximate=!!(cuts.length&&arcCount(base)||originalCount>restoredCount||originalCount>cutCount);
+ const report=window.VSGeometry.productionCheck(shape,holes,cuts,panel.productionProfile,approximate,profiles);
+ return {...report,exactArcs:restoredCount,cutPolys:cuts};
 }
 function productionIssue(report){
  const issue=report.issues[0];if(!issue)return null;
@@ -4512,7 +4525,7 @@ function productionMarkup(report){
   return `<tr><td>${esc(labels[key])}<br><small>${esc(m.where)}</small></td><td>${m.value.toFixed(3)}</td><td>${limit??'—'}</td><td>${failed?'Non conforme':limit==null?'Non impostato':report.approximate?'Indicativo · entro limite':'Entro limite'}</td></tr>`;
  }).join('');
  const missing=report.unconfigured.length;
- return `<p class="small">${report.profile?'Riferimento: '+esc(report.profile.reference):'Nessun profilo produzione impostato: solo controllo geometrico.'}${report.approximate?' · Contorni curvi approssimati: verifica manuale obbligatoria.':''}</p>
+ return `<p class="small">${report.profile?'Riferimento: '+esc(report.profile.reference):'Nessun profilo produzione impostato: solo controllo geometrico.'}${report.approximate?' · Alcuni archi non ricostruibili esattamente: verifica manuale obbligatoria.':report.exactArcs?' · Distanze analitiche sugli archi esportati.':''}</p>
  ${rows?`<div style="overflow:auto"><table style="width:100%;font-size:12px"><thead><tr><th>Controllo</th><th>Min. mm</th><th>Limite mm</th><th>Esito</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="small">Nessuna lavorazione da misurare.</p>'}
  ${missing&&report.profile?'<p class="small">Alcuni controlli non hanno un limite configurato.</p>':''}
  ${report.issues.length?`<p class="danger">${report.issueCount} conflitti o limiti non rispettati. Correggi le lavorazioni prima di esportare.</p><ul>${report.issues.slice(0,8).map(i=>`<li>${esc(i.where)} · ${esc(labels[i.key])}: ${i.conflict?'contatto/intersezione':i.value.toFixed(3)+' / '+i.limit+' mm'}</li>`).join('')}</ul>`:''}`;
@@ -4536,7 +4549,7 @@ function editProductionProfile(index){
 function downloadProductionReport(){
  const review=deliveryReview;if(!review||review.signature!==projectSignature())return toast('Riapri il controllo della commessa');
  const sections=review.panels.map(({panel,metric,issue,index})=>`<section><h2>Lastra ${index+1} · ${esc(panel.name)}</h2><p>${N(panel.w)} × ${N(panel.h)} × ${N(panel.d)} mm</p>${issue?'<p class="danger">'+esc(issue)+'</p>':''}${productionMarkup(metric)}</section>`).join('');
- const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(deliveryRevision())} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi sono approssimati e gli scassi sporgenti sono controllati conservativamente.</p>${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
+ const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(deliveryRevision())} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi conservati nel profilo sono controllati analiticamente; quelli non ricostruibili sono approssimati. Gli scassi sporgenti sono controllati conservativamente.</p>${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
  download('controllo-lavorazioni-'+deliveryFilename()+'.html',html,'text/html;charset=utf-8');
 }
 function reviewMarkup(review){
@@ -4830,6 +4843,13 @@ function cadManagePanel(action,id,data={}){
  U.selected=result?.id||null;refresh(true);return {ok:true,id:U.selected};
 }
 window.VSCADBridge={
+ productionPreview(id,outline,holes,profile){
+  const panel=glassPanels().find(p=>p.id===id);if(!panel)throw Error('Lastra non disponibile');
+  // Draft holes are already the combined, displayed manual/technical list.
+  // With mounted parts the outline remains the saved derived geometry.
+  const mounted=panelMounts(id).length,shape=mounted?technicalGlassShape(panel):{outline,voids:[]};
+  return productionReport(panel,shape,holes,mounted?null:profile);
+ },
  managePanel:cadManagePanel,
  materials:()=>Object.entries(cadGlassMaterials).map(([id,v])=>({id,label:v.label})),
  panelInfo:id=>{const p=glassPanels().find(v=>v.id===id);return p?{id:p.id,name:p.name,w:p.w,h:p.h,d:p.d,stairBinding:p.stairBinding||null,balustradeBinding:p.balustradeBinding||null,storefrontBinding:p.storefrontBinding||null,showerBinding:p.showerBinding||null,doorBinding:p.doorBinding||null,stairAuto:!!p.stairAuto,curve:!!p.curve,material:cadMaterial(p),materialLabel:cadGlassMaterials[cadMaterial(p)].label,attachments:model().objects.filter(o=>mountOnPanel(o,id)).length}:null},
