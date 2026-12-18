@@ -55,6 +55,7 @@ const server=http.createServer((req,res)=>{
   assert.ok(materials.colors.every(c=>c.join(',')==='0.2,0.3,0.4,1'));
   assert.ok(materials.bounds.every(b=>b.join(',')==='20,30,0'));
   console.log('PASS STEP material roles preserve source colors, component names and geometry');
+  await page.addScriptTag({url:'/shared-hinge-calibration.js'});
   await page.addScriptTag({url:'/technical-preview.js'});
   const patch=await page.evaluate(()=>{
    const triangle={name:'Plate',attributes:{position:{array:[0,0,0,20,0,0,0,30,0]}},index:{array:[0,1,2]},color:[.2,.3,.4]};

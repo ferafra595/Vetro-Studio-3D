@@ -762,12 +762,13 @@ function renderProps(){
  const openingFields=o.kind==='glass'&&!sharedMotion?`<label class="label">Apertura<select class="field" onchange="VS.setOpening('${o.id}','openingType',this.value)"><option value="">Da modello</option>${[['fixed','Fissa'],['swing','Battente'],['slide','Scorrevole']].map(([value,label])=>`<option value="${value}" ${value===o.openingType?'selected':''}>${label}</option>`).join('')}</select></label>
  ${o.openingType==='slide'?`<label class="label">Verso di scorrimento<select class="field" onchange="VS.setOpening('${o.id}','openingSide',Number(this.value))"><option value="-1">Sinistra</option><option value="1" ${o.openingSide===1?'selected':''}>Destra</option></select></label>`:''}`:'';
  const fit=renderMeshes.get(o.id)?.userData.hingeFit;
- const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(o.sharedMount?'Anteprima schematica di entrambi i lati: non è il modello del produttore.':fit==='manual'?'Montaggio calibrato in libreria · verifica asse di apertura.':fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
+ const hingeFit=o.accessoryType==='cerniera'&&o.technicalSpec?(o.sharedMount?(fit==='shared-original'?'Parti originali A/B e perno separati · montaggio da calibrazione manuale.':renderMeshes.get(o.id)?.userData.sharedReason||'Anteprima schematica di entrambi i lati: calibra il GLB dalla libreria tecnica.'):fit==='manual'?'Montaggio calibrato in libreria · verifica asse di apertura.':fit==='gs304'?'GS-304 originale · piastra fissa e perno allineato.':fit==='glb'?'Modello originale · vetro centrato tra le ganasce.':fit==='glb-review'?'Modello originale · verifica l’allineamento delle ganasce.':'Anteprima con ganasce di riferimento.'):'';
  const assetStatus=renderMeshes.get(o.id)?.userData.assetStatus;
- const assetLabel=o.sharedMount?'Modello condiviso indicativo':o.technicalId&&!String(o.technicalId).startsWith('standard:')?(assetStatus==='original'?'Modello GLB originale caricato':assetStatus==='loading'?'Caricamento modello originale…':assetStatus==='fallback'?'GLB non disponibile: modello indicativo':'Anteprima modello indicativo'):'';
- const mounting=o.sharedMount?`<p class="small">${esc(assetLabel)} · ${esc(hingeFit)}</p>`:o.technicalSpec?`<p class="small">${esc(assetLabel)}</p><p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
+ const assetLabel=o.sharedMount?(assetStatus==='shared-original'?'GLB condiviso originale':assetStatus==='shared-loading'?'Caricamento GLB condiviso…':'Modello condiviso indicativo'):o.technicalId&&!String(o.technicalId).startsWith('standard:')?(assetStatus==='original'?'Modello GLB originale caricato':assetStatus==='loading'?'Caricamento modello originale…':assetStatus==='fallback'?'GLB non disponibile: modello indicativo':'Anteprima modello indicativo'):'';
+ const mounting=o.sharedMount?'':o.technicalSpec?`<p class="small">${esc(assetLabel)}</p><p class="small">Regolazione del modello 3D rispetto al fissaggio. Le lavorazioni restano nella posizione quotata.</p>${hingeFit?`<p class="small">${hingeFit}</p>`:''}<div class="vsFieldGrid">${fields([['mountX','Offset modello X (mm)'],['mountY','Offset modello Y (mm)'],['mountZ','Distanza dal vetro (mm)'],['mountSpin','Rotazione GLB sul vetro (°)'],['mountYaw','Rotazione GLB verticale (°)'],['mountScale','Scala GLB (%)']])}</div>`:'';
  el.innerHTML=`<label class="label">Nome<input class="field" value="${esc(o.name)}" onchange="VS.edit('${o.id}','name',this.value)"></label>
  ${fitting}
+ ${o.sharedMount?`<p class="small" role="status">${esc(assetLabel)} · ${esc(hingeFit)}</p>`:''}
  ${o.technicalSpec&&o.accessoryType==='cerniera'&&['left','right'].includes(o.mountEdge)?`<button class="btn" onclick="VS.openSharedFitting('${o.id}')">${o.sharedMount?'Scollega seconda lastra':'Collega seconda lastra'}</button>`:''}
  <div class="vsFieldGrid" ${o.technicalSpec?'hidden':''}>${fields([['w','Larghezza (mm)'],['h','Altezza (mm)'],['d',panel?'Spessore (mm)':'Profondità (mm)']])}</div>
  ${hardwareFinish}${hingeSide}${motionControls}${sharedControls}${sharedGroupControl}
@@ -1507,7 +1508,7 @@ function sharedSweep(panel,blockers,pivot,direction,maxAngle){
 function sharedRenderedBounds(o){
  const root=renderMeshes.get(o.id),Three=T();
  if(!root||!Three)return {error:'Modello 3D non disponibile'};
- if(root.userData.assetStatus==='loading')return {pending:true};
+ if(['loading','shared-loading'].includes(root.userData.assetStatus))return {pending:true};
  root.updateWorldMatrix(true,true);
  const yaw=N(o.ry)*Math.PI/180,frame=new Three.Matrix4().makeRotationY(-yaw),boxes=[],union=new Three.Box3();
  let invalid=false,count=0;
@@ -1525,7 +1526,7 @@ function sharedRenderedBounds(o){
   const center=box.getCenter(new Three.Vector3()).applyAxisAngle(new Three.Vector3(0,1,0),yaw),size=box.getSize(new Three.Vector3());
   return {id:o.id,name:o.name,x:center.x,y:center.y,z:center.z,w:Math.max(.001,size.x),h:Math.max(.001,size.y),d:Math.max(.001,size.z),ry:N(o.ry)};
  });
- const approximate=o.kind==='accessory'&&(root.userData.assetStatus!=='original'||complex);
+ const approximate=o.kind==='accessory'&&(!['original','shared-original'].includes(root.userData.assetStatus)||complex);
  return {boxes:result,approximate};
 }
 function sharedMotionEnvelopes(entries,objects,renderedBounds){
@@ -1536,7 +1537,10 @@ function sharedMotionEnvelopes(entries,objects,renderedBounds){
   if(!validBox(panel))return error(panel.name);
   const tree=attachmentTree(objects,panel.id);if(tree.error)return error(tree.error);
   for(const id of tree.ids){if(owners.has(id))return error('Assemblaggi mobili sovrapposti');owners.set(id,panel.id)}
-  for(const o of plan.hinges)ignored.add(o.id); // Mating hinge surfaces are intentional contacts.
+  for(const o of plan.hinges){
+   if(renderedBounds&&renderMeshes.get(o.id)?.userData.assetStatus==='shared-loading')return {angle:0,pending:true,blocker:o.name||o.id};
+   ignored.add(o.id); // Mating hinge surfaces are intentional contacts.
+  }
   moving.set(panel.id,[]);
  }
  const relevant=['glass','mirror','wall','profile','accessory','floor','stair','balcony'];
@@ -1748,7 +1752,7 @@ function openSharedFitting(id,panelId=null){
  if(model().studio.category!=='libero'||!sharedPanelEligible(glassPanels().find(p=>p.id===part.attachTo)))return toast('Disponibile per lastre rettangolari fisse nel progetto libero');
  const candidates=glassPanels().filter(p=>p.id!==part.attachTo&&sharedPanelEligible(p));
  if(!candidates.length)return toast('Aggiungi una seconda lastra fissa');
- openModal(`<div class="vsAssembly"><h3>Collega seconda lastra</h3><p class="small">Posiziona prima le lastre nel 3D. Per un angolo misura il giunto tra gli assi dei due bordi verticali (a metà spessore), non tra le facce.</p><form id="vsSharedForm"><label>Seconda lastra<select class="field" name="panel">${candidates.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label><div class="vsFieldGrid"><label>Rotazione relativa<select class="field" name="angle"><option value="0">0° · in linea</option><option value="45">45°</option><option value="90">90°</option><option value="135">135°</option></select></label><label>Bordo seconda lastra<select class="field" name="edge"><option value="">Automatico in linea</option><option value="left">Sinistro</option><option value="right">Destro</option></select></label><label>Giunto da scheda tecnica (mm)<input class="field" name="gap" type="number" step="0.1" min="0" max="100" required></label></div><label>Lavorazioni lato B<select class="field" name="sheet"><option value="">Stesso schema orientato (spessore uguale)</option></select></label><p class="small" id="vsSharedLibrary">Caricamento schede approvate…</p><label>Dislivello datum B (mm)<input class="field" name="offsetY" type="number" value="0" step="0.1" min="-1000" max="1000" required></label><label><input name="confirmed" type="checkbox" required> Ho verificato la scheda del componente reale: lavorazioni di entrambi i lati, spessori, rotazione e giunto corrispondono alla ferramenta.</label><p class="small">Anteprima 3D indicativa: non certifica la compatibilità fisica, la portata o il montaggio.</p><p id="vsSharedError" role="status" class="danger"></p><button class="btn primary" type="submit">Collega lastra</button></form></div>`);
+ openModal(`<div class="vsAssembly"><h3>Collega seconda lastra</h3><p class="small">Posiziona prima le lastre nel 3D. Per un angolo misura il giunto tra gli assi dei due bordi verticali (a metà spessore), non tra le facce.</p><form id="vsSharedForm"><label>Seconda lastra<select class="field" name="panel">${candidates.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label><div class="vsFieldGrid"><label>Rotazione relativa<select class="field" name="angle"><option value="0">0° · in linea</option><option value="45">45°</option><option value="90">90°</option><option value="135">135°</option></select></label><label>Bordo seconda lastra<select class="field" name="edge"><option value="">Automatico in linea</option><option value="left">Sinistro</option><option value="right">Destro</option></select></label><label>Giunto da scheda tecnica (mm)<input class="field" name="gap" type="number" step="0.1" min="0" max="100" required></label></div><label>Lavorazioni lato B<select class="field" name="sheet"><option value="">Stesso schema orientato (spessore uguale)</option></select></label><p class="small" id="vsSharedLibrary">Caricamento schede approvate…</p><label>Dislivello datum B (mm)<input class="field" name="offsetY" type="number" value="0" step="0.1" min="-1000" max="1000" required></label><label><input name="confirmed" type="checkbox" required> Ho verificato la scheda del componente reale: lavorazioni di entrambi i lati, spessori, rotazione e giunto corrispondono alla ferramenta.</label><p class="small">Il GLB originale viene mostrato solo se calibrato per entrambi i lati nella libreria tecnica. L’anteprima non certifica portata o montaggio.</p><p id="vsSharedError" role="status" class="danger"></p><button class="btn primary" type="submit">Collega lastra</button></form></div>`);
  const form=$id('vsSharedForm'),sheets=new Map();
  api('/technical-accessories').then(r=>{
   if($id('vsSharedForm')!==form)return;
@@ -2795,13 +2799,25 @@ function calibratedDoorPivot(panel,parts,defaultPivot){
  if(axes.some(point=>point.clone().sub(origin).cross(axis).length()>1))return defaultPivot;
  return origin.clone();
 }
+function cachedTechnicalGLB(key){
+ if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{
+  const r=await fetch('/api/technical-accessories/'+encodeURIComponent(key)+'/files/glb',{credentials:'same-origin',cache:'no-cache'});
+  if(!r.ok)throw Error('GLB HTTP '+r.status);
+  const bytes=await r.arrayBuffer();
+  return await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,'',v=>{
+   v.scene.userData.vsMountCalibration=v.asset?.extras?.vsMountCalibration;
+   v.scene.userData.vsSharedHingeCalibration=v.asset?.extras?.vsSharedHingeCalibration;
+   resolve(v.scene);
+  },reject));
+ })());
+ return techGLBCache.get(key);
+}
 async function loadTechnicalGLB(o,placeholder){
  if(!window.THREE?.GLTFLoader||!V?.studio||!(o.technicalId||o.stairLibraryItem))return;
  const key=o.technicalId||o.stairLibraryItem;
  try{
   placeholder.userData.assetStatus='loading';
-  if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{const r=await fetch('/api/technical-accessories/'+encodeURIComponent(key)+'/files/glb',{credentials:'same-origin',cache:'no-cache'});if(!r.ok)throw Error('GLB HTTP '+r.status);const bytes=await r.arrayBuffer();return await new Promise((resolve,reject)=>new THREE.GLTFLoader().parse(bytes,'',v=>{v.scene.userData.vsMountCalibration=v.asset?.extras?.vsMountCalibration;resolve(v.scene)},reject))})());
-  const pendingAsset=techGLBCache.get(key);const obj=await pendingAsset;if(techGLBCache.get(key)!==pendingAsset||!obj||!placeholder.parent||!V?.studio)return;
+  const pendingAsset=cachedTechnicalGLB(key);const obj=await pendingAsset;if(techGLBCache.get(key)!==pendingAsset||!obj||!placeholder.parent||!V?.studio)return;
   const child=obj.clone(true);
   const mount=new THREE.Group();
   mount.add(child);
@@ -3069,6 +3085,48 @@ function sharedHingeReference(o){
  add(new Three.CylinderGeometry(5,5,height,24),midpoint);
  return group;
 }
+function sharedInstallation(o,objects=model().objects){
+ const a=objects.find(p=>p.id===o.attachTo),b=objects.find(p=>p.id===o.sharedMount?.panelId);
+ if(!sharedPanelEligible(a)||!sharedPanelEligible(b))throw Error('Lastre del giunto non disponibili');
+ const side=(panel,mount)=>{
+  const d=panelVector(panel,mount.localX-panel.w/2,mount.localY-panel.h/2,0);
+  return {id:panel.id,datum:[panel.x+d[0],panel.y+d[1],panel.z+d[2]],edge:mount.mountEdge,yaw:N(panel.ry),thickness:panel.d};
+ };
+ let pivot=null;
+ for(const panel of [a,b]){
+  const anchor=sharedSwingConfig(panel,objects);if(!anchor)continue;
+  const plan=sharedSwingPlan(panel,anchor.sharedMotion,objects);if(!plan.ok)throw Error(plan.error);
+  if(plan.hinges.includes(o))pivot=plan.pivot;
+ }
+ return {id:o.id,a:side(a,o),b:side(b,o.sharedMount),pivot};
+}
+async function loadSharedTechnicalGLB(o,placeholder){
+ if(!window.THREE?.GLTFLoader||!window.VSSharedHinge||!V?.studio||!o.technicalId||o.standardAccessory||String(o.technicalId).startsWith('standard:'))return;
+ const key=o.technicalId;let pending;
+ try{
+  placeholder.userData.assetStatus='shared-loading';
+  pending=cachedTechnicalGLB(key);const source=await pending;
+  if(techGLBCache.get(key)!==pending||!placeholder.parent||!V?.studio)return;
+  const raw=source.userData.vsSharedHingeCalibration;
+  if(!raw)throw Error('GLB senza calibrazione condivisa: assegna datum e componenti A/B nella libreria tecnica');
+  const installation=sharedInstallation(o);
+  const result=window.VSSharedHinge.build(T(),source,raw,installation,placeholder.position.toArray());
+  // Only swap the reference after every check succeeds; the project itself is untouched.
+  const materials=new Set();
+  placeholder.traverse(n=>{n.geometry?.dispose();for(const m of Array.isArray(n.material)?n.material:[n.material])if(m)materials.add(m)});
+  for(const m of materials)m.dispose();
+  placeholder.clear();placeholder.add(...result.group.children);
+  placeholder.userData.assetStatus='shared-original';placeholder.userData.hingeFit='shared-original';
+  placeholder.userData.sharedAxis=result.axis;delete placeholder.userData.sharedReason;
+  highlight();if(U.selected===o.id)renderProps();
+ }catch(e){
+  if(!placeholder.parent||!V?.studio)return;
+  if(pending&&techGLBCache.get(key)===pending){try{await pending}catch{techGLBCache.delete(key)}}
+  // Keep the correct schematic instead of showing an uncalibrated original in the wrong position.
+  placeholder.userData.assetStatus='shared-review';placeholder.userData.sharedReason=e.message;
+  if(U.selected===o.id)renderProps();
+ }
+}
 function drawScene(){
  if(!V?.studio)return;
  // Rebuilt shared references start in the closed pose.
@@ -3091,7 +3149,8 @@ function drawScene(){
   }else mesh=o.sharedMount?sharedHingeReference(o):createMesh(o);
   mesh.position.z+=closedTrackOffset(o);
   group.add(mesh);renderMeshes.set(o.id,mesh);
-  if(!o.sharedMount&&((o.technicalId&&!o.standardAccessory&&!String(o.technicalId).startsWith('standard:'))||o.stairLibraryItem))loadTechnicalGLB(o,mesh);
+  if(o.sharedMount)loadSharedTechnicalGLB(o,mesh);
+  else if((o.technicalId&&!o.standardAccessory&&!String(o.technicalId).startsWith('standard:'))||o.stairLibraryItem)loadTechnicalGLB(o,mesh);
  }
  if(['doccia','porta','vetrina'].includes(model().studio.category)){
   for(const panel of glassPanels()){

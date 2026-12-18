@@ -3,7 +3,7 @@
 'use strict';
 let active=null, generation=0;
 const finishes={original:null,satin:{color:0xb8bec3,metalness:.92,roughness:.34},chrome:{color:0xe1e4e6,metalness:1,roughness:.12},black:{color:0x202326,metalness:.65,roughness:.46},rubber:{color:0x283238,metalness:0,roughness:.88},plastic:{color:0x333639,metalness:0,roughness:.65}};
-function patchGlb(bytes,calibration,changes=[]){
+function patchGlb(bytes,calibration,changes=[],shared=undefined){
  if(!(bytes instanceof ArrayBuffer)||bytes.byteLength<28)throw Error('GLB non valido');
  const header=new DataView(bytes);if(header.getUint32(0,true)!==0x46546c67||header.getUint32(4,true)!==2||header.getUint32(8,true)!==bytes.byteLength||header.getUint32(16,true)!==0x4e4f534a||header.getUint32(12,true)>bytes.byteLength-20)throw Error('Intestazione GLB non valida');
  if(calibration.enabled&&!['front','center','back'].includes(calibration.plane))throw Error('Piano di montaggio non valido');
@@ -13,6 +13,8 @@ function patchGlb(bytes,calibration,changes=[]){
    if(calibration.enabled&&(!values.every(Number.isFinite)||values.slice(0,3).some(v=>Math.abs(v)>100000)||values.slice(3).some(v=>Math.abs(v)>360)))throw Error('Coordinate o rotazioni di calibrazione non valide');
    doc.asset.extras={...doc.asset.extras};
    if(calibration.enabled)doc.asset.extras.vsMountCalibration={version:1,anchor:values.slice(0,3),rotation:values.slice(3),plane:calibration.plane};else delete doc.asset.extras.vsMountCalibration;
+   if(shared===null)delete doc.asset.extras.vsSharedHingeCalibration;
+   else if(shared!==undefined)doc.asset.extras.vsSharedHingeCalibration=window.VSSharedHinge.validate(shared);
    const nodes=doc.nodes||[],byName=new Map();
    for(const {name,finish} of changes){const f=finishes[finish];if(!f)continue;const match=nodes.filter(n=>n.name===name&&Number.isInteger(n.mesh));if(match.length!==1)throw Error('Componente non identificabile in modo univoco: '+name);const index=match[0].mesh;if(byName.has(index)||nodes.filter(n=>n.mesh===index).length!==1)throw Error('Mesh condivisa: finitura individuale non supportata');byName.set(index,f)}
    for(const [index,f] of byName)for(const primitive of doc.meshes[index].primitives){const old=doc.materials?.[primitive.material]||{};doc.materials=doc.materials||[];const color={r:((f.color>>16)&255)/255,g:((f.color>>8)&255)/255,b:(f.color&255)/255};const pbr={...old.pbrMetallicRoughness,baseColorFactor:[color.r,color.g,color.b,old.pbrMetallicRoughness?.baseColorFactor?.[3]??1],metallicFactor:f.metalness,roughnessFactor:f.roughness};primitive.material=doc.materials.push({...old,pbrMetallicRoughness:pbr,extras:{...old.extras,vsManualFinish:true}})-1}
@@ -35,7 +37,7 @@ function apply(a){
   }
  }
 }
-async function open(id,host){
+async function open(id,host,category){
  close();const token=generation;
  const T=window.THREE;
  if(!T?.GLTFLoader){host.textContent='Motore 3D non disponibile.';return}
@@ -46,7 +48,7 @@ async function open(id,host){
   const bytes=await response.arrayBuffer();
   const gltf=await new Promise((ok,no)=>new T.GLTFLoader().parse(bytes,'',ok,no));
   const header=new DataView(bytes),jsonLength=header.getUint32(12,true),sourceDoc=JSON.parse(new TextDecoder().decode(bytes.slice(20,20+jsonLength)));
-  const prior=sourceDoc.asset?.extras?.vsMountCalibration;
+  const prior=sourceDoc.asset?.extras?.vsMountCalibration,priorShared=sourceDoc.asset?.extras?.vsSharedHingeCalibration;
 
   if(token!==generation||!host.isConnected)return;
   host.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px"><div><canvas style="width:100%;height:330px;display:block;touch-action:none;border-radius:10px"></canvas><p class="small">Trascina per ruotare · rotella per zoom</p></div><div><strong>Finitura per componente</strong><div data-parts style="max-height:300px;overflow:auto"></div><button class="btn primary" data-save>Salva finiture e montaggio</button><p class="small" data-status role="status">Solo rappresentazione visiva. Le quote restano invariate.</p></div></div>';
@@ -64,14 +66,14 @@ async function open(id,host){
   const box=new T.Box3().setFromObject(root),center=box.getCenter(new T.Vector3()),size=box.getSize(new T.Vector3()),radius=Math.max(size.x,size.y,size.z,1);
   const camera=new T.PerspectiveCamera(38,1,Math.max(.001,radius/1000),radius*100);
   let az=.7,el=.35,distance=radius*2.7;
-  const meshes=[],originals=[],selects=[];
+  const meshes=[],originals=[],selects=[],partRows=[];
   root.traverse(n=>{
    if(!n.isMesh)return;n.material=Array.isArray(n.material)?n.material.map(m=>m.clone()):n.material.clone();
    meshes.push(n);originals.push((Array.isArray(n.material)?n.material:[n.material]).map(m=>({color:m.color.clone(),metalness:m.metalness,roughness:m.roughness})));
    const row=document.createElement('label');row.style.cssText='display:block;margin:8px 0';row.textContent=n.name||'Componente '+meshes.length;
    const select=document.createElement('select');select.className='field';
    for(const [value,label] of Object.entries({original:'Come importato',satin:'Acciaio satinato',chrome:'Cromato',black:'Metallo nero',rubber:'Gomma',plastic:'Plastica'})){const opt=document.createElement('option');opt.value=value;opt.textContent=label;select.append(opt)}
-   select.onchange=()=>{if(active)apply(active)};row.append(select);host.querySelector('[data-parts]').append(row);selects.push(select);
+   select.onchange=()=>{if(active)apply(active)};row.append(select);host.querySelector('[data-parts]').append(row);selects.push(select);partRows.push(row);
   });
 
   const calibration=document.createElement('div');
@@ -89,17 +91,78 @@ async function open(id,host){
   const axes=new T.AxesHelper(radius*.38);scene.add(axes);
   const marker=()=>{const v=fields.map(f=>f.valueAsNumber);axes.visible=enable.checked&&v.every(Number.isFinite);if(axes.visible){axes.position.set(...v.slice(0,3));axes.rotation.set(...v.slice(3).map(n=>-T.MathUtils.degToRad(n)))}};
   fields.forEach(f=>f.oninput=marker);enable.onchange=marker;marker();
+  let readShared=()=>undefined,pickSharedPoint=null;
+  if(window.VSSharedHinge&&(category==='cerniera'||priorShared)){
+   const section=document.createElement('details');section.style.cssText='margin-top:14px;border-top:1px solid #ccd5da;padding:12px 0';
+   section.innerHTML='<summary><strong>Calibrazione cerniera condivisa vetro-vetro</strong></summary><p class="small">Usa le coordinate del GLB originale: datum A e B al punto quotato di ciascuna lavorazione sul piano medio del vetro, due punti del perno verticale, orientamento XYZ del GLB nel sistema della lastra A. Inserisci i dati misurati; non modificano tagli o fori.</p><label><input type="checkbox" data-shared-enabled> Usa GLB condiviso calibrato</label><div data-shared-vectors></div><div data-shared-fields style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px"></div><p class="small">Assegna ogni componente nella lista soprastante a lato A, lato B o perno fisso. Il sistema rifiuta montaggi incompatibili; la calibrazione rimane da verificare fisicamente.</p>';
+   host.querySelector('[data-save]').before(section);
+   const pickStatus=document.createElement('p');pickStatus.className='small';pickStatus.setAttribute('role','status');section.append(pickStatus);
+   const enabled=section.querySelector('[data-shared-enabled]');enabled.checked=priorShared?.version===1;section.open=enabled.checked;
+   const vectorFields={},scalarFields={},roleFields=[];
+   const input=(parent,label,initial,step='0.1')=>{
+    const row=document.createElement('label');row.className='small';row.textContent=label;
+    const field=document.createElement('input');field.type='number';field.step=step;field.className='field';field.value=initial??'';row.append(field);parent.append(row);return field;
+   };
+   for(const [key,label] of [['a','Datum A'],['b','Datum B'],['axisStart','Punto asse 1'],['axisEnd','Punto asse 2'],['rotation','Rotazione XYZ (°)']]){
+    const heading=document.createElement('p');heading.className='small';heading.textContent=label;section.querySelector('[data-shared-vectors]').append(heading);
+    const row=document.createElement('div');row.style.cssText='display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px';section.querySelector('[data-shared-vectors]').append(row);
+    vectorFields[key]=['X','Y','Z'].map((axis,i)=>input(row,axis,priorShared?.[key]?.[i]));
+    if(key!=='rotation'){
+     const pick=document.createElement('button');pick.type='button';pick.className='btn';pick.textContent='Preleva '+label+' dal 3D';
+     pick.onclick=()=>{pickStatus.textContent='Seleziona un punto sulla geometria nel riquadro 3D; correggi le quote se il datum è interno.';canvas.style.cursor='crosshair';
+      pickSharedPoint=point=>{vectorFields[key].forEach((f,i)=>{f.value=point.getComponent(i).toFixed(3);f.dispatchEvent(new Event('input'))});pickStatus.textContent=label+' acquisito: verifica il riferimento numerico.';canvas.style.cursor='';pickSharedPoint=null};
+     };section.querySelector('[data-shared-vectors]').append(pick);
+    }
+   }
+   const scalars=section.querySelector('[data-shared-fields]');
+   for(const [key,label,initial] of [['scale','Scala (mm per unità GLB)',1],['thicknessA','Spessore A (mm)',''],['thicknessB','Spessore B (mm)',''],['yaw','Rotazione B rispetto ad A (°)','']])scalarFields[key]=input(scalars,label,priorShared?.[key]??initial,key==='scale'?'0.001':'0.1');
+   for(const [key,label,initial] of [['edgeA','Bordo A','right'],['edgeB','Bordo B','left']]){
+    const row=document.createElement('label');row.className='small';row.textContent=label;
+    const select=document.createElement('select');select.className='field';
+    for(const [value,name] of [['left','Sinistro'],['right','Destro']])select.add(new Option(name,value));
+    select.value=priorShared?.[key]??initial;row.append(select);scalars.append(row);scalarFields[key]=select;
+   }
+   const markerColors={a:0x168f96,b:0xe37c26,axisStart:0x704bbe,axisEnd:0x704bbe},points={};
+   for(const [key,color] of Object.entries(markerColors)){const marker=new T.Mesh(new T.SphereGeometry(radius*.014,12,10),new T.MeshBasicMaterial({color,depthTest:false}));marker.renderOrder=10;scene.add(marker);points[key]=marker}
+   const axisLine=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x704bbe,depthTest:false}));axisLine.renderOrder=10;scene.add(axisLine);
+   const markerUpdate=()=>{
+    for(const [key,node] of Object.entries(points)){const v=vectorFields[key].map(f=>f.valueAsNumber);node.visible=enabled.checked&&v.every(Number.isFinite);if(node.visible)node.position.set(...v)}
+    axisLine.visible=points.axisStart.visible&&points.axisEnd.visible;if(axisLine.visible){axisLine.geometry.dispose();axisLine.geometry=new T.BufferGeometry().setFromPoints([points.axisStart.position,points.axisEnd.position])}
+   };
+   for(const fields of Object.values(vectorFields))for(const field of fields)field.addEventListener('input',markerUpdate);
+   const legend=document.createElement('p');legend.className='small';legend.textContent='Riferimenti visivi: A turchese, B arancio, asse viola.';section.append(legend);
+   const selectedPart=new T.BoxHelper(root,0xf6a21a);selectedPart.visible=false;scene.add(selectedPart);
+   let previousValid=false;try{previousValid=!!window.VSSharedHinge.match(root,priorShared)}catch{}
+   for(const [i,row] of partRows.entries()){
+    const select=document.createElement('select');select.className='field';select.setAttribute('aria-label','Ruolo cerniera componente '+(i+1));
+    for(const [value,name] of [['','Assegna componente…'],['A','Lato A'],['B','Lato B'],['pin','Perno / parte fissa']])select.add(new Option(name,value));
+    select.value=previousValid?priorShared.parts[i].role:'';row.append(select);roleFields.push(select);
+    select.onfocus=()=>{selectedPart.setFromObject(meshes[i]);selectedPart.visible=true};
+    select.onblur=()=>{selectedPart.visible=false};
+   }
+   const showRoles=()=>{roleFields.forEach(f=>f.style.display=enabled.checked?'':'none');if(!enabled.checked){pickSharedPoint=null;canvas.style.cursor='';pickStatus.textContent=''}markerUpdate()};enabled.onchange=showRoles;showRoles();
+   readShared=()=>{
+    if(!enabled.checked)return null;
+    const data={version:1,parts:meshes.map((mesh,i)=>({...window.VSSharedHinge.identity(mesh),role:roleFields[i].value}))};
+    for(const [key,fields] of Object.entries(vectorFields))data[key]=fields.map(f=>f.valueAsNumber);
+    for(const [key,field] of Object.entries(scalarFields))data[key]=field.tagName==='SELECT'?field.value:field.valueAsNumber;
+    return window.VSSharedHinge.match(root,data).c;
+   };
+  }
   const a={renderer,scene,root,meshes,originals,selects,environment,frame:0,observer:null};active=a;
   a.observer=new MutationObserver(()=>{if(!host.isConnected)close()});a.observer.observe(document.body,{childList:true,subtree:true});
-  let last=null;canvas.onpointerdown=e=>{last=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};canvas.onpointerup=canvas.onpointercancel=()=>last=null;
+  let last=null;canvas.onpointerdown=e=>{
+   if(pickSharedPoint){const rect=canvas.getBoundingClientRect(),ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),camera);const hit=ray.intersectObject(root,true)[0];if(hit)pickSharedPoint(hit.point);return}
+   last=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)
+  };canvas.onpointerup=canvas.onpointercancel=()=>last=null;
   canvas.onpointermove=e=>{if(!last)return;az-=(e.clientX-last[0])*.012;el=Math.max(-1.45,Math.min(1.45,el+(e.clientY-last[1])*.012));last=[e.clientX,e.clientY]};
   canvas.addEventListener('wheel',e=>{e.preventDefault();distance=Math.max(radius*.5,Math.min(radius*12,distance*Math.exp(e.deltaY*.001)))},{passive:false});
   const tick=()=>{if(active!==a)return;const w=Math.max(1,canvas.clientWidth),h=Math.max(1,canvas.clientHeight);if(canvas.width!==Math.round(w*renderer.getPixelRatio())||canvas.height!==Math.round(h*renderer.getPixelRatio()))renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();camera.position.set(center.x+distance*Math.cos(el)*Math.sin(az),center.y+distance*Math.sin(el),center.z+distance*Math.cos(el)*Math.cos(az));camera.lookAt(center);renderer.render(scene,camera);a.frame=requestAnimationFrame(tick)};tick();
   const save=host.querySelector('[data-save]'),status=host.querySelector('[data-status]');
   save.onclick=async()=>{if(!confirm('Salvare finiture e riferimento di montaggio? Le lavorazioni non cambiano. Verifica il montaggio prima della produzione.'))return;save.disabled=true;selects.forEach(s=>s.disabled=true);try{
    // Patch only the material JSON in the original GLB; preserve all binary geometry and node transforms.
-   const out=patchGlb(bytes,{enabled:enable.checked,values:fields.map(f=>f.valueAsNumber),plane:plane.value},meshes.map((mesh,i)=>({name:mesh.name,finish:selects[i].value})));
-   const result=await fetch('/api/technical-accessories/'+encodeURIComponent(id)+'/files/glb',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream'},body:out});if(!result.ok)throw Error('Salvataggio non riuscito (HTTP '+result.status+')');window.VS?.invalidateTechnicalAsset?.(id);status.textContent='Finiture e montaggio salvati. Quote e geometrie invariate.';save.disabled=true;return;
+   const out=patchGlb(bytes,{enabled:enable.checked,values:fields.map(f=>f.valueAsNumber),plane:plane.value},meshes.map((mesh,i)=>({name:mesh.name,finish:selects[i].value})),readShared());
+   const result=await fetch('/api/technical-accessories/'+encodeURIComponent(id)+'/files/glb',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream'},body:out});if(!result.ok)throw Error('Salvataggio non riuscito (HTTP '+result.status+')');window.VS?.invalidateTechnicalAsset?.(id);status.textContent='Finiture e calibrazione salvate. Quote e geometrie invariate.';save.disabled=true;return;
   }catch(e){status.textContent=e.message;save.disabled=false;selects.forEach(s=>s.disabled=false)}};
  }catch(e){if(token===generation&&host.isConnected){close();host.textContent='Anteprima non disponibile: '+e.message}}
 }

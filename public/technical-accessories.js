@@ -658,6 +658,6 @@ function place(){
  if(typeof pickerContext==='function')pickerContext();
  notify(placements.length===1?'Accessorio applicato':placements.length+' accessori applicati');
 }
-function previewModel(){const host=$('taPreview');if(host&&S.selected?.id){if(!window.VSTechPreview)return notify('Modulo anteprima non disponibile');window.VSTechPreview.open(S.selected.id,host)}}
+function previewModel(){const host=$('taPreview');if(host&&S.selected?.id){if(!window.VSTechPreview)return notify('Modulo anteprima non disponibile');window.VSTechPreview.open(S.selected.id,host,S.selected.category)}}
 window.VSTech={standardHoleSpec,previewModel,version:'20261127-exact-notches',library,render:refresh,open,create,save,upload,regenerateGlb,download,deleteItem,addHole,dropHole,dropCutout,movePattern,extractDXF,importPackage,autoImport,inspectDwg,downloadOriginalDxf,chooseCandidate,selectLayer,exportDxf,picker,updatePicker,previewPlacement,changePlacement,cancelPlacement,editPlacement,pickPoint,updateSeries,queueSeries,distributeEqually,queuePlacement,removePlacement,place,parseDXF};
 })();
