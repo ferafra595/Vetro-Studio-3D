@@ -733,3 +733,20 @@ test('report export includes every final conflict, is printable and escapes HTML
  assert.match(api.assemblyReportFilename(report),/^controllo-geometrico-[a-zA-Z0-9_-]+$/);
  assert.equal(api.assemblyReportRows(report).filter(r=>r[0]==='Incompatibilità').length,15);
 });
+
+test('saved shared shower assembly roundtrip preserves manufacturing geometry, cost and undo after a verified move',()=>{
+ const original=setup(angular(90,10,0,12));
+ assert.ok(original.api.linkSharedFitting('hinge','b',10,true,{angle:90,edge:'left',offsetY:25,sheet:secondSheet}).ok);
+ const saved=JSON.stringify(original.m),reopened=setup(o=>o.splice(0,o.length,...JSON.parse(saved).objects));
+ const {api,m,U}=reopened;
+ const shapes=()=>JSON.stringify([api.technicalGlassShape(reopened.a),api.technicalGlassShape(reopened.b),api.technicalHoles(reopened.a),api.technicalHoles(reopened.b)]);
+ const before=JSON.stringify(m),geometry=shapes(),cost=api.pricingModel().accessories;
+ api.exportDXF('b');const dxf=reopened.downloaded.data;
+ const target={x:reopened.a.x+600,y:reopened.a.y+50,z:1200,rx:0,ry:90,rz:0};
+ assert.ok(api.assemblyGroupTransform('a',target,{preview:true,checkPath:true,clearanceMm:5}).ok);
+ assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,0);
+ const moved=api.assemblyGroupTransform('a',target,{checkPath:true,clearanceMm:5});
+ assert.ok(moved.ok,moved.error);assert.equal(shapes(),geometry);assert.equal(api.pricingModel().accessories,cost);
+ api.exportDXF('b');assert.equal(reopened.downloaded.data,dxf);
+ assert.ok(api.undo());assert.equal(JSON.stringify(m),before);assert.ok(api.redo());assert.equal(shapes(),geometry);
+});

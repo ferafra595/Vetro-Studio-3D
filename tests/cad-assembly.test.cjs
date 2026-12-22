@@ -6,7 +6,7 @@ function fixture(objects){
  const m={objects:structuredClone(objects),studio:{category:'libero',settings:{}}},U={selected:'p',undo:[],redo:[]},S={current:{model:m},view:'designer'};
  let seq=0,refreshes=0;
  const env={m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'||o.kind==='mirror'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),refresh:()=>refreshes++};
- const api=vm.runInNewContext(range('function historySnapshot()','function push(')+range('function sharedFittings(','function sharedPanelEligible(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('function panelVector(','function moveTechnicalAccessory(')+range('const cadGlassMaterials=','window.VSCADBridge=')+';({assemblyTransform,cadManagePanel,undo,redo,remember,attachmentTree})',env);
+ const api=vm.runInNewContext(range('function historySnapshot()','function push(')+range('function sharedFittings(','function sharedPanelEligible(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('function panelVector(','function moveTechnicalAccessory(')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function projectAssemblyIssue(','function productionReport(')+';({assemblyTransform,cadManagePanel,undo,redo,remember,attachmentTree})',env);
  return {m,U,api,get refreshes(){return refreshes}};
 }
 const panel={id:'p',kind:'glass',name:'Lastra',x:500,y:500,z:0,w:1000,h:1000,d:10,rx:0,ry:0,rz:0,holes:[{x:100,y:100,r:5,patternId:'series'}]};
@@ -50,4 +50,49 @@ test('duplicate remaps every nested attachment and undo/redo restore the whole p
 });
 test('undo restores absent type and redo restores the new type',()=>{
  const {m,api}=fixture([panel]);api.remember();m.type='scala';assert.ok(api.undo());assert.equal(Object.hasOwn(m,'type'),false);assert.ok(api.redo());assert.equal(m.type,'scala');
+});
+
+test('single assembly rejects unsafe coordinates and corrupted source poses without history mutation',()=>{
+ for(const bad of [{x:1e308},{x:1e7+1},{ry:36001},{rz:Infinity},{x:null}]){
+  const f=fixture([panel,fitting,child]),before=JSON.stringify(f.m);
+  assert.equal(f.api.assemblyTransform('p',{...pose,...bad}).ok,false);
+  assert.equal(JSON.stringify(f.m),before);assert.equal(f.U.undo.length,0);assert.equal(f.refreshes,0);
+ }
+ for(const items of [[{...panel,x:null},fitting],[panel,{...fitting,x:NaN}],[panel,fitting,{...child,x:1e7}]]){
+  const f=fixture(items),before=JSON.stringify(f.m);
+  assert.equal(f.api.assemblyTransform('p',pose).ok,false);
+  assert.equal(JSON.stringify(f.m),before);assert.equal(f.U.undo.length,0);
+ }
+});
+test('single assembly rejects duplicate IDs, orphan references and independently moving a child pane',()=>{
+ for(const items of [
+  [panel,fitting,{...child,id:'p'}],
+  [panel,fitting,{...child,attachTo:'gone'}],
+  [panel,fitting,{...child,id:'orphan',attachTo:'orphan'}],
+  [{...panel,attachTo:'parent'},{...panel,id:'parent'},fitting]
+ ]){
+  const f=fixture(items),before=JSON.stringify(f.m);
+  assert.equal(f.api.assemblyTransform('p',pose).ok,false);
+  assert.equal(JSON.stringify(f.m),before);assert.equal(f.U.undo.length,0);
+ }
+});
+test('unchanged positioning does not consume undo or discard redo',()=>{
+ const f=fixture([panel,fitting,child]);
+ assert.ok(f.api.assemblyTransform('p',pose).ok);assert.ok(f.api.undo());
+ const before=JSON.stringify(f.m),result=f.api.assemblyTransform('p',{x:panel.x,y:panel.y,z:panel.z,rx:0,ry:0,rz:0});
+ assert.ok(result.ok);assert.ok(result.unchanged);assert.equal(JSON.stringify(f.m),before);
+ assert.equal(f.U.undo.length,0);assert.equal(f.U.redo.length,1);assert.ok(f.api.redo());
+});
+test('delete removes indirect secondary mounts and nested fittings, preserves other pane and supports undo/redo',()=>{
+ const second={...panel,id:'second',attachTo:'p',x:1600};
+ const other={...panel,id:'other',x:2700};
+ const shared={...fitting,id:'shared',attachTo:'other',sharedMount:{panelId:'second'}};
+ const nested={...child,id:'nested',attachTo:'shared'};
+ const f=fixture([panel,second,other,shared,nested]),before=JSON.stringify(f.m);
+ assert.equal(f.api.cadManagePanel('delete','p').ok,false);
+ assert.equal(JSON.stringify(f.m),before);
+ assert.ok(f.api.cadManagePanel('delete','p',{confirmLinked:true}).ok);
+ assert.deepEqual(Array.from(f.m.objects,o=>o.id),['other']);
+ assert.equal(f.U.undo.length,1);assert.ok(f.api.undo());assert.equal(JSON.stringify(f.m),before);
+ assert.ok(f.api.redo());assert.deepEqual(Array.from(f.m.objects,o=>o.id),['other']);
 });

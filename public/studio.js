@@ -40,6 +40,23 @@ function attachmentTree(objects,id){
  }
  return {descendants,ids:seen}
 }
+// Deleting an attachment branch also removes every fitting whose secondary
+// mount would otherwise point to a deleted pane, plus its own descendants.
+function assemblyDeletionIds(objects,id){
+ const tree=attachmentTree(objects,id);if(tree.error)return tree;
+ const ids=new Set(tree.ids);
+ let changed=true;
+ while(changed){
+  changed=false;
+  for(const o of objects){
+   if(ids.has(o.id)||!o.sharedMount||!ids.has(o.sharedMount.panelId))continue;
+   const branch=attachmentTree(objects,o.id);if(branch.error)return branch;
+   for(const member of branch.ids)if(!ids.has(member)){ids.add(member);changed=true}
+  }
+ }
+ return {ids};
+}
+
 function push(a,kind,name,x,y,z,w,h,d,ext={}){a.push(object(kind,name,x,y,z,w,h,d,ext));return a[a.length-1]}
 const VEC=(x,z)=>({x,z}),shift=(p,d,a)=>VEC(p.x+d.x*a,p.z+d.z*a);
 function runStairs(c,describe=null){
@@ -912,12 +929,15 @@ function assemblyTransform(id,values,options={}){
  if(sharedFittings(id).length)return {ok:false,error:'Lastra con cerniera condivisa: usa Sposta gruppo collegato, oppure scollega il secondo lato'};
  if(panel.stairBinding||panel.stairAuto||panel.balustradeBinding||panel.storefrontBinding||panel.showerBinding||panel.doorBinding)return {ok:false,error:'Lastra vincolata al modello: modifica la suddivisione nel CAD guidato'};
  if(panel.curve||panel.foldRoot||panel.foldPartner||panel.openingType==='fold'||panel.openingType==='curve')return {ok:false,error:'Lastra curva o pieghevole: usa le impostazioni del modello'};
+ const integrity=projectAssemblyIssue(model().objects);if(integrity)return {ok:false,error:integrity};
+ if(panel.attachTo)return {ok:false,error:'Lastra collegata: sposta il suo elemento di riferimento'};
  const keys=['x','y','z','rx','ry','rz'];
- if(keys.some(k=>!Number.isFinite(values[k])))return {ok:false,error:'Inserisci coordinate e angoli numerici'};
+ if(!assemblyValidPose(values,true))return {ok:false,error:'Inserisci coordinate e angoli validi'};
  const before=structuredClone(panel),next={...panel,...Object.fromEntries(keys.map(k=>[k,mm(values[k])]))};
  const tree=attachmentTree(model().objects,id),updates=[];
  if(tree.error)return {ok:false,error:tree.error};
  const children=tree.descendants;
+ if([panel,...children].some(o=>!assemblyValidPose(o)))return {ok:false,error:'Coordinate non valide nell’assemblaggio'};
  if(children.some(p=>p.sharedMount||sharedFittings(p.id).length))return {ok:false,error:'Assemblaggio con ferramenta condivisa: usa Sposta gruppo collegato, oppure scollega prima il secondo lato'};
  if(children.some(part=>part.stairBinding||part.stairAuto||part.balustradeBinding||part.storefrontBinding||part.showerBinding||part.doorBinding||part.curve||part.foldRoot||part.foldPartner))return {ok:false,error:'Elemento collegato vincolato a un modello: modifica dal CAD guidato'};
  const Three=T(),rotationChanged=keys.slice(3).some(k=>N(before[k])!==N(next[k]));
@@ -936,7 +956,7 @@ function assemblyTransform(id,values,options={}){
    change={x:mm(newParent.x+world[0]),y:mm(newParent.y+world[1]),z:mm(newParent.z+world[2])};
    if(rotationChanged){const q=quat(newParent).multiply(quat(oldParent).invert()).multiply(quat(part)),e=new Three.Euler().setFromQuaternion(q,'XYZ');Object.assign(change,{rx:mm(e.x*180/Math.PI),ry:mm(e.y*180/Math.PI),rz:mm(e.z*180/Math.PI)})}
   }
-  if(Object.values(change).some(v=>!Number.isFinite(v)))return {ok:false,error:'Coordinate non valide in un elemento collegato'};
+  if(!assemblyValidPose({...part,...change}))return {ok:false,error:'Coordinate non valide in un elemento collegato'};
   updates.push([part,change]);poses.set(part.id,{...part,...change});
  }
  if((options.checkCollision||options.checkPath||options.route||options.findRoute||margin>0)&&model().studio.category==='libero'){
@@ -945,9 +965,13 @@ function assemblyTransform(id,values,options={}){
   if(!check.ok)return check;
   if(options.preview)return {...check,count:tree.ids.size};
  }else if(options.preview)return {ok:false,error:'Controllo posizione disponibile nel progetto libero'};
+ if(keys.every(k=>N(panel[k])===next[k])&&updates.every(([part,change])=>Object.keys(change).every(k=>N(part[k])===change[k])))return {ok:true,unchanged:true};
  remember();doorPreviews.clear();Object.assign(panel,next);
  for(const [part,change] of updates)Object.assign(part,change);
  U.selected=id;refresh(true);return {ok:true};
+}
+function assemblyValidPose(o,requiredRotation=false){
+ return !!o&&['x','y','z'].every(k=>Number.isFinite(o[k])&&Math.abs(o[k])<=1e7)&&['rx','ry','rz'].every(k=>!requiredRotation&&o[k]==null||Number.isFinite(o[k])&&Math.abs(o[k])<=36000);
 }
 // Only a rigid movement of the entire connected component is allowed for shared hinges.
 function assemblyGroupMembers(id,objects=model().objects){
@@ -971,14 +995,14 @@ function assemblyGroupMembers(id,objects=model().objects){
  const members=objects.filter(o=>ids.has(o.id));
  if(members.some(o=>o.attachTo&&!ids.has(o.attachTo)||o.sharedMount&&(!hinges.has(o.id)||!panelIds.has(o.sharedMount.panelId))))return fail('Vincoli esterni al gruppo');
  if(members.some(o=>o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.curve||o.foldRoot||o.foldPartner||o.openingType==='fold'||o.openingType==='curve'))return fail('Gruppo con elementi vincolati: modifica dal CAD guidato');
- if(members.some(o=>!['x','y','z'].every(k=>Number.isFinite(o[k]))||['rx','ry','rz'].some(k=>o[k]!=null&&!Number.isFinite(o[k]))))return fail('Posizione non valida nel gruppo');
+ if(members.some(o=>!assemblyValidPose(o)))return fail('Posizione non valida nel gruppo');
  return {ok:true,panel,panels,ids,members,hinges:[...hinges].map(id=>byId.get(id))};
 }
 function assemblyGroupTransform(id,values,options={}){
  const margin=assemblyClearanceValue(options.clearanceMm);if(margin===null)return assemblyClearanceError();
  const fail=error=>({ok:false,error}),group=assemblyGroupMembers(id);if(!group.ok)return group;
  const keys=['x','y','z','rx','ry','rz'];
- if(keys.some(k=>!Number.isFinite(values?.[k]))||['x','y','z'].some(k=>Math.abs(values[k])>1e7)||Math.abs(values.ry)>36000)return fail('Inserisci coordinate e angoli validi');
+ if(!assemblyValidPose(values,true))return fail('Inserisci coordinate e angoli validi');
  if(Math.abs(values.rx)>1e-8||Math.abs(values.rz)>1e-8)return fail('Le cerniere condivise devono restare verticali: ruota solo attorno all’asse Y');
  const {panel,panels,members,hinges}=group,delta=values.ry-N(panel.ry),rotation=delta*Math.PI/180;
  const unchanged=keys.every(k=>Math.abs(values[k]-N(panel[k]))<1e-9);
@@ -1009,7 +1033,7 @@ function assemblyGroupTransform(id,values,options={}){
   Object.assign(next,{x:mm(owner.x+x),y:mm(owner.y+y),z:mm(owner.z+z),rx:N(owner.rx),ry:N(owner.ry),rz:N(owner.rz)});
  }
  const candidate=model().objects.map(o=>poses.get(o.id)||o);
- if([...poses.values()].some(o=>['x','y','z'].some(k=>!Number.isFinite(o[k]))||['rx','ry','rz'].some(k=>o[k]!=null&&!Number.isFinite(o[k]))))return fail('Coordinate non valide dopo la trasformazione');
+ if([...poses.values()].some(o=>!assemblyValidPose(o)))return fail('Coordinate non valide dopo la trasformazione');
  // The manufacturing pattern is unchanged; sharedMountPlan rechecks the candidate
  // relative edge geometry, the original local patterns and the exact secondary datum.
  for(const h of hinges){
@@ -5064,7 +5088,7 @@ function edit(id,key,val){
  return true;
 }
 function duplicate(){let o=model().objects.find(o=>o.id===U.selected);if(!o)return;if(['glass','mirror'].includes(o.kind)){const result=cadManagePanel('duplicate',o.id);if(!result.ok)toast(result.error);return result.ok;}if(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(o))return toast('Elemento fisso del modello');if(o.technicalSpec)return toast('Per duplicare una lavorazione tecnica, seleziona la lastra e inserisci una nuova istanza dalla libreria');remember();let copy=structuredClone(o);copy.id=uid();copy.x+=140;copy.name+=' (copia)';model().objects.push(copy);U.selected=copy.id;refresh(true)}
-function remove(){if(!U.selected)return;const selected=model().objects.find(o=>o.id===U.selected);if(selected&&['glass','mirror'].includes(selected.kind)){if(model().objects.some(o=>mountOnPanel(o,selected.id))&&!confirm('Eliminare anche tutti gli accessori collegati alla lastra?'))return false;const result=cadManagePanel('delete',selected.id,{confirmLinked:true});if(!result.ok)toast(result.error);return result.ok;}if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');const tree=attachmentTree(model().objects,U.selected);if(tree.error)return toast(tree.error);if(tree.descendants.length&&!confirm('Eliminare anche tutti gli elementi collegati?'))return false;remember();model().objects=model().objects.filter(o=>!tree.ids.has(o.id));U.selected=null;refresh(true);return true}
+function remove(){if(!U.selected)return;const selected=model().objects.find(o=>o.id===U.selected);if(selected&&['glass','mirror'].includes(selected.kind)){if(model().objects.some(o=>mountOnPanel(o,selected.id))&&!confirm('Eliminare anche tutti gli accessori collegati alla lastra?'))return false;const result=cadManagePanel('delete',selected.id,{confirmLinked:true});if(!result.ok)toast(result.error);return result.ok;}if(model().objects.some(o=>o.id===U.selected&&(o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated)))return toast('Modifica il numero di lastre o borchie dal CAD guidato del modello');if(isFixedEnvironment(model().objects.find(o=>o.id===U.selected)))return toast('Elemento fisso del modello');const tree=assemblyDeletionIds(model().objects,U.selected);if(tree.error)return toast(tree.error);if(tree.ids.size>1&&!confirm('Eliminare anche tutti gli elementi collegati?'))return false;remember();model().objects=model().objects.filter(o=>!tree.ids.has(o.id));U.selected=null;refresh(true);return true}
 function applyModernScene(){remember();for(const o of model().objects){if(o.kind==='wall')o.environmentColor='#b7b7b7';if(['floor','balcony'].includes(o.kind))o.environmentColor='#c3bcae';if(o.kind==='stair')o.environmentColor='#b88c64'}refresh(true)}
 function finish(f){let o=model().objects.find(o=>o.id===U.selected);if(!isFixedEnvironment(o))return toast('Seleziona un elemento ambientale');const color=architecturalFinishes.find(([key])=>key===f)?.[2];if(color)edit(o.id,'environmentColor',color)}
 function shapeEditor(){
@@ -5477,7 +5501,7 @@ function cadManagePanel(action,id,data={}){
   if(action==='create'&&(![data.width,data.height].every(v=>Number.isFinite(v)&&v>0&&v<=30000)))return fail('Misure non valide (massimo 30000 mm)');
  }
  if(action==='rename'&&!String(data.name||'').trim())return fail('Nome obbligatorio');
- if(action==='delete')for(const part of shared){const branch=attachmentTree(model().objects,part.id);if(branch.error)return fail(branch.error);for(const member of branch.ids)tree.ids.add(member)}
+ if(action==='delete'){const removal=assemblyDeletionIds(model().objects,id);if(removal.error)return fail(removal.error);if(removal.ids.size>1&&data.confirmLinked!==true)return fail('Conferma anche l’eliminazione degli accessori collegati');tree.ids=removal.ids}
  remember();
  let result=source;
  if(action==='create'){

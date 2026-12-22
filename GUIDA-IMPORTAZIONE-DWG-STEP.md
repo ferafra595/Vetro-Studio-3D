@@ -262,3 +262,18 @@ positivo, esportare il report, salvare e riaprire la commessa, confrontare
 gli elaborati DXF/DWG con il disegno approvato. Verificare anche la resa
 dei GLB reali, le quote e i requisiti dichiarati dalla vetreria.
 Il superamento dei test sintetici non sostituisce questa prova.
+
+### Stabilità degli assemblaggi e riapertura
+- Gli spostamenti rifiutano coordinate fuori dal dominio CAD (±10 000 000 mm,
+  angoli ±36 000°), valori non numerici e pose non valide nei componenti.
+  Il percorso continuo conserva il suo limite di 360° per singolo movimento.
+- Prima dello spostamento viene verificato il grafo dei collegamenti: ID
+  duplicati, riferimenti mancanti e cicli non devono produrre mutazioni.
+  Una lastra dipendente si sposta dal riferimento padre, non isolatamente.
+- L'eliminazione di una gerarchia include le cerniere che perdono la seconda
+  lastra e i relativi discendenti, senza eliminare la lastra primaria esterna.
+  Un comando rifiutato o uno spostamento invariato non consuma la cronologia.
+- Il collaudo sintetico serializza e ricarica una commessa con due vetri a 90°,
+  spessori diversi e lavorazioni distinte; verifica spostamento, costo,
+  geometria locale, DXF invariato e annullamento/ripristino. Non equivale
+  a una prova su commesse del cliente o al collaudo del salvataggio remoto.
