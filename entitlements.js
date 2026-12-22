@@ -10,7 +10,7 @@ export function planAllows(policy,path,method){
  if(/^\/api\/business\/jobs\/[\w-]+$/.test(path)&&method==='PATCH')return true;
  const read=method==='GET'||method==='HEAD';
  if(read)return true;
- if(/^\/api\/(export-dwg|technical-accessories)(\/|$)/.test(path))return false;
+ if(/^\/api\/(export-dwg|technical-accessories|production-profiles)(\/|$)/.test(path))return false;
  if(/^\/api\/business\/(offers|jobs|operations|production|agenda|costs|stock|suppliers|purchases|documents|receipts|job-payments|supplier-bills|supplier-payments|fiscal-profile|client-tax|staff)(\/|$)/.test(path))return false;
  return true;
 }

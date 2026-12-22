@@ -50,3 +50,11 @@ CREATE TABLE IF NOT EXISTS technical_accessories (
  UNIQUE (tenant_id,code)
 );
 CREATE INDEX IF NOT EXISTS idx_technical_tenant ON technical_accessories(tenant_id,name);
+
+-- Reusable production limits, isolated by workshop; archived entries are retained.
+CREATE TABLE IF NOT EXISTS vs_production_profiles (
+ id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL,
+ material TEXT NOT NULL, thickness REAL NOT NULL, profile TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, archived_at TEXT
+);
+CREATE INDEX IF NOT EXISTS vs_production_profiles_tenant ON vs_production_profiles(tenant_id,archived_at,material,thickness);

@@ -339,3 +339,16 @@ test('production export checks the same preserved bulges written to DXF',async()
  f.api.exportDXF('b');assert.match(f.downloaded.data,/LWPOLYLINE/);assert.match(f.downloaded.data,/\n42\n0\.414213/);
  b.productionProfile.limits.edge=5.1;assert.match(f.api.panelDeliveryIssue(b,true),/minimo 5.1 mm/);
 });
+
+test('workshop drawing preserves analytic arcs and labels the machining references',()=>{
+ const ctx=vm.createContext({Math,Number,esc:String,N:v=>Number(v)});
+ ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);
+ const api=vm.runInContext(range('function workshopPath(','function exportWorkshopSheet(')+';({workshopPath,workshopProfileTable,workshopDrawing})',ctx);
+ const profile={points:[[0,0],[100,0],[100,200],[0,200]],bulges:[Math.tan(Math.PI/8),0,0,0]};
+ const snapshot=JSON.stringify(profile);
+ assert.match(api.workshopPath(profile),/A [\d.]+ [\d.]+ 0 0 0 100 0/);
+ assert.match(api.workshopProfileTable(profile,'Contorno'),/Arco R 70.711 · 90°/);
+ const svg=api.workshopDrawing({w:100,h:200},null,[{x:50,y:100,r:5}],{profiles:{outline:profile,voids:[]}});
+ assert.match(svg,/100 mm/);assert.match(svg,/200 mm/);assert.match(svg,/>F1</);assert.match(svg,/>P1</);
+ assert.equal(JSON.stringify(profile),snapshot);
+});

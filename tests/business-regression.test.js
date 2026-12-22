@@ -61,3 +61,15 @@ test('backup inspection rejects malformed, empty and cross-tenant payloads',()=>
  assert.throws(()=>technicalKey('ta','../tb','dwg'));
  assert.throws(()=>technicalKey('ta','a','exe'));
 });
+
+test('production profile permissions and plan restrictions',()=>{
+ const path='/api/production-profiles';
+ assert.equal(allowed('tecnico',path,'GET'),true);
+ assert.equal(allowed('tecnico',path,'POST'),false);
+ assert.equal(allowed('tecnico',path+'/id','DELETE'),false);
+ assert.equal(allowed('produzione',path,'GET'),false);
+ assert.equal(allowed('titolare',path,'POST'),true);
+ assert.equal(planAllows(planPolicy('professional'),path,'GET'),true);
+ assert.equal(planAllows(planPolicy('professional'),path,'POST'),false);
+ assert.equal(planAllows(planPolicy('enterprise'),path,'POST'),true);
+});

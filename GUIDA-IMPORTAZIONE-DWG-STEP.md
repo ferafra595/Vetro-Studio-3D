@@ -41,3 +41,21 @@ Con **Configura limiti**, inserire soltanto le quote minime concordate con la ve
 
 ### Archi e diagnostica visiva CAD 2D
 Le distanze fra segmenti, archi circolari, fori e asole sono ora valutate analiticamente sul profilo esportato (inclusi archi dei tagli completamente ripristinati). Se uno scasso modifica un arco e il motore booleano non può ripristinarlo, il confronto resta indicativo e occorre verificare la quota esatta; il controllo preliminare di validità del contorno continua a usare la tassellazione. Nel CAD 2D attivare **Livelli e visibilità → Controllo produzione**: le anomalie sono evidenziate in rosso, con il numero delle violazioni e il primo riferimento nel pannello. Il livello ricalcola sulle lavorazioni in modifica, senza salvare dati o alterare quote e non sostituisce il controllo definitivo prima dell'export.
+
+### Libreria dei profili produttivi e scheda di officina (CAD 5.3)
+
+Nel controllo consegna, aprire **Configura limiti** della lastra. Il titolare Enterprise
+può salvare un nuovo profilo nominativo, dichiarando materiale, spessore, riferimento
+tecnico e almeno un limite. Il tecnico può consultare e applicare i profili compatibili.
+La libreria è separata per vetreria. **Salva limiti** copia i valori nella commessa;
+l'archiviazione di un profilo non modifica i progetti o le revisioni precedenti.
+Per aggiornare un profilo, salvarne uno nuovo e archiviare il precedente.
+
+La scheda di officina HTML contiene disegno indicativo quotato, identificativi F (fori/asole),
+S (contorni interni) e P (vertici, se il contorno non supera 20 punti), coordinate in mm
+rispetto all'origine locale CAD, tratte con raggi e angoli degli archi conservati nel DXF,
+lavorazioni e controllo limiti. Si può stampare o salvare in PDF dal browser.
+Il disegno non è una dima in scala: fanno fede le coordinate e il file CAD verificato.
+Le maschere di scasso sono indicative; la geometria finale è descritta nei contorni.
+I profili sono dichiarazioni della vetreria, non limiti normativi certificati.
+Verificare fisicamente i campioni e gli archi approssimati prima di produrre.

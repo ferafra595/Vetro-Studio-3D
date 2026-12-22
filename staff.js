@@ -6,6 +6,7 @@ export function allowed(role,path,method){
  if(!roles.includes(role))return false;
  if(['/api/me','/api/logout','/api/account/password'].includes(path))return true;
  if(path==='/api/tenant/preferences'&&read(method))return true;
+ if(path==='/api/production-profiles'&&role==='tecnico'&&method==='GET')return true;
  const p=path.replace(/^\/api\//,'');
  if(['commerciale','tecnico','produzione'].includes(role)&&(p==='business/production'||/^business\/production\/[\w-]+\/technical$/.test(p))&&read(method))return true;
  if(['commerciale','tecnico'].includes(role)&&/^business\/production\/[\w-]+\/approve$/.test(p)&&method==='POST')return true;
