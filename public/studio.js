@@ -5241,18 +5241,23 @@ function productionReport(panel,shape=technicalGlassShape(panel),holes=technical
  const scope=panel.productionProfile?.scope;
  if(panel.productionProfile&&(!scope||scope.thickness!==panel.d||scope.material!==cadMaterial(panel)))throw Error('Materiale o spessore diverso dal profilo produzione: riconferma i limiti');
  const cuts=technicalCutouts(panel),base=draftProfile||panel.cadProfile;
+ if(base){
+  const original=draftProfile?shape.outline:panel.shape||[[0,0],[panel.w,0],[panel.w,panel.h],[0,panel.h]];
+  const check=window.VSGeometry.profileConsistency(original,base);if(!check.ok)throw Error(check.error);
+ }
  const arcCount=profile=>(profile?.bulges||[]).filter(b=>Math.abs(b)>1e-9).length;
  // Reuse the exact same profile construction as DXF. Arcs affected by
  // polygon clipping may not be restorable: flag them, never imply precision.
  const profiles={
-  outline:!cuts.length&&base?.points?.length>=3?base:technicalContourProfile(panel,shape.outline),
+  outline:!shape.edgeNotch&&base?base:technicalContourProfile(panel,shape.outline),
   voids:shape.voids.map(p=>technicalContourProfile(panel,p)),
   cuts:cuts.map(p=>technicalContourProfile(panel,p))
  };
  const originalCount=panelMounts(panel.id).reduce((n,p)=>n+(p.technicalSpec?.exactPaths||[]).reduce((m,path)=>m+arcCount(path),0),0);
  const restoredCount=arcCount(profiles.outline)+profiles.voids.reduce((n,p)=>n+arcCount(p),0);
  const cutCount=profiles.cuts.reduce((n,p)=>n+arcCount(p),0);
- const approximate=!!(cuts.length&&arcCount(base)||originalCount>restoredCount||originalCount>cutCount);
+ const technicalRestored=restoredCount-(!shape.edgeNotch&&base?arcCount(base):0);
+ const approximate=!!(shape.edgeNotch&&arcCount(base)||originalCount>technicalRestored||originalCount>cutCount);
  const report=window.VSGeometry.productionCheck(shape,holes,cuts,panel.productionProfile,approximate,profiles);
  return {...report,exactArcs:restoredCount,cutPolys:cuts,profiles,library:panel.productionProfile?.library||null};
 }
@@ -5659,7 +5664,7 @@ window.VSCADBridge={
  if(mounted.length){
   // CAD displays the derived contour, but the saved base must never absorb the cutouts.
   const derived=technicalGlassShape(o);
-  if(!same(derived.outline,outline))return {ok:false,error:'Sagoma con ferramenta montata: modifica le forature o rimuovi gli accessori prima di cambiare il contorno.'};
+  if(!same(derived.outline,outline)&&!(!derived.edgeNotch&&o.cadProfile&&window.VSGeometry.profileConsistency(outline,o.cadProfile).ok))return {ok:false,error:'Sagoma con ferramenta montata: modifica le forature o rimuovi gli accessori prima di cambiare il contorno.'};
   const candidate={...o,holes:manualHoles};
   const check=window.VSGeometry.validate(derived.outline,[...manualHoles,...technicalHoles(o).filter(h=>h.technicalInstanceId)],derived.voids);
   if(!check.ok)return check;
@@ -5667,6 +5672,7 @@ window.VSCADBridge={
   r={ok:true,holes:structuredClone(manualHoles),points:o.shape||[[0,0],[o.w,0],[o.w,o.h],[0,o.h]],width:o.w,height:o.h,bounds:{minX:0,minY:0}};
  }else{
   if(bound&&!same(o.shape||[],outline))return {ok:false,error:'Sagoma vincolata al modello: modifica le misure dal CAD guidato. Le forature restano modificabili.'};
+  if(profile){const check=window.VSGeometry.profileConsistency(outline,profile);if(!check.ok)return check;}
   r=window.VSGeometry.normalize(outline,manualHoles);if(!r.ok)return r;
  }
  const boltIds=r.holes.map(h=>h.stairBoltId).filter(Boolean);
@@ -5703,13 +5709,12 @@ exportDXF=function(panelId,format='dxf',approved=null){
  for(const [i,o] of panels.entries()){
   if(panelId!==undefined&&o.id!==panelId)continue;
   const issue=panelDeliveryIssue(o,true);if(issue)return toast('Esportazione bloccata · '+o.name+': '+issue);
-  let derived;
-  try{derived=technicalGlassShape(o)}catch(error){return toast('Esportazione DXF bloccata per '+o.name+': '+error.message)}
+  let derived,holes,report;
+  try{derived=technicalGlassShape(o);holes=technicalHoles(o);report=productionReport(o,derived,holes)}catch(error){return toast('Esportazione DXF bloccata per '+o.name+': '+error.message)}
   const layer='LASTRA_'+(i+1),pts=derived.outline;
   if(!window.VSGeometry.validate(pts,technicalHoles(o),derived.voids).ok){toast('Esportazione DXF bloccata: geometria non valida '+o.name);return}
-  const profile=!technicalCutouts(o).length&&o.cadProfile?.points?.length>=3?o.cadProfile:technicalContourProfile(o,pts);
-  contour(profile,layer);
-  for(const h of technicalHoles(o)){if(h.type==='slot'&&h.length>2*h.r){contour(window.VSGeometry.slotProfile(h),layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x+offsetX),'20',String(h.y),'30','0','40',String(h.r))}for(const polygon of derived.voids)contour(technicalContourProfile(o,polygon),layer+'_TAGLI');
+  contour(report.profiles.outline,layer);
+  for(const h of holes){if(h.type==='slot'&&h.length>2*h.r){contour(window.VSGeometry.slotProfile(h),layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x+offsetX),'20',String(h.y),'30','0','40',String(h.r))}for(const profile of report.profiles.voids)contour(profile,layer+'_TAGLI');
   if(panelId===undefined)offsetX+=Math.max(o.w,...pts.map(p=>p[0]))+100;
  }
  rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+(approved?'Revisione approvata '+approved.revision:deliveryRevision()));

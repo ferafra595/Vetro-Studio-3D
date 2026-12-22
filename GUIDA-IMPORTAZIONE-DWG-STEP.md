@@ -313,3 +313,22 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
   proprietà delle risorse, inclusi caricamenti obsoleti.
   FPS, memoria GPU e consumo energetico effettivi dipendono dal dispositivo
   e restano da misurare su progetti rappresentativi in un browser reale.
+
+### Coerenza tra sagoma CAD e file produttivi
+- Prima di salvare una sagoma libera o esportare, si confrontano i
+  vertici del contorno con la tassellazione del profilo parametrico.
+  Sono riconosciuti i campionamenti CAD e dei modelli predefiniti;
+  la tolleranza di confronto di 0,002 mm copre l'arrotondamento
+  delle coordinate, non costituisce una tolleranza di produzione.
+  Se il profilo non coincide, l'export viene bloccato: riaprire,
+  verificare le quote e confermare la sagoma nel CAD 2D.
+- Uno scasso interamente interno non sostituisce il contorno
+  parametrico esterno: gli archi rimangono archi DXF nativi, anche
+  con verso dei vertici invertito. DXF/DWG e scheda tecnica usano
+  gli stessi profili impiegati dal controllo distanze.
+- Gli scassi interni devono essere separati tra loro e dal bordo
+  esatto. Contatto, intersezione o posizione esterna sono anomalie
+  geometriche anche senza limiti di officina configurati.
+- Un taglio aperto sul bordo può richiedere ancora la ricostruzione
+  degli archi dopo la sottrazione poligonale; il report mantiene
+  l'avviso di approssimazione e la verifica manuale obbligatoria.

@@ -137,6 +137,26 @@ function tessellateProfile(points,bulges=[],tolerance=.2){
   }
  }if(out.length>3&&dist(out[0],out[out.length-1])<0.11)out.pop();return out;
 }
+// Saved outlines are samples of the exact profile, normalized to 0.001 mm.
+function profileConsistency(outline,profile){
+ const error='Profilo CAD non coerente con la sagoma 2D/3D: riapri e conferma la sagoma nel CAD 2D';
+ try{
+  const valid=p=>Array.isArray(p)&&p.length>=3&&p.length<=300&&p.every(v=>Array.isArray(v)&&v.length===2&&v.every(finite));
+  if(!valid(outline)||!valid(profile?.points))return {ok:false,error};
+  const bulges=profile.bulges??[];
+  if(!Array.isArray(bulges)||bulges.length>profile.points.length||Array.from(bulges).some(b=>!finite(b)))return {ok:false,error};
+  // Accept known CAD and template tessellations, including cyclic starts and reversed rings.
+  for(const tol of [.35,.18,.2,.025]){
+   const sample=tessellateProfile(profile.points,bulges,tol);
+   if(sample.length!==outline.length)continue;
+   const n=sample.length;
+   for(let i=0;i<n;i++)if(dist(sample[0],outline[i])<=.002){
+    for(const direction of [1,-1])if(sample.every((p,j)=>dist(p,outline[(i+direction*j+n)%n])<=.002))return {ok:true};
+   }
+  }
+ }catch(e){return {ok:false,error:error+' · '+e.message}}
+ return {ok:false,error};
+}
 function bulgeFromRadius(a,b,radius,side=1){
  const chord=dist(a,b);if(!finite(radius)||radius<chord/2)throw Error('Raggio inferiore a metà della corda');
  const theta=2*Math.asin(chord/(2*radius));return Math.tan(theta/4)*(side>=0?1:-1);
@@ -362,10 +382,17 @@ function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profi
    record('holes',d,'Foro/asola '+(j+1)+' / '+(i+1),d<=1e-7,{holes:[j,i]});
   }
  }
- for(let i=0;i<voids.length;i++)record('cutEdge',polyDistance(voids[i],outline,false),'Scasso interno '+(i+1),false,{voids:[i],contour:true});
+ for(let i=0;i<voids.length;i++){
+  const p=voids[i],d=polyDistance(p,outline,false);
+  record('cutEdge',d,'Scasso interno '+(i+1),d<=1e-7||!insideExact(p[0].a,outline),{voids:[i],contour:true});
+  for(let j=0;j<i;j++){
+   const distance=polyDistance(p,voids[j]);
+   if(distance<=1e-7)record('cuts',distance,'Scassi interni '+(j+1)+' / '+(i+1),true,{voids:[j,i]});
+  }
+ }
  // Distinct original cut polygons: conservative if they extend outside glass.
  for(let i=0;i<cutPolys.length;i++)for(let j=0;j<i;j++)record('cuts',polyDistance(cutPolys[i],cutPolys[j]),'Scasso '+(j+1)+' / '+(i+1),false,{cuts:[j,i]});
  return {profile,approximate:!!approximate,minima,issues,issueCount,affected:{holes:[...affected.holes],voids:[...affected.voids],cuts:[...affected.cuts],contour:affected.contour},failedKeys:[...failedKeys],checked:entries.filter(k=>profile?.limits[k]!=null&&minima[k]),unconfigured:entries.filter(k=>minima[k]&&profile?.limits[k]==null)};
 }
-return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,slotProfile,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
+return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,profileConsistency,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,slotProfile,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });

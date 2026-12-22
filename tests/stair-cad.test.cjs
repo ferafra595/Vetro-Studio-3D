@@ -165,7 +165,7 @@ test('DXF multi-panel layout preserves local machining and blocks invalid export
  const shape=[[0,0],[1000,0],[1000,800],[0,800]];
  const objects=['a','b'].map(id=>({id,kind:'glass',name:id,w:1000,shape,holes:[{x:200,y:300,r:8}]}));
  let result=null,warning=null,blocked=false;
- const run=vm.runInNewContext('let exportDXF;'+code.slice(start,end)+';exportDXF',{model:()=>({objects}),window:{VSGeometry:G},projectAssemblyIssue:()=>null,panelDeliveryIssue:o=>blocked&&o.id==='b'?'invalid':null,technicalGlassShape:o=>({outline:o.shape,voids:[]}),technicalHoles:o=>o.holes,technicalCutouts:()=>[],technicalContourProfile:(o,points)=>({points,bulges:[]}),deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'test',download:(name,data)=>{result={name,data}},toast:m=>{warning=m}});
+ const run=vm.runInNewContext(code.slice(code.indexOf('function productionReport('),code.indexOf('function productionIssue('))+'let exportDXF;'+code.slice(start,end)+';exportDXF',{model:()=>({objects}),window:{VSGeometry:G},projectAssemblyIssue:()=>null,panelDeliveryIssue:o=>blocked&&o.id==='b'?'invalid':null,technicalGlassShape:o=>({outline:o.shape,voids:[]}),technicalHoles:o=>o.holes,technicalCutouts:()=>[],panelMounts:()=>[],technicalContourProfile:(o,points)=>({points,bulges:[]}),deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'test',download:(name,data)=>{result={name,data}},toast:m=>{warning=m}});
  const circles=data=>{const rows=data.split('\n'),xs=[];for(let i=0;i<rows.length;i+=2)if(rows[i]==='0'&&rows[i+1]==='CIRCLE'){for(let j=i+2;j<rows.length&&rows[j]!=='0';j+=2)if(rows[j]==='10')xs.push(Number(rows[j+1]))}return xs};
  run();assert.deepEqual(circles(result.data),[200,1300]);
  run('b');assert.deepEqual(circles(result.data),[200]);
@@ -183,4 +183,18 @@ test('parametric regeneration retains automatic hardware after manual machining'
  reconcile(generated,{}, {stairCad:true,settings:{}},previous);
  assert.equal(generated[0].id,'old');assert.equal(generated[0].holes[0].x,400);
  assert.equal(generated.filter(p=>p.accessoryType==='maniglia').length,1);assert.equal(generated[1].attachTo,'old');
+});
+
+test('CAD bridge rejects desynchronized draft before touching persistent model or undo history',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const code=fs.readFileSync('public/studio.js','utf8'),start=code.indexOf('commit(outline,holes,profile)'),end=code.indexOf('\n};',start);
+ const points=[[0,0],[100,0],[100,100],[0,100]],panel={id:'glass',kind:'glass',x:50,y:50,w:100,h:100,shape:structuredClone(points),holes:[]},m={objects:[panel]};
+ let history=0;
+ const bridge=vm.runInNewContext('({'+code.slice(start,end)+'})',{window:{VSGeometry:G},model:()=>m,U:{selected:'glass'},panelMounts:()=>[],structuredClone,Math,mm:n=>n,remember:()=>history++,refresh:()=>{}});
+ const saved=JSON.stringify(m);
+ assert.equal(bridge.commit(points,[],{points,bulges:[0,0,1,0]}).ok,false);
+ assert.equal(JSON.stringify(m),saved);assert.equal(history,0);
+ const profile={points,bulges:[0,0,1,0]},outline=G.tessellateProfile(points,profile.bulges,.35);
+ assert.equal(bridge.commit(outline,[],profile).ok,true);assert.equal(history,1);
+ assert.equal(G.profileConsistency(panel.shape,panel.cadProfile).ok,true);
 });

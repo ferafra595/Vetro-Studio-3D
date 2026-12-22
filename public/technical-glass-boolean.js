@@ -27,7 +27,7 @@
   if(!Number.isFinite(areaAfter)||originalArea-areaAfter<0.0001)throw Error('La lavorazione non interseca la lastra: sposta l’accessorio');
   if(areaAfter<=1||out[0].length>1000||out.some(p=>p.length>1000))throw Error('Profilo risultante troppo complesso o degenerato');
   // Difference may create new outer vertices for a notch or void rings for internal cuts.
-  const edgeNotch=Math.abs(signedArea(out[0])-signedArea(base))>0.0001;
+  const edgeNotch=Math.abs(Math.abs(signedArea(out[0]))-Math.abs(signedArea(base)))>0.0001;
   return {outline:out[0],voids:out.slice(1),removedArea:originalArea-areaAfter,edgeNotch};
  }
  root.VSGlassCut={difference};

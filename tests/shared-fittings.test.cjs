@@ -838,3 +838,34 @@ test('technical GLB cache deduplicates active loads, releases retired sources an
  api.pruneTechnicalGLB(new Set());await Promise.resolve();assert.equal(context.techGLBCache.size,0);assert.deepEqual(released,[2]);
  const late=api.cachedTechnicalGLB('late');api.pruneTechnicalGLB(new Set());pending[2].resolve({ok:true,arrayBuffer:async()=>3});await late;await Promise.resolve();assert.deepEqual(released,[2,3]);assert.equal(context.techGLBCache.size,0);
 });
+
+test('stale saved exact profile blocks manufacturing before DXF download',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const f=setup(),b=f.b;
+ const points=[[0,0],[200,0],[200,150],[0,150]],bulges=[0,0,1,0];
+ b.w=200;b.h=250;b.shape=G.tessellateProfile(points,bulges,.35);
+ b.cadProfile={points,bulges:[0,0,.5,0]};
+ const snapshot=JSON.stringify(f.m);
+ assert.match(f.api.panelDeliveryIssue(b,true),/Profilo CAD non coerente/);
+ f.api.exportDXF('b');assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),snapshot);
+ b.cadProfile={points,bulges};assert.equal(f.api.panelDeliveryIssue(b,true),null);
+ f.api.exportDXF('b');assert.match(f.downloaded.data,/LWPOLYLINE/);
+});
+
+test('internal fitting cut preserves native outer arcs for either sampled winding',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ for(const reverse of [false,true]){
+  const f=setup(),b=f.b;
+  const points=[[0,0],[200,0],[200,150],[0,150]],bulges=[0,0,1,0];
+  b.w=200;b.h=250;b.cadProfile={points,bulges};
+  b.shape=G.tessellateProfile(points,bulges,.35);if(reverse)b.shape.reverse();
+  f.m.objects.push({id:'cut',kind:'accessory',name:'Scasso interno',attachTo:'b',localX:100,localY:80,technicalSpec:{holes:[],cutouts:[[[-15,-10],[15,-10],[15,10],[-15,10]]]}});
+  const shape=f.api.technicalGlassShape(b);
+  assert.equal(shape.edgeNotch,false);assert.equal(shape.voids.length,1);
+  assert.equal(f.api.panelDeliveryIssue(b,true),null);
+  const snapshot=JSON.stringify(f.m);f.api.exportDXF('b');
+  assert.match(f.downloaded.data,/\nLWPOLYLINE\n100\nAcDbEntity\n8\nLASTRA_2\n/);
+  assert.match(f.downloaded.data,/\n42\n1\n/);assert.match(f.downloaded.data,/LASTRA_2_TAGLI/);
+  assert.equal(JSON.stringify(f.m),snapshot);
+ }
+});

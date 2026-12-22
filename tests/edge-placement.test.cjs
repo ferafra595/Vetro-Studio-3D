@@ -147,3 +147,32 @@ test('native slot profile has two exact semicircles and preserves rotated dimens
  }
  assert.throws(()=>G.slotProfile({type:'slot',x:0,y:0,r:5,length:10,angle:0}),/Asola/);
 });
+
+test('exact profile consistency accepts CAD samples and rejects mismatched points or bulges',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const points=[[0,0],[200,0],[200,150],[0,150]],bulges=[0,0,1,0],profile={points,bulges};
+ for(const tol of [.35,.18,.2,.025]){
+  const outline=G.tessellateProfile(points,bulges,tol);
+  assert.equal(G.profileConsistency(outline,profile).ok,true);
+  assert.equal(G.profileConsistency(G.normalize(outline).points,profile).ok,true);
+  assert.equal(G.profileConsistency([...outline.slice(3),...outline.slice(0,3)].reverse(),profile).ok,true);
+ }
+ const outline=G.tessellateProfile(points,bulges,.35);
+ assert.equal(G.profileConsistency(outline,{points,bulges:[0,0,.7,0]}).ok,false);
+ assert.equal(G.profileConsistency(outline,{points,bulges:[0,0,NaN,0]}).ok,false);
+ assert.equal(G.profileConsistency(outline,{points:points.map(p=>[p[0]+1,p[1]]),bulges}).ok,false);
+ assert.equal(G.profileConsistency(points,{points,bulges:[0,0,0,0]}).ok,true);
+});
+
+test('internal cutouts must remain disjoint and strictly inside the exact manufacturing contour',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const outer=[[0,0],[100,0],[100,100],[0,100]];
+ const box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+ for(const p of [box(100,20,10,10),box(101,20,10,10),box(95,20,10,10)]){
+  const report=G.productionCheck({outline:outer,voids:[p]});
+  assert.ok(report.issues.some(i=>i.key==='cutEdge'&&i.conflict));
+ }
+ assert.equal(G.productionCheck({outline:outer,voids:[box(20,20,10,10)]}).issueCount,0);
+ const report=G.productionCheck({outline:outer,voids:[box(20,20,10,10),box(25,25,10,10)]});
+ assert.ok(report.issues.some(i=>i.key==='cuts'&&i.conflict));
+});
