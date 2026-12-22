@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -571,4 +571,39 @@ test('preview rotation uses the same Y pivot and oriented corners; retains repor
  const v=api.assemblyPreviewData([a],fixed,[{movingId:'a',blockerId:'f299'}],{pivot,move:[0,0,0],angle:Math.PI/2,fraction:0});
  assert.equal(v.fixed.length,239);assert.ok(v.fixed.some(b=>b.id==='f299'));assert.equal(v.omitted,61);
  assert.equal(v.motion.fraction,0);
+});
+
+test('alternative route is verified at every segment and applied atomically only after revalidation',()=>{
+ const f=setup(),{api,m,U}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ m.objects.push({id:'route-wall',kind:'wall',name:'Parete',x:500,y:600,z:500,w:800,h:1500,d:1,ry:0});
+ const before=JSON.stringify(m),count=U.undo.length,target={x:f.a.x,y:f.a.y,z:1000,rx:0,ry:0,rz:0};
+ assert.equal(api.assemblyGroupTransform('a',target,{checkPath:true,preview:true}).ok,false);
+ const alt=api.assemblyGroupTransform('a',target,{checkPath:true,preview:true,findRoute:true});
+ assert.ok(alt.ok,alt.error);assert.ok(alt.alternativeRoute.length>2);assert.ok(alt.routeLength>1000);
+ assert.equal(alt.placementPreview.motion.route.length,alt.alternativeRoute.length);assert.equal(JSON.stringify(m),before);
+ assert.equal(U.undo.length,count);
+ const a=alt.placementPreview.moving.find(b=>b.id==='a'),route=alt.alternativeRoute,way=api.assemblyRoutePose(a,route,1/(route.length-1));
+ assert.ok(Math.abs(way.x-route[1].x)<1e-8&&Math.abs(way.y-route[1].y)<1e-8&&Math.abs(way.z-route[1].z)<1e-8);
+ m.objects.push({id:'new-wall',kind:'wall',name:'Nuovo ostacolo',x:route[1].x,y:route[1].y,z:route[1].z,w:50,h:50,d:50,ry:0});
+ const changed=JSON.stringify(m);const rejected=api.assemblyGroupTransform('a',target,{checkPath:true,route});
+ assert.equal(rejected.ok,false);assert.equal(rejected.routeInvalid,true);assert.equal(JSON.stringify(m),changed);assert.equal(U.undo.length,count);
+ m.objects.pop();assert.equal(JSON.stringify(m),before);
+ const wrong=structuredClone(route);wrong[wrong.length-1].z+=1;assert.equal(api.assemblyGroupTransform('a',target,{checkPath:true,route:wrong}).ok,false);
+ assert.equal(U.undo.length,count);
+ const done=api.assemblyGroupTransform('a',target,{checkPath:true,route});assert.ok(done.ok,done.error);assert.equal(f.a.z,1000);assert.equal(f.b.z,1000);assert.equal(U.undo.length,count+1);
+ assert.ok(api.undo());assert.equal(JSON.stringify(m),before);
+});
+test('bounded alternative search does not bypass an invalid final pose or claim a sealed wall is passable',()=>{
+ const f=setup(),{api}=f,a={id:'a',kind:'glass',x:0,y:500,z:0,w:1000,h:1000,d:10,ry:0},wall={id:'b',kind:'wall',x:0,y:500,z:500,w:40000,h:40000,d:10,ry:0};
+ const end=[{...a,z:1000},wall],ids=new Set(['a']);
+ const result=api.assemblyPathCollision(end,ids,'a',[a,wall],null,true,{findRoute:true});assert.equal(result.ok,false);assert.equal(result.routeSearch.found,false);assert.equal(result.alternativeRoute,undefined);
+ const g=setup();g.m.objects.push({...wall,z:1000});const target={x:g.a.x,y:g.a.y,z:1000,rx:0,ry:0,rz:0};
+ assert.equal(g.api.assemblyTransform('a',target,{checkPath:true,findRoute:true,preview:true}).ok,false);
+});
+test('route planner can separate yaw from translation or detour around a mid-arc obstruction',()=>{
+ const {api}=setup(),a={id:'a',kind:'glass',x:0,y:500,z:0,w:1000,h:1000,d:10,ry:0},wall={id:'b',kind:'wall',x:275,y:500,z:-275,w:20,h:1000,d:20,ry:0},ids=new Set(['a']);
+ const r=api.assemblyPathCollision([{...a,ry:90},wall],ids,'a',[a,wall],null,true,{findRoute:true});
+ assert.ok(r.ok,r.error);assert.ok(r.alternativeRoute.length>2);assert.equal(r.alternativeRoute.at(-1).ry,90);
+ const final=api.assemblyRoutePose(r.placementPreview.moving[0],r.alternativeRoute,1);assert.equal(final.ry,90);assert.equal(final.x,0);assert.equal(final.z,0);
+ const invalid=structuredClone(r.alternativeRoute);invalid[1].ry=100;assert.equal(api.assemblyPathCollision([{...a,ry:90},wall],ids,'a',[a,wall],null,false,{route:invalid}).ok,false);
 });

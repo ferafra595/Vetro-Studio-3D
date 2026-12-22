@@ -152,3 +152,25 @@ segnalati. L'anteprima non rappresenta fori/scassi o geometria GLB di
 dettaglio, non altera dati, apertura ante o cronologia, e viene rimossa
 quando cambiano i parametri. Per applicare la posizione il CAD ripete
 i controlli previsti.
+
+### Ricerca di percorso alternativo
+
+Se il controllo diretto rileva un ostacolo e la posizione finale è valida,
+**Cerca percorso alternativo** prova sequenze di traslazioni laterali,
+sollevamenti virtuali e rotazioni Y separate o combinate. La ricerca
+considera gli ingombri dell'ostacolo e della scena, con deviazioni fino
+a 10 m rispetto alle coordinate iniziali/finali e limiti di calcolo.
+Ogni segmento è verificato in modo continuo/conservativo con tutti
+gli ingombri esterni, senza spostare gli oggetti reali del progetto.
+La prima soluzione verificata, tra i candidati ordinati per costo di
+movimento, mostra le tappe, la lunghezza traslata del riferimento
+e una preview interattiva (percentuale di avanzamento per tappe, non tempo).
+La ricerca non è esaustiva né garantisce il percorso globalmente più breve.
+Un esito senza risultati non dimostra l'impossibilità della movimentazione.
+Se l'utente applica la posizione, il CAD verifica nuovamente tutti i
+segmenti e la posizione finale sul modello corrente; un cambiamento
+ostruente blocca l'operazione. Le tappe restano virtuali: si salva solo
+la posizione finale con una singola operazione annullabile. Non vengono
+modificati fori, scassi, collegamenti o quote produttive.
+Modificare i parametri annulla la selezione del percorso. Non costituisce
+una procedura fisica di installazione, sollevamento o verifica strutturale.
