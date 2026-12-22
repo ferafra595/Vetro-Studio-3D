@@ -111,3 +111,26 @@ percorso fisico durante il montaggio: verifica la posizione finale chiusa.
 Le modifiche dirette delle proprietà della singola lastra e i modelli guidati
 mantengono il comportamento precedente. Non sostituisce il collaudo
 dimensionale reale né la verifica strutturale.
+
+### Verifica opzionale del percorso diretto di movimentazione
+
+Nella finestra di posizionamento libero è ora disponibile **Verifica anche il
+percorso diretto**, attiva di default per i gruppi collegati e selezionabile
+per la lastra singola. In aggiunta al controllo della posizione finale
+viene verificato il movimento virtuale dalla posizione salvata a quella
+richiesta: traslazione lineare XYZ e rotazione Y simultanee del gruppo
+(quantità angolare massima 360° per operazione).
+Per la sola traslazione il controllo usa intervalli continui di
+sovrapposizione degli involucri orientati; per la rotazione suddivide gli
+intervalli e include il massimo spostamento dei punti. Non si limita a
+controllare i fotogrammi. Il contatto senza compenetrazione è consentito.
+La rotazione usa ingombri conservativi, anche quando il controllo finale
+dispone di dettagli concavi: può quindi segnalare interferenze potenziali.
+L'esito indica la prima coppia trovata e una percentuale inferiore del
+movimento potenzialmente bloccato (non una misura esatta di contatto).
+Non modifica il progetto in anteprima e ricontrolla tutto prima di applicare.
+Se non è possibile verificare compiutamente il percorso o l'orientamento
+non è supportato, suddividere in tappe o usare consapevolmente il controllo
+della sola posizione finale. Disattivare l'opzione non disattiva il
+controllo finale. Il percorso simulato non è una procedura automatica
+di montaggio reale: la verifica tecnica e strutturale resta necessaria.

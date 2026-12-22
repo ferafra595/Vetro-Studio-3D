@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyLinearSweep,assemblyRotationSweep,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -490,4 +490,59 @@ test('placement uses translated and rotated original component bounds beyond the
  assert.equal(hit.ok,false);assert.equal(hit.collisions[0].moving,'Perno originale');
  const pending=api.assemblyPoseCollision([target,wall],new Set(['f']),[source,wall],()=>({pending:true}));
  assert.equal(pending.ok,false);assert.equal(pending.unverified,true);
+});
+
+test('trajectory check detects a thin wall between two clear positions and leaves project unchanged',()=>{
+ const f=setup(),{api,m,U}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ m.objects.push({id:'sweep-wall',kind:'wall',name:'Parete sottile',x:500,y:500,z:500,w:800,h:1100,d:.2,ry:0});
+ const pose={x:500,y:500,z:1000,rx:0,ry:0,rz:0},before=JSON.stringify(m),count=U.undo.length;
+ assert.ok(api.assemblyGroupTransform('a',pose,{preview:true}).ok);
+ const hit=api.assemblyGroupTransform('a',pose,{preview:true,checkPath:true});
+ assert.equal(hit.ok,false);assert.equal(hit.pathBlocked,true);assert.ok(hit.fraction>.49&&hit.fraction<.5);
+ assert.equal(hit.collisions[0].blockerId,'sweep-wall');assert.equal(JSON.stringify(m),before);
+ assert.equal(api.assemblyGroupTransform('a',pose,{checkPath:true}).ok,false);assert.equal(U.undo.length,count);assert.equal(JSON.stringify(m),before);
+ m.objects.find(o=>o.id==='sweep-wall').y=3000;
+ const safeBefore=JSON.stringify(m),preview=api.assemblyGroupTransform('a',pose,{preview:true,checkPath:true});
+ assert.ok(preview.ok,preview.error);assert.equal(preview.pathChecked,true);assert.equal(JSON.stringify(m),safeBefore);
+ assert.ok(api.assemblyGroupTransform('a',pose,{checkPath:true}).ok);assert.equal(U.undo.length,count+1);assert.ok(api.undo());assert.equal(JSON.stringify(m),safeBefore);
+});
+test('continuous translation allows sliding contact and detects vertical crossings',()=>{
+ const f=setup(),{api}=f;
+ const a={id:'a',x:0,y:500,z:0,w:1000,h:1000,d:10,ry:0};
+ const floor={id:'floor',x:0,y:-50,z:0,w:3000,h:100,d:3000,ry:0};
+ assert.equal(api.assemblyLinearSweep(a,floor,[500,0,500]),null);
+ assert.equal(api.assemblyLinearSweep({...a,y:600},floor,[0,-100,0]),null);
+ assert.ok(api.assemblyLinearSweep({...a,y:600},floor,[0,-101,0]));
+ const ceiling={...floor,y:1250};
+ const hit=api.assemblyLinearSweep(a,ceiling,[0,1000,0]);assert.ok(hit);assert.ok(hit.from>.19&&hit.from<.21);
+ const wall={id:'wall',x:0,y:500,z:10,w:3000,h:1000,d:10,ry:0};
+ assert.equal(api.assemblyLinearSweep(a,wall,[300,0,0]),null);
+});
+
+test('rotation interval detects mid-arc interference absent at both endpoints, even at combined translation',()=>{
+ const f=setup(),{api}=f;
+ const a={id:'a',kind:'glass',name:'Lastra mobile',x:0,y:500,z:0,w:1000,h:1000,d:10,ry:0};
+ const b={id:'b',kind:'wall',name:'Ostacolo',x:275,y:500,z:-275,w:20,h:1000,d:20,ry:0};
+ const ids=new Set(['a']),source=[a,b],candidate=[{...a,ry:90},b];
+ assert.ok(api.assemblyPoseCollision(candidate,ids,source).ok);assert.ok(api.assemblyPoseCollision(source,ids,source).ok);
+ const hit=api.assemblyPathCollision(candidate,ids,'a',source);
+ assert.equal(hit.ok,false);assert.ok(hit.fraction>.4&&hit.fraction<.6);assert.equal(hit.collisions[0].blockerId,'b');
+ const combined=[{...a,x:200,ry:90},{...b,x:375}];
+ const combinedSource=[a,combined[1]];
+ assert.ok(api.assemblyPoseCollision(combined,ids,combinedSource).ok);
+ const hit2=api.assemblyPathCollision(combined,ids,'a',combinedSource);assert.equal(hit2.ok,false);assert.ok(hit2.pathBlocked);
+ const elevated=[a,{...b,y:2500}],clear=[{...a,ry:90},elevated[1]];
+ assert.ok(api.assemblyPathCollision(clear,ids,'a',elevated).ok);
+ const floor={...b,y:-50,x:0,z:0,w:3000,h:100,d:3000};assert.ok(api.assemblyPathCollision([{...a,ry:90},floor],ids,'a',[a,floor]).ok);
+});
+test('path check refuses non-rigid moves and unsupported axes; final-only placement stays available',()=>{
+ const f=setup(),{api}=f;
+ const a={id:'a',kind:'glass',x:0,y:500,z:0,w:1000,h:1000,d:10,ry:0};
+ const b={id:'b',kind:'accessory',x:100,y:500,z:0,w:20,h:20,d:20,ry:0};
+ const ids=new Set(['a','b']);
+ assert.equal(api.assemblyPathCollision([{...a,x:100},{...b,x:201}],ids,'a',[a,b]).unverified,true);
+ assert.equal(api.assemblyPathCollision([{...a,x:100},{...b,x:200,ry:10}],ids,'a',[a,b]).unverified,true);
+ assert.equal(api.assemblyPathCollision([{...a,rx:30},b],ids,'a',[a,b]).unverified,true);
+ assert.equal(api.assemblyPathCollision([{...a,ry:720},b],ids,'a',[a,b]).unverified,true);
+ assert.ok(api.assemblyPoseCollision([{...a,rx:30},b],ids,[a,b]).ok);
 });
