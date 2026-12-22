@@ -277,3 +277,20 @@ Il superamento dei test sintetici non sostituisce questa prova.
   spessori diversi e lavorazioni distinte; verifica spostamento, costo,
   geometria locale, DXF invariato e annullamento/ripristino. Non equivale
   a una prova su commesse del cliente o al collaudo del salvataggio remoto.
+
+### Prestazioni delle verifiche CAD 5.3
+Il controllo finale usa ingombri assiali conservativi dei sottovolumi
+effettivi per evitare misure esatte superflue. Una coppia viene esclusa
+dal calcolo dettagliato solo se non può violare il margine richiesto né
+migliorare la distanza minima già verificata. I dati dei sottovolumi sono
+riutilizzati durante la singola verifica, non tra modelli modificati.
+Per il percorso si usa un ingombro dell'intera traslazione o rotazione;
+l'analisi continua originale rimane per le coppie potenzialmente vicine.
+Non vengono modificati i limiti di complessità, le quote o le lavorazioni.
+
+Il test di regressione su 200 elementi (60 mobili, 140 esterni) confronta
+la distanza minima con un calcolo esaustivo su 8400 coppie. Altri test
+controllano collisioni, margini, sottovolumi di vetri forati e ferramenta,
+nonché ostacoli che si incontrano solo a metà rotazione.
+Il beneficio dipende dalla distribuzione degli elementi; non è una
+misura delle prestazioni grafiche o un collaudo di commesse reali.

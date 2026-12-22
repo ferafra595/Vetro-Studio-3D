@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyReportSnapshot,assemblyReportHtml,assemblyReportCsv,assemblyReportRows,assemblyReportFilename,assemblyEnvelopeDistance,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyReportSnapshot,assemblyReportHtml,assemblyReportCsv,assemblyReportRows,assemblyReportFilename,assemblyEnvelopeDistance,assemblyPairPenetrates,assemblySweepParts,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -749,4 +749,55 @@ test('saved shared shower assembly roundtrip preserves manufacturing geometry, c
  assert.ok(moved.ok,moved.error);assert.equal(shapes(),geometry);assert.equal(api.pricingModel().accessories,cost);
  api.exportDXF('b');assert.equal(reopened.downloaded.data,dxf);
  assert.ok(api.undo());assert.equal(JSON.stringify(m),before);assert.ok(api.redo());assert.equal(shapes(),geometry);
+});
+
+test('large sparse placement keeps the exact nearest pair while pruning expensive distance calculations',()=>{
+ const {api}=setup(),moving=Array.from({length:60},(_,i)=>({...pane('m'+i,i*1100),ry:i%4*13}));
+ const fixed=Array.from({length:140},(_,i)=>({...pane('f'+i,i*1200),z:3000+i*10,ry:i%5*11}));
+ const all=[...moving,...fixed],ids=new Set(moving.map(o=>o.id));
+ const r=api.assemblyPoseCollision(all,ids,all,null,true,5);
+ assert.ok(r.ok,r.error);assert.equal(r.checked,8400);
+ // Independent exhaustive evaluation: no broad phase used in the reference.
+ let nearest=null;
+ for(const a of moving)for(const b of fixed){
+  const distanceMm=api.assemblyEnvelopeDistance(a,b);
+  if(!nearest||distanceMm<nearest.distanceMm)nearest={movingId:a.id,blockerId:b.id,distanceMm};
+ }
+ assert.equal(r.nearest.movingId,nearest.movingId);assert.equal(r.nearest.blockerId,nearest.blockerId);assert.equal(r.nearest.distanceMm,nearest.distanceMm);
+ assert.ok(r.distanceStats.pairsMeasured<100);assert.equal(r.distanceStats.pairsMeasured+r.distanceStats.pairsPruned,8400);
+ const route=[{x:0,y:500,z:0,ry:0},{x:0,y:500,z:900,ry:0}];
+ const sweep=api.assemblyRouteSweep(moving,fixed,route,{used:0,limit:100000,pairs:0,pairLimit:200000},5);
+ assert.equal(sweep.earliest,undefined);assert.equal(sweep.checked,8400);assert.equal(sweep.sweepStats.pairsPruned,8400);
+});
+test('broad phase preserves exhaustive conflict and nearest results for detailed and rotated parts',()=>{
+ const {api}=setup(),glass={...pane('g',500),holes:[{x:500,y:500,r:80}],shape:[[0,0],[1000,0],[1000,1000],[0,1000]]};
+ const asset={id:'asset',kind:'accessory',x:1600,y:500,z:0,w:200,h:200,d:20,ry:25};
+ const pins=Array.from({length:12},(_,i)=>({id:'pin'+i,kind:'glass',x:400+i*115,y:500,z:i%3*12,w:20,h:20,d:10,ry:i*17}));
+ const walls=Array.from({length:12},(_,i)=>({id:'wall'+i,kind:'wall',x:900+i*140,y:500,z:40+i*20,w:40,h:200,d:20,ry:i*11}));
+ const all=[...pins,glass,asset,...walls],ids=new Set(pins.map(o=>o.id));
+ const provider=()=>({boxes:[{...asset,volumes:[[-75,0,0,50,200,20],[75,0,0,50,200,20]]}]});
+ const pack=api.assemblyCollisionEnvelopes(all,ids,all,provider);assert.ok(pack.ok);
+ let closest=null;const expected=new Map(),margin=6;
+ for(const a of pack.moving)for(const b of pack.fixed){
+  let distance=Infinity;
+  for(const p of api.assemblySweepParts(a))for(const q of api.assemblySweepParts(b))distance=Math.min(distance,api.assemblyEnvelopeDistance(p,q));
+  if(!closest||distance<closest.distanceMm)closest={movingId:a.id,blockerId:b.id,distanceMm:distance};
+  const hit=api.assemblyPairPenetrates(a,b);
+  if(hit||distance<margin-1e-8)expected.set(a.id+'|'+b.id,{kind:hit?'collision':'clearance',distanceMm:distance});
+ }
+ const r=api.assemblyPoseCollision(all,ids,all,provider,true,margin);
+ assert.equal(r.pairCount,expected.size);assert.equal(r.nearest.distanceMm,closest.distanceMm);assert.equal(r.nearest.movingId,closest.movingId);assert.equal(r.nearest.blockerId,closest.blockerId);
+ for(const c of r.reportConflicts){const e=expected.get(c.movingId+'|'+c.blockerId);assert.ok(e);assert.equal(c.kind,e.kind);assert.equal(c.distanceMm,e.distanceMm)}
+ assert.ok(r.distanceStats.pairsPruned>0);
+});
+test('swept bounds keep interior angular obstacles, tangencies and exact margin cases in the narrow phase',()=>{
+ const {api}=setup(),a={id:'a',kind:'glass',x:0,y:500,z:0,w:1000,h:1000,d:10,ry:0},wall={id:'wall',kind:'wall',x:300,y:500,z:-300,w:10,h:1000,d:10,ry:0};
+ const far={...wall,id:'far',z:10000};
+ const route=[{x:0,y:500,z:0,ry:0},{x:0,y:500,z:0,ry:90}],budget=()=>({used:0,limit:100000,pairs:0,pairLimit:200000});
+ const r=api.assemblyRouteSweep([a],[far,wall],route,budget());assert.equal(r.earliest.blockerId,'wall');
+ const reference=api.assemblyRotationSweep(a,wall,route[0],[0,0,0],Math.PI/2,budget());assert.equal(r.earliest.from,reference.from);assert.equal(r.sweepStats.pairsPruned,1);
+ const pin={...a,w:20,h:20,d:20},near={...wall,x:25,y:500,z:500,w:20,h:20,d:20};
+ const direct=[route[0],{...route[0],z:1000}];
+ const safe=api.assemblyRouteSweep([pin],[near],direct,budget(),5);assert.equal(safe.earliest,undefined);assert.equal(safe.sweepStats.pairsMeasured,1);
+ const unsafe=api.assemblyRouteSweep([pin],[near],direct,budget(),5.1);assert.equal(unsafe.earliest.kind,'clearance');
 });

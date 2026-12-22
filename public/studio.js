@@ -1182,9 +1182,33 @@ function assemblyEnvelopeDistance(a,b){
  for(const [from,to] of [[aa,bb],[bb,aa]])for(const p of from)for(let i=0;i<to.length;i++)dx=Math.min(dx,pointSegment(p,to[i],to[(i+1)%to.length]));
  const distance=Math.hypot(dx,dy);return Number.isFinite(distance)?distance:0;
 }
-function assemblyPairDistance(a,b){
- const aa=assemblySweepParts(a),bb=assemblySweepParts(b);let best=Infinity;
- for(const p of aa)for(const q of bb){best=Math.min(best,assemblyEnvelopeDistance(p,q));if(best===0)return 0}
+// Operation-local broad phase. The bounds enclose the actual expanded parts,
+// not just the parent envelope. Outward padding accounts for floating-point
+// arithmetic; invalid bounds never authorize skipping a narrow-phase check.
+function assemblyPartBounds(b){
+ if(!['x','y','z','w','h','d','ry'].every(k=>Number.isFinite(b[k]))||b.w<=0||b.h<=0||b.d<=0)return null;
+ if(b.footprint&&(!Array.isArray(b.footprint)||b.footprint.length<3||b.footprint.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite))))return null;
+ const points=assemblyXZPolygon(b),lo=[Math.min(...points.map(p=>p[0])),b.y-b.h/2,Math.min(...points.map(p=>p[1]))],hi=[Math.max(...points.map(p=>p[0])),b.y+b.h/2,Math.max(...points.map(p=>p[1]))];
+ if(![...lo,...hi].every(Number.isFinite))return null;
+ const pad=1e-7+32*Number.EPSILON*Math.max(1,...lo.map(Math.abs),...hi.map(Math.abs));
+ return {lo:lo.map(v=>v-pad),hi:hi.map(v=>v+pad)};
+}
+function assemblyBoundsGap(a,b){
+ if(!a||!b)return 0;
+ return Math.hypot(...a.lo.map((v,i)=>Math.max(0,v-b.hi[i],b.lo[i]-a.hi[i])));
+}
+function assemblyDistancePack(box){
+ const parts=assemblySweepParts(box).map(part=>({part,bounds:assemblyPartBounds(part)}));
+ const bounds=parts.length&&parts.every(p=>p.bounds)?{lo:[0,1,2].map(i=>Math.min(...parts.map(p=>p.bounds.lo[i]))),hi:[0,1,2].map(i=>Math.max(...parts.map(p=>p.bounds.hi[i])))}:null;
+ return {parts,bounds};
+}
+function assemblyPairDistance(a,b,aa=assemblyDistancePack(a),bb=assemblyDistancePack(b),stats=null){
+ let best=Infinity;
+ for(const p of aa.parts)for(const q of bb.parts){
+  if(assemblyBoundsGap(p.bounds,q.bounds)>best){if(stats)stats.subpartsPruned++;continue}
+  if(stats)stats.subpartsMeasured++;
+  best=Math.min(best,assemblyEnvelopeDistance(p.part,q.part));if(best===0)return 0
+ }
  return best;
 }
 function assemblyPairPenetrates(a,b,tolerance=.01){
@@ -1201,9 +1225,17 @@ function assemblyPoseCollision(candidate,ids,originals=model().objects,renderedB
  const pack=assemblyCollisionEnvelopes(candidate,ids,originals,renderedBounds);if(!pack.ok)return pack;
  const {moving,fixed,approximate,detailed}=pack,fail=(error,extra={})=>({ok:false,error,...extra});
  const conflicts=new Map();let nearest=null;
+ const distanceStats={pairsMeasured:0,pairsPruned:0,subpartsMeasured:0,subpartsPruned:0},packs=new Map();
+ const getPack=o=>{if(!packs.has(o))packs.set(o,assemblyDistancePack(o));return packs.get(o)};
  for(const a of moving)for(const b of fixed){
   const penetration=assemblyPairPenetrates(a,b),measure=withPreview||margin>0||penetration;
-  const distance=measure?assemblyPairDistance(a,b):Infinity;
+  if(!measure)continue;
+  const aa=getPack(a),bb=getPack(b);
+  // A pair may be skipped only when it cannot violate the margin OR improve
+  // the exact nearest pair. Penetrations always retain their measured distance.
+  if(!penetration&&nearest&&assemblyBoundsGap(aa.bounds,bb.bounds)>Math.max(margin,nearest.distanceMm)){distanceStats.pairsPruned++;continue}
+  distanceStats.pairsMeasured++;
+  const distance=assemblyPairDistance(a,b,aa,bb,distanceStats);
   const pair={moving:a.name||a.id,blocker:b.name||b.id,movingId:a.id,blockerId:b.id,distanceMm:distance};
   if(measure&&(!nearest||distance<nearest.distanceMm))nearest=pair;
   if(!penetration&&!(margin>0&&distance<margin-1e-8))continue;
@@ -1214,7 +1246,7 @@ function assemblyPoseCollision(candidate,ids,originals=model().objects,renderedB
  const all=[...conflicts.values()],pairCount=all.length,penetrationCount=all.filter(c=>c.kind==='collision').length,clearanceCount=pairCount-penetrationCount;
  const collisions=all.sort((a,b)=>Number(b.kind==='collision')-Number(a.kind==='collision')||a.distanceMm-b.distanceMm).slice(0,12);
  const preview=withPreview?{placementPreview:assemblyPreviewData(moving,fixed,collisions)}:{};
- const meta={nearest,clearanceMm:margin,clearanceCount,penetrationCount,checked:moving.length*fixed.length,approximate:[...approximate],detailed,...(withPreview?{reportConflicts:all}:{}),...preview};
+ const meta={nearest,distanceStats,clearanceMm:margin,clearanceCount,penetrationCount,checked:moving.length*fixed.length,approximate:[...approximate],detailed,...(withPreview?{reportConflicts:all}:{}),...preview};
  if(pairCount){const first=collisions.find(c=>c.kind==='collision')||collisions[0];return fail((penetrationCount?'Interferenza nella posizione richiesta: ':'Distanza minima insufficiente nella posizione richiesta: ')+first.moving+' ↔ '+first.blocker,{collisions,pairCount,...meta})}
  return {ok:true,collisions:[],pairCount:0,checked:moving.length*fixed.length,...meta};
 }
@@ -1294,27 +1326,47 @@ function assemblyRouteCost(route,radius){
  let length=0,cost=0;for(let i=1;i<route.length;i++){const a=route[i-1],b=route[i],d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);length+=d;cost+=d+radius*Math.abs(b.ry-a.ry)*Math.PI/180}
  return {length,cost};
 }
+function assemblySweptBounds(part,pivot,move,angle){
+ const start=assemblyPartBounds(part);if(!start||part.footprint||!move.every(Number.isFinite)||!Number.isFinite(angle))return null;
+ const travelPad=1e-7+32*Number.EPSILON*Math.max(1,...move.map(Math.abs));
+ if(angle===0)return {lo:start.lo.map((v,i)=>v+Math.min(0,move[i])-travelPad),hi:start.hi.map((v,i)=>v+Math.max(0,move[i])+travelPad)};
+ // Rotation can exceed both endpoint bounds. Enclose the entire angular
+ // sweep by the radius about the moving reference, not the endpoints.
+ const radius=Math.hypot(part.x-pivot.x,part.z-pivot.z)+Math.hypot(part.w,part.d)/2;
+ const pad=1e-7+32*Number.EPSILON*Math.max(1,Math.abs(pivot.x),Math.abs(pivot.z),radius,Math.abs(move[0]),Math.abs(move[2]));
+ const lo=[pivot.x+Math.min(0,move[0])-radius-pad,start.lo[1]+Math.min(0,move[1])-travelPad,pivot.z+Math.min(0,move[2])-radius-pad],hi=[pivot.x+Math.max(0,move[0])+radius+pad,start.hi[1]+Math.max(0,move[1])+travelPad,pivot.z+Math.max(0,move[2])+radius+pad];
+ return [...lo,...hi].every(Number.isFinite)?{lo,hi}:null;
+}
 function assemblyRouteSweep(moving,fixed,route,budget,margin=0){
  let checked=0;
+ const fixedBounds=fixed.map(b=>b.footprint?null:assemblyPartBounds(b)),sweepStats={pairsPruned:0,pairsMeasured:0};
  for(let i=1;i<route.length;i++){
   const first=route[0],a=route[i-1],b=route[i],move=['x','y','z'].map(k=>b[k]-a[k]),angle=(b.ry-a.ry)*Math.PI/180;
   const posed=moving.map(o=>assemblyMotionPose(o,first,['x','y','z'].map(k=>a[k]-first[k]),(a.ry-first.ry)*Math.PI/180,1));
   let earliest=null;
-  for(const part of posed)for(const obstacle of fixed){
-   if(++budget.pairs>budget.pairLimit)return {unverified:true,checked};
+  for(const part of posed){
+   const swept=assemblySweptBounds(part,a,move,angle);
+   for(let j=0;j<fixed.length;j++){
+   const obstacle=fixed[j];
+   if(++budget.pairs>budget.pairLimit)return {unverified:true,checked,sweepStats};
    checked++;
+   // A conservative enclosing volume proves separation only strictly
+   // beyond the requested clearance. Otherwise retain the original solver.
+   if(assemblyBoundsGap(swept,fixedBounds[j])>margin){sweepStats.pairsPruned++;continue}
+   sweepStats.pairsMeasured++;
    const tolerance=part.detail||obstacle.detail?0:.01;
    const physical=Math.abs(angle)<1e-10?assemblyLinearSweep(part,obstacle,move,tolerance):assemblyRotationSweep(part,obstacle,a,move,angle,budget,earliest?.from??1,tolerance);
-   if(physical?.unverified)return {unverified:true,checked};
+   if(physical?.unverified)return {unverified:true,checked,sweepStats};
    const gap=margin>0?assemblyClearanceSweep(part,obstacle,a,move,angle,margin,budget,Math.min(physical?.from??1,earliest?.from??1)):null;
-   if(gap?.unverified)return {unverified:true,checked};
+   if(gap?.unverified)return {unverified:true,checked,sweepStats};
    const hit=gap&&(!physical||gap.from<physical.from)?gap:physical?{...physical,kind:'collision'}:null;
    if(hit&&(!earliest||hit.from<earliest.from||(hit.from===earliest.from&&hit.kind==='collision'&&earliest.kind!=='collision')))earliest={...hit,moving:part.name||part.id,blocker:obstacle.name||obstacle.id,movingId:part.id,blockerId:obstacle.id,segment:i,requiredMm:margin};
    if(earliest?.from===0)break;
+   }
   }
-  if(earliest)return {earliest,checked};
+  if(earliest)return {earliest,checked,sweepStats};
  }
- return {checked};
+ return {checked,sweepStats};
 }
 function assemblyRouteCandidates(moving,fixed,start,end,blockerId,margin=0){
  const keys=['x','y','z'],angle=Math.abs(end.ry-start.ry),radius=Math.max(0,...moving.map(b=>Math.hypot(b.x-start.x,b.z-start.z)+Math.hypot(b.w,b.d)/2)),lower=[Infinity,Infinity,Infinity],upper=[-Infinity,-Infinity,-Infinity];
