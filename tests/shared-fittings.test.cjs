@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyEnvelopeDistance,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyReportSnapshot,assemblyReportHtml,assemblyReportCsv,assemblyReportRows,assemblyReportFilename,assemblyEnvelopeDistance,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -702,4 +702,34 @@ test('invalid margins and insufficient final clearance leave project and history
  for(const n of [-1,101,NaN,'5',null]){assert.equal(api.assemblyGroupTransform('a',v,{clearanceMm:n}).ok,false)}
  const r=api.assemblyGroupTransform('a',v,{clearanceMm:10});assert.equal(r.ok,false);assert.ok(r.clearanceCount>0);
  assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,count);
+});
+
+test('geometry report distinguishes final, direct, alternative, blocked and unverified checks and captures evaluated positions',()=>{
+ const f=setup(),{api,m}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ m.objects.push({id:'report-wall',kind:'wall',name:'Parete',x:500,y:600,z:500,w:800,h:1500,d:1,ry:0});
+ const target={x:f.a.x,y:f.a.y,z:1000,rx:0,ry:0,rz:0},ctx={title:'Commessa A',createdAt:'2026-12-22T11:00:00.000Z',projectId:'p1',revision:'Bozza',panelId:'a',panelName:'Lastra A',start:f.a,requested:target,checkPath:true,clearanceMm:0};
+ const blocked=api.assemblyGroupTransform('a',target,{preview:true,checkPath:true});
+ const report=api.assemblyReportSnapshot(ctx,blocked);
+ assert.equal(report.finalStatus,'clear');assert.equal(report.pathStatus,'blocked');assert.equal(report.overall,'blocked');assert.equal(report.conflicts[0].blockerId,'report-wall');assert.equal(report.failedSegment,1);assert.equal(report.checkedTarget.z,1000);assert.ok(report.finalPairs>0);assert.ok(report.pathPairs>0);
+ const before=JSON.stringify(report);m.objects[0].z=9;target.z=999;assert.equal(JSON.stringify(report),before);m.objects[0].z=0;target.z=1000;
+ const alt=api.assemblyGroupTransform('a',target,{preview:true,checkPath:true,findRoute:true});assert.ok(alt.ok,alt.error);
+ const altReport=api.assemblyReportSnapshot({...ctx,findRoute:true},alt);assert.equal(altReport.overall,'clear');assert.equal(altReport.pathStatus,'clear');assert.ok(altReport.route.length>2);assert.ok(altReport.routeSearch.found);assert.equal(altReport.directObstacle.blockerId,'report-wall');
+ const finalOnly=api.assemblyReportSnapshot({...ctx,checkPath:false},api.assemblyGroupTransform('a',target,{preview:true}));assert.equal(finalOnly.pathStatus,'not_requested');assert.equal(finalOnly.overall,'clear');
+ const rejected=api.assemblyGroupTransform('a',{...target,z:500},{preview:true,checkPath:true});
+ const rejectedReport=api.assemblyReportSnapshot({...ctx,requested:{...target,z:500}},rejected);assert.equal(rejectedReport.finalStatus,'blocked');assert.equal(rejectedReport.pathStatus,'not_run');
+ const failure=api.assemblyReportSnapshot(ctx,{ok:false,error:'Motore non disponibile'});assert.equal(failure.overall,'unverified');assert.equal(failure.finalStatus,'not_run');assert.equal(failure.pathStatus,'not_run');assert.equal(failure.checkedTarget,null);
+});
+test('report export includes every final conflict, is printable and escapes HTML and spreadsheet formulas',()=>{
+ const f=setup(),{api}=f,a={...pane('only',500),name:'<script>alert(1)</script>'};
+ const obstacles=Array.from({length:15},(_,i)=>({id:'wall-'+i,kind:'wall',name:i===0?'=HYPERLINK("https://example.invalid")':'Parete '+i,x:500,y:500,z:0,w:200,h:200,d:10,ry:0}));
+ const ctx={title:'=SUM(1;2) <img src=x onerror=alert(1)>',createdAt:'2026-12-22T11:00:00.000Z',projectId:'p',revision:'Bozza',panelId:'only',panelName:a.name,start:a,requested:a,checkPath:false,clearanceMm:0};
+ const hit=api.assemblyPoseCollision([a,...obstacles],new Set(['only']),[a,...obstacles],null,true);
+ assert.equal(hit.pairCount,15);assert.equal(hit.collisions.length,12);assert.equal(hit.reportConflicts.length,15);
+ const report=api.assemblyReportSnapshot(ctx,{...hit,finalStatus:'blocked',pathStatus:'not_requested',finalPairs:hit.checked,checkedTarget:a});
+ assert.equal(report.conflicts.length,15);
+ const csv=api.assemblyReportCsv(report),html=api.assemblyReportHtml(report);
+ assert.ok(csv.startsWith('﻿'));assert.match(csv,/"'=SUM\(1;2\)/);assert.match(csv,/"'=HYPERLINK/);assert.match(csv,/wall-14/);assert.match(csv,/\r\n/);
+ assert.match(html,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>|<img src=x/);assert.match(html,/Stampa \/ salva PDF/);assert.match(html,/wall-14/);
+ assert.match(api.assemblyReportFilename(report),/^controllo-geometrico-[a-zA-Z0-9_-]+$/);
+ assert.equal(api.assemblyReportRows(report).filter(r=>r[0]==='Incompatibilità').length,15);
 });

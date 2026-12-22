@@ -1190,7 +1190,7 @@ function assemblyPoseCollision(candidate,ids,originals=model().objects,renderedB
  const all=[...conflicts.values()],pairCount=all.length,penetrationCount=all.filter(c=>c.kind==='collision').length,clearanceCount=pairCount-penetrationCount;
  const collisions=all.sort((a,b)=>Number(b.kind==='collision')-Number(a.kind==='collision')||a.distanceMm-b.distanceMm).slice(0,12);
  const preview=withPreview?{placementPreview:assemblyPreviewData(moving,fixed,collisions)}:{};
- const meta={nearest,clearanceMm:margin,clearanceCount,penetrationCount,approximate:[...approximate],detailed,...preview};
+ const meta={nearest,clearanceMm:margin,clearanceCount,penetrationCount,checked:moving.length*fixed.length,approximate:[...approximate],detailed,...(withPreview?{reportConflicts:all}:{}),...preview};
  if(pairCount){const first=collisions.find(c=>c.kind==='collision')||collisions[0];return fail((penetrationCount?'Interferenza nella posizione richiesta: ':'Distanza minima insufficiente nella posizione richiesta: ')+first.moving+' ↔ '+first.blocker,{collisions,pairCount,...meta})}
  return {ok:true,collisions:[],pairCount:0,checked:moving.length*fixed.length,...meta};
 }
@@ -1372,14 +1372,75 @@ function assemblyPathCollision(candidate,ids,pivotId,originals=model().objects,r
  if(earliest&&requested)return fail('Percorso alternativo non più verificato: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,routeInvalid:true,checked,clearanceMm:margin,approximate:pack.approximate,detailed:pack.detailed});
  const preview=withPreview?{placementPreview:assemblyPreviewData(moving,fixed,earliest?[earliest]:directHit&&alternative?[directHit]:[],motion)}:{};
  if(earliest)return fail((earliest.kind==='clearance'?'Distanza minima non verificata lungo il percorso: ':'Interferenza possibile lungo il percorso: ')+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,clearanceMm:margin,approximate:pack.approximate,detailed:pack.detailed,checked,routeSearch:search,...preview});
- return {ok:true,pathChecked:true,checked,clearanceMm:margin,approximate:pack.approximate,detailed:pack.detailed,collisions:[],pairCount:0,routeSearch:search,...(alternative?{alternativeRoute:route.map(p=>({...p})),routeLength:assemblyRouteCost(route,0).length}:{}),...preview};
+ return {ok:true,pathChecked:true,checked,clearanceMm:margin,approximate:pack.approximate,detailed:pack.detailed,collisions:[],pairCount:0,routeSearch:search,...(alternative?{alternativeRoute:route.map(p=>({...p})),routeLength:assemblyRouteCost(route,0).length,...(directHit?{directObstacle:{...directHit}}:{})}:{}),...preview};
 }
 function assemblyPlacementCheck(candidate,ids,id,options={}){
  const margin=assemblyClearanceValue(options.clearanceMm);if(margin===null)return assemblyClearanceError();
  const originals=model().objects,provider=collisionRenderProvider(),target=assemblyPoseCollision(candidate,ids,originals,provider,!!(options.preview||options.visualize),margin);
- if(!target.ok||!(options.checkPath||options.route||options.findRoute))return target;
+ const wantsPath=!!(options.checkPath||options.route||options.findRoute),finalStatus=Number.isFinite(target.checked)?target.ok?'clear':'blocked':'unverified';
+ const metadata={finalStatus,finalPairs:Number.isFinite(target.checked)?target.checked:null,checkedStart:assemblyReportPose(originals.find(o=>o.id===id)),checkedTarget:assemblyReportPose(candidate.find(o=>o.id===id)),movingCount:ids.size,pathStatus:wantsPath?'not_run':'not_requested'};
+ if(!target.ok||!wantsPath)return {...target,...metadata};
  const path=assemblyPathCollision(candidate,ids,id,originals,provider,!!(options.preview||options.visualize),{route:options.route,findRoute:options.findRoute,clearanceMm:margin});
- return path.ok?{...target,pathChecked:true,pathPairs:path.checked,...(path.alternativeRoute?{alternativeRoute:path.alternativeRoute,routeLength:path.routeLength,routeSearch:path.routeSearch}:{}),approximate:[...new Set([...target.approximate,...path.approximate])],detailed:[...new Set([...(target.detailed||[]),...(path.detailed||[])])],...(path.placementPreview?{placementPreview:path.placementPreview}:{})}:{...path,nearest:target.nearest};
+ const common={...metadata,pathStatus:path.ok?'clear':path.pathBlocked?'blocked':'unverified',pathPairs:Number.isFinite(path.checked)?path.checked:null,approximate:[...new Set([...(target.approximate||[]),...(path.approximate||[])])],detailed:[...new Set([...(target.detailed||[]),...(path.detailed||[])])]};
+ return path.ok?{...target,...common,pathChecked:true,...(path.alternativeRoute?{alternativeRoute:path.alternativeRoute,routeLength:path.routeLength,routeSearch:path.routeSearch,directObstacle:path.directObstacle}:{}),...(path.placementPreview?{placementPreview:path.placementPreview}:{})}:{...path,...common,nearest:target.nearest};
+}
+// Report data is detached and represents only the checks actually performed.
+function assemblyReportPose(o){
+ return o?Object.fromEntries(['x','y','z','rx','ry','rz'].map(k=>[k,Number.isFinite(o[k])?o[k]:k.startsWith('r')&&o[k]==null?0:null])):null;
+}
+function assemblyReportSnapshot(context,result){
+ const finite=v=>Number.isFinite(v)?v:null,text=v=>String(v??''),pair=c=>c?{moving:text(c.moving),movingId:text(c.movingId),blocker:text(c.blocker),blockerId:text(c.blockerId),kind:text(c.kind),distanceMm:finite(c.distanceMm),requiredMm:finite(c.requiredMm),segment:finite(c.segment),fraction:finite(c.from),possible:!!c.possible}:null;
+ const route=points=>Array.isArray(points)?points.map(p=>({x:finite(p.x),y:finite(p.y),z:finite(p.z),ry:finite(p.ry)})):null;
+ const finalStatus=result.finalStatus||'not_run',pathRequested=!!context.checkPath||!!context.route||!!context.findRoute,pathStatus=result.pathStatus||(pathRequested?'not_run':'not_requested');
+ const list=(result.reportConflicts||result.collisions||[]).map(pair);
+ const overall=result.ok&&finalStatus==='clear'&&(pathStatus==='clear'||pathStatus==='not_requested')?'clear':finalStatus==='blocked'||pathStatus==='blocked'?'blocked':'unverified';
+ return {version:'CAD 5.3',schema:1,createdAt:context.createdAt,project:{title:text(context.title),id:text(context.projectId),revision:text(context.revision)},panel:{id:text(context.panelId),name:text(context.panelName)},overall,finalStatus,pathStatus,pathRequested,mode:context.route?'alternative_recheck':context.findRoute?'alternative_search':pathRequested?'direct':'final_only',
+  start:assemblyReportPose(result.checkedStart||context.start),requested:assemblyReportPose(context.requested),checkedTarget:assemblyReportPose(result.checkedTarget),clearanceMm:finite(context.clearanceMm),movingCount:finite(result.movingCount),finalPairs:finite(result.finalPairs),pathPairs:finite(result.pathPairs),error:text(result.error),nearest:pair(result.nearest),
+  pairCount:finite(result.pairCount),penetrationCount:finite(result.penetrationCount),clearanceCount:finite(result.clearanceCount),conflicts:list,pathFraction:finite(result.fraction),failedSegment:finite(result.collisions?.[0]?.segment),route:route(result.alternativeRoute),requestedRoute:route(context.route),routeLength:finite(result.routeLength),routeSearch:result.routeSearch?{attempted:finite(result.routeSearch.attempted),limited:!!result.routeSearch.limited,found:!!result.routeSearch.found}:null,directObstacle:pair(result.directObstacle),
+  approximate:(result.approximate||[]).map(text),detailed:(result.detailed||[]).map(text)};
+}
+const assemblyReportLabels={clear:'Verificato',blocked:'Bloccato',unverified:'Non verificabile',not_run:'Non eseguito',not_requested:'Non richiesto',collision:'Possibile collisione',clearance:'Distanza insufficiente',alternative_recheck:'Rivalidazione percorso alternativo',alternative_search:'Ricerca percorso alternativo',direct:'Percorso diretto',final_only:'Solo posizione finale'};
+const assemblyReportLimitations='Snapshot di verifica virtuale su ingombri conservativi (non misure fisiche). Non certifica montaggio, portata, tolleranze produttive o resistenza strutturale. I contatti interni al gruppo sono esclusi. Il percorso mostra la prima possibile incompatibilità, non tutte le collisioni future. La distanza numerica è riferita alla posizione finale e non al minimo esatto lungo tutta la traiettoria. La ricerca alternativa è limitata e non esaustiva. Ripetere i controlli prima di applicare o dopo qualsiasi modifica della scena.';
+function assemblyReportRows(r){
+ const label=k=>assemblyReportLabels[k]||k,fmt=v=>v==null?'':v;
+ const rows=[],add=(section,field,value='',extra={})=>rows.push([section,field,value,extra.moving||'',extra.movingId||'',extra.blocker||'',extra.blockerId||'',fmt(extra.distanceMm),fmt(extra.requiredMm),fmt(extra.segment),extra.fraction==null?'':extra.fraction*100,fmt(extra.x),fmt(extra.y),fmt(extra.z),fmt(extra.rx),fmt(extra.ry),fmt(extra.rz)]);
+ add('Report','Versione',r.version);add('Report','Data ISO',r.createdAt);add('Progetto','Nome',r.project.title);add('Progetto','ID',r.project.id);add('Progetto','Revisione / stato',r.project.revision);add('Riferimento','Lastra',r.panel.name,{movingId:r.panel.id});
+ add('Esito','Complessivo',label(r.overall));add('Esito','Posizione finale',label(r.finalStatus));add('Esito','Percorso',label(r.pathStatus));add('Esito','Modalità richiesta',label(r.mode));if(r.error)add('Esito','Motivo',r.error);
+ for(const [name,pose] of [['Partenza',r.start],['Destinazione richiesta',r.requested],['Destinazione sottoposta al controllo',r.checkedTarget]])add('Coordinate',name,pose?'':'Non determinata',pose||{});
+ for(const [key,value] of [['Margine richiesto (mm)',r.clearanceMm],['Elementi mobili',r.movingCount],['Coppie finali esaminate',r.finalPairs],['Confronti percorso esaminato',r.pathPairs],[r.pathStatus==='blocked'?'Incompatibilità percorso riportate (prima)':'Coppie incompatibili finali',r.pairCount],['Collisioni finali',r.penetrationCount],['Distanze finali insufficienti',r.clearanceCount]])add('Controlli',key,fmt(value));
+ if(r.nearest)add('Controlli','Coppia più vicina in posizione finale','',r.nearest);
+ if(r.pathFraction!=null)add('Percorso','Limite possibile nella tappa','Non misura esatta',{segment:r.failedSegment,fraction:r.pathFraction});
+ for(const c of r.conflicts)add('Incompatibilità',label(c.kind)||'Non verificata',c.possible?'Limite conservativo':'',c);
+ if(r.directObstacle)add('Percorso diretto scartato',label(r.directObstacle.kind),'Ostacolo sul diretto, non sull’alternativa',r.directObstacle);
+ if(r.routeSearch){add('Ricerca','Tentativi',r.routeSearch.attempted);add('Ricerca','Limite di calcolo',r.routeSearch.limited?'Raggiunto':'Non raggiunto');add('Ricerca','Alternativa verificata',r.routeSearch.found?'Sì':'No')}
+ if(r.routeLength!=null)add('Percorso','Lunghezza traslata (mm)',r.routeLength);
+ for(const [type,points] of [['Percorso verificato',r.route],['Percorso sottoposto a rivalidazione',r.requestedRoute]])if(points)points.forEach((p,i)=>add(type,i===0?'Partenza':i===points.length-1?'Destinazione':'Tappa '+i,'',{...p,segment:i}));
+ for(const name of r.detailed)add('Geometria','Sottovolumi',name);for(const name of r.approximate)add('Geometria','Ingombro indicativo / conservativo',name);
+ add('Avvertenza','Ambito',assemblyReportLimitations);return rows;
+}
+function assemblyReportCsv(r){
+ const headers=['Sezione','Voce','Valore','Mobile','ID mobile','Esterno','ID esterno','Distanza (mm)','Margine (mm)','Tappa','Limite tappa (%)','X (mm)','Y (mm)','Z (mm)','Rot X (°)','Rot Y (°)','Rot Z (°)'];
+ const cell=v=>{let s=String(v??'');if(typeof v!=='number'&&(/^[\s\u0000-\u001f]*[=+@-]/.test(s)||/^[\t\r\n]/.test(s)))s="'"+s;return '"'+s.replace(/"/g,'""')+'"' };
+ return '\uFEFF'+[headers,...assemblyReportRows(r)].map(row=>row.map(cell).join(';')).join('\r\n');
+}
+function assemblyReportHtml(r){
+ const escape=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])),label=k=>assemblyReportLabels[k]||k,num=v=>Number.isFinite(v)?String(v):'—';
+ const groups=new Map();for(const row of assemblyReportRows(r)){const [section,field,value,m,mid,b,bid,gap,margin,segment,fraction,x,y,z,rx,ry,rz]=row;if(section==='Avvertenza')continue;let detail=[];
+  if(value!==''&&value!=null)detail.push(value);
+  if(m||mid)detail.push('Mobile: '+m+(mid?' ('+mid+')':''));
+  if(b||bid)detail.push('Esterno: '+b+(bid?' ('+bid+')':''));
+  if(gap!=='')detail.push('Distanza: '+gap+' mm');if(margin!=='')detail.push('Margine: '+margin+' mm');
+  if(segment!=='')detail.push('Tappa: '+segment);if(fraction!=='')detail.push('Limite: '+Math.floor(fraction*100)/100+'%');
+  if([x,y,z,rx,ry,rz].some(v=>v!==''))detail.push('X '+num(x)+' · Y '+num(y)+' · Z '+num(z)+' mm; rotazioni X '+num(rx)+' · Y '+num(ry)+' · Z '+num(rz)+'°');
+  if(!groups.has(section))groups.set(section,[]);groups.get(section).push([field,detail.join(' | ')||'—']);
+ }
+ const sections=[...groups].map(([section,rows])=>'<section><h2>'+escape(section)+'</h2><table><tbody>'+rows.map(([k,v])=>'<tr><th scope="row">'+escape(k)+'</th><td>'+escape(v)+'</td></tr>').join('')+'</tbody></table></section>').join('');
+ const status=r.overall==='clear'?'ok':r.overall==='blocked'?'bad':'warn';
+ return `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rapporto geometrico · ${escape(r.project.title)}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:13px/1.5 system-ui,sans-serif;color:#142d39;max-width:920px;margin:24px auto;padding:18px}h1{font-size:25px;margin:6px 0}h2{font-size:16px;margin:20px 0 7px;break-after:avoid}.head{border-bottom:3px solid #087fbe;padding-bottom:12px}.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:16px 0}.summary div{border:1px solid #d6e2e8;border-radius:8px;padding:10px}.summary span{display:block;color:#526b78;font-size:12px}.ok{color:#176847}.bad{color:#ad2333}.warn{color:#9a5c00}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border-bottom:1px solid #dce5e9;padding:7px 8px;vertical-align:top;text-align:left;overflow-wrap:anywhere}th{width:35%;font-weight:600;background:#f4f7f9}tr{break-inside:avoid}aside{background:#f4f7f9;padding:12px;margin:18px 0;border-left:3px solid #087fbe}button{padding:10px 16px;cursor:pointer}@media print{body{margin:0;padding:0;max-width:none}button{display:none}.summary{break-inside:avoid}}</style></head><body><header class="head"><small>Vetro Studio 3D · ${escape(r.version)}</small><h1>Rapporto verifica geometrica</h1><p>${escape(r.project.title)} · ${escape(r.project.revision)} · ${escape(r.createdAt)}</p></header><div class="summary"><div><span>Esito complessivo</span><strong class="${status}">${escape(label(r.overall))}</strong></div><div><span>Posizione finale</span><strong>${escape(label(r.finalStatus))}</strong></div><div><span>Percorso</span><strong>${escape(label(r.pathStatus))}</strong></div><div><span>Margine richiesto</span><strong>${escape(num(r.clearanceMm))} mm</strong></div></div><aside>${escape(assemblyReportLimitations)}</aside>${sections}<button type="button" onclick="window.print()">Stampa / salva PDF</button></body></html>`;
+}
+function assemblyReportFilename(r){
+ const name=r.project.title.normalize('NFKD').replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70)||'progetto';
+ return 'controllo-geometrico-'+name+'-'+String(r.createdAt).replace(/[^0-9]/g,'').slice(0,14);
 }
 // A detached view of the envelopes used by the collision solver. Never edits the project.
 function assemblyMotionPose(a,pivot,move,angle,t){
@@ -1859,8 +1920,13 @@ function openAssembly(id=U.selected){
   $id('vsAssemblyReset').onclick=()=>{for(const k of ['rx','ry','rz'])form.elements[k].value=0;form.dispatchEvent(new Event('input'))};
   $id('vsAssemblyRotate').onclick=()=>{form.elements.ry.value=N(form.elements.ry.value)+90;form.dispatchEvent(new Event('input'))};
   $id('vsAssemblyFloor').onclick=()=>{const v=read();if(Object.values(v).some(x=>!Number.isFinite(x)))return;if(shared){if(!group.ok)return;const bottom=Math.min(...group.panels.map(o=>o.y-o.h/2));form.elements.y.value=Math.ceil((p.y-bottom)*10)/10;form.dispatchEvent(new Event('input'));return}const candidate={...p,...v},outline=p.shape?.length>=3?p.shape:[[0,0],[p.w,0],[p.w,p.h],[0,p.h]],ys=outline.flatMap(([x,y])=>[-p.d/2,p.d/2].map(z=>panelVector(candidate,x-p.w/2,y-p.h/2,z)[1]));form.elements.y.value=Math.ceil(-Math.min(...ys)*10)/10;form.dispatchEvent(new Event('input'))};
-  let selectedRoute=null;
-  const inspect=(preview,findRoute=false)=>{const opts={preview,visualize:true,checkCollision:true,checkPath:!!form.elements.checkPath?.checked,clearanceMm:form.elements.clearanceMm?form.elements.clearanceMm.valueAsNumber:0,findRoute,route:selectedRoute};return shared?assemblyGroupTransform(p.id,read(),opts):assemblyTransform(p.id,read(),opts)};
+  let selectedRoute=null,lastReport=null;
+  const inspect=(preview,findRoute=false)=>{
+   const opts={preview,visualize:true,checkCollision:true,checkPath:!!form.elements.checkPath?.checked,clearanceMm:form.elements.clearanceMm?form.elements.clearanceMm.valueAsNumber:0,findRoute,route:selectedRoute},requested=read();
+   const context={...opts,createdAt:new Date().toISOString(),title:S.current.title,projectId:S.current.id,revision:deliveryRevision(),panelName:p.name,panelId:p.id,start:assemblyReportPose(p),requested};
+   const result=shared?assemblyGroupTransform(p.id,requested,opts):assemblyTransform(p.id,requested,opts);
+   lastReport=assemblyReportSnapshot(context,result);return result;
+  };
   const showResult=result=>{
    $id('vsAssemblyError').textContent=result.ok?'':result.error;
    const box=$id('vsAssemblyCollision');if(!box)return;
@@ -1880,10 +1946,17 @@ function openAssembly(id=U.selected){
     if(!result.routeSearch)box.insertAdjacentHTML('beforeend','<button type="button" class="btn" id="vsAssemblyFindRoute">Cerca percorso alternativo</button>');
     if($id('vsAssemblyFindRoute'))$id('vsAssemblyFindRoute').onclick=()=>showResult(inspect(true,true));
    }else if(!result.ok)selectedRoute=null;
+   if(result.reportConflicts?.length>result.collisions?.length)box.insertAdjacentHTML('beforeend',`<p class="small">Mostrate ${result.collisions.length} di ${result.reportConflicts.length} incompatibilità. L'elenco completo è nel report.</p>`);
+   if(lastReport){
+    const snapshot=lastReport;
+    box.insertAdjacentHTML('beforeend','<div class="actions vsAssemblyReportActions"><button type="button" class="btn" id="vsAssemblyReportHtml">Report tecnico (HTML / PDF)</button><button type="button" class="btn" id="vsAssemblyReportCsv">Esporta controlli CSV</button></div><p class="small">Report dell’ultima verifica, non certificazione. Apri il file HTML per stamparlo o salvarlo in PDF.</p>');
+    $id('vsAssemblyReportHtml').onclick=()=>download(assemblyReportFilename(snapshot)+'.html',assemblyReportHtml(snapshot),'text/html;charset=utf-8');
+    $id('vsAssemblyReportCsv').onclick=()=>download(assemblyReportFilename(snapshot)+'.csv',assemblyReportCsv(snapshot),'text/csv;charset=utf-8');
+   }
    renderAssemblyEnvelopePreview(box,result.placementPreview);
   };
   if($id('vsAssemblyCheck'))$id('vsAssemblyCheck').onclick=()=>{selectedRoute=null;showResult(inspect(true))};
-  form.addEventListener('input',e=>{if(e.target.closest?.('#vsAssemblyCollision'))return;selectedRoute=null;if($id('vsAssemblyCollision'))$id('vsAssemblyCollision').textContent='';$id('vsAssemblyError').textContent=''});
+  form.addEventListener('input',e=>{if(e.target.closest?.('#vsAssemblyCollision'))return;selectedRoute=null;lastReport=null;if($id('vsAssemblyCollision'))$id('vsAssemblyCollision').textContent='';$id('vsAssemblyError').textContent=''});
   form.onsubmit=e=>{e.preventDefault();const result=inspect(false);if(!result.ok){showResult(result);return}closeModal();frameModel();toast(shared?'Gruppo spostato · '+result.count+' elementi':'Posizione applicata')};
   $id('vsAssemblyDone').onclick=()=>closeModal();
  };

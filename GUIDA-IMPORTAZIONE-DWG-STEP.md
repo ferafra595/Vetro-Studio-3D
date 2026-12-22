@@ -215,3 +215,50 @@ La conferma ripete i controlli; modificare il margine invalida
 l'anteprima e l'eventuale alternativa. Il parametro è un criterio
 di verifica geometrica virtuale, non una tolleranza normativa,
 produttiva o una certificazione di montaggio.
+
+### Rapporto tecnico delle verifiche geometriche CAD 5.3
+
+Dopo **Verifica interferenze**, nella finestra di posizionamento libero
+sono disponibili **Report tecnico (HTML / PDF)** e **Esporta controlli
+CSV**. Il file HTML è autosufficiente, apribile anche senza connessione
+e stampabile in A4 (dal pulsante Stampa / salva PDF oppure dal browser).
+Il CSV usa UTF-8 con BOM, separatore punto e virgola, campi quotati e
+protezione dei valori testuali che potrebbero essere interpretati come
+formule in un foglio elettronico.
+
+Il rapporto è una fotografia dell'ultima verifica: identifica commessa,
+revisione o bozza, data ISO, lastra di riferimento, coordinate iniziali,
+richieste e sottoposte al controllo, margine, esiti distinti della
+posizione finale e del percorso. Include la coppia più vicina in
+posizione finale, il numero di confronti, tutti i conflitti della
+posizione finale (la finestra ne mostra al massimo dodici), l'eventuale
+prima incompatibilità lungo il percorso con tappa e limite prudenziale,
+le tappe alternative, lunghezza traslata, tentativi di ricerca e
+geometrie controllate tramite sottovolumi / ingombri indicativi.
+L'esito non eseguito o non verificabile è esplicito, non equivale a
+superamento. Un percorso iniziale scartato viene distinto dall'alternativa
+verificata.
+
+Il report non applica posizioni, non salva dati nel progetto e non
+altera lavorazioni o cronologia. Modificare le impostazioni del
+movimento rimuove il report dalla finestra fino alla nuova verifica.
+I documenti già scaricati restano fotografie storiche, non si aggiornano.
+Il report non è una certificazione strutturale, produttiva o di montaggio:
+la verifica fisica e il ricontrollo del progetto corrente restano necessari.
+
+### Checklist di collaudo CAD 5.3
+
+Regressioni automatiche: validazione sagome/fori/asole e scassi, import ed
+export CAD, collegamenti diretti e indiretti, duplicazione e ripristino,
+movimenti rigidi e rotazioni, interferenze finali e continue, margini,
+percorsi alternativi, report e download da interfaccia desktop/mobile.
+I workflow GitHub devono passare entrambi per il rilascio del codice.
+
+Prima dell'uso su commesse reali resta il collaudo operativo in ambiente
+di destinazione: aprire una commessa esistente, creare una lastra con
+foro/asola, collegare due lastre con ferramenta calibrata, spostare il
+gruppo e verificare Annulla/Ripristina; simulare un ostacolo con margine
+positivo, esportare il report, salvare e riaprire la commessa, confrontare
+gli elaborati DXF/DWG con il disegno approvato. Verificare anche la resa
+dei GLB reali, le quote e i requisiti dichiarati dalla vetreria.
+Il superamento dei test sintetici non sostituisce questa prova.
