@@ -905,6 +905,8 @@ function openCad(id=$id('vsCadPanel')?.value,fittingId=null){
 }
 // Assembly transforms use world X/Y/Z; manufacturing coordinates remain local.
 function assemblyTransform(id,values,options={}){
+ const margin=assemblyClearanceValue(options.clearanceMm);if(margin===null)return assemblyClearanceError();
+ if(margin&&model().studio.category!=='libero')return {ok:false,error:'Distanza minima disponibile nel progetto libero'};
  const panel=glassPanels().find(p=>p.id===id);
  if(!panel)return {ok:false,error:'Lastra non trovata'};
  if(sharedFittings(id).length)return {ok:false,error:'Lastra con cerniera condivisa: usa Sposta gruppo collegato, oppure scollega il secondo lato'};
@@ -937,7 +939,7 @@ function assemblyTransform(id,values,options={}){
   if(Object.values(change).some(v=>!Number.isFinite(v)))return {ok:false,error:'Coordinate non valide in un elemento collegato'};
   updates.push([part,change]);poses.set(part.id,{...part,...change});
  }
- if((options.checkCollision||options.checkPath||options.route||options.findRoute)&&model().studio.category==='libero'){
+ if((options.checkCollision||options.checkPath||options.route||options.findRoute||margin>0)&&model().studio.category==='libero'){
   const candidate=model().objects.map(o=>poses.get(o.id)||o);
   const check=assemblyPlacementCheck(candidate,tree.ids,id,options);
   if(!check.ok)return check;
@@ -973,12 +975,14 @@ function assemblyGroupMembers(id,objects=model().objects){
  return {ok:true,panel,panels,ids,members,hinges:[...hinges].map(id=>byId.get(id))};
 }
 function assemblyGroupTransform(id,values,options={}){
+ const margin=assemblyClearanceValue(options.clearanceMm);if(margin===null)return assemblyClearanceError();
  const fail=error=>({ok:false,error}),group=assemblyGroupMembers(id);if(!group.ok)return group;
  const keys=['x','y','z','rx','ry','rz'];
  if(keys.some(k=>!Number.isFinite(values?.[k]))||['x','y','z'].some(k=>Math.abs(values[k])>1e7)||Math.abs(values.ry)>36000)return fail('Inserisci coordinate e angoli validi');
  if(Math.abs(values.rx)>1e-8||Math.abs(values.rz)>1e-8)return fail('Le cerniere condivise devono restare verticali: ruota solo attorno all’asse Y');
  const {panel,panels,members,hinges}=group,delta=values.ry-N(panel.ry),rotation=delta*Math.PI/180;
- if(!options.preview&&keys.every(k=>Math.abs(values[k]-N(panel[k]))<1e-9))return {ok:true,count:members.length,unchanged:true};
+ const unchanged=keys.every(k=>Math.abs(values[k]-N(panel[k]))<1e-9);
+ if(!options.preview&&unchanged&&!options.checkCollision&&!options.checkPath&&!options.route&&!options.findRoute&&!margin)return {ok:true,count:members.length,unchanged:true};
  // Validate current local machining once per pane. The tentative model changes only poses.
  for(const p of panels){const issue=panelDeliveryIssue(p);if(issue)return fail(p.name+' · '+issue)}
  const Three=T(),tilted=members.some(o=>!o.technicalSpec&&(Math.abs(N(o.rx))>1e-8||Math.abs(N(o.rz))>1e-8));
@@ -1016,7 +1020,7 @@ function assemblyGroupTransform(id,values,options={}){
  }
  const collision=assemblyPlacementCheck(candidate,group.ids,id,options);
  if(!collision.ok)return collision;
- if(options.preview)return {...collision,count:members.length};
+ if(options.preview||unchanged)return {...collision,count:members.length,unchanged};
  remember();doorPreviews.clear();
  for(const o of members)Object.assign(o,poses.get(o.id));
  U.selected=id;refresh(true);return {...collision,count:members.length};
@@ -1135,27 +1139,60 @@ function assemblyCollisionEnvelopes(candidate,ids,originals=model().objects,rend
  if(moving.length*fixed.length>10000||weight(moving)*weight(fixed)>30000)return fail('Troppi ingombri da verificare: semplifica la scena',{unverified:true});
  return {ok:true,moving,fixed,approximate:[...approximate],detailed:[...detailed]};
 }
-function assemblyPoseCollision(candidate,ids,originals=model().objects,renderedBounds=null,withPreview=false){
+// Per-operation drafting clearance; zero preserves the legacy contact policy.
+function assemblyClearanceValue(value=0){return typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=100?value:null}
+function assemblyClearanceError(){return {ok:false,error:'Distanza minima: inserisci un numero da 0 a 100 mm'}}
+function assemblyXZPolygon(b){
+ const t=N(b.ry)*Math.PI/180,c=Math.cos(t),s=Math.sin(t),points=b.footprint||[[-b.w/2,-b.d/2],[b.w/2,-b.d/2],[b.w/2,b.d/2],[-b.w/2,b.d/2]];
+ return points.map(([x,z])=>[b.x+x*c+z*s,b.z-x*s+z*c]);
+}
+function assemblyEnvelopeDistance(a,b){
+ const valid=p=>Array.isArray(p?.footprint)&&p.footprint.length>=3&&p.footprint.every(v=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite));
+ if(a.footprint&&!valid(a))a={...a,footprint:null};if(b.footprint&&!valid(b))b={...b,footprint:null};
+ const dy=Math.max(0,Math.abs(a.y-b.y)-(a.h+b.h)/2);
+ if(sharedConvexOverlap(a,b,0))return dy;
+ const aa=assemblyXZPolygon(a),bb=assemblyXZPolygon(b);
+ const pointSegment=(p,u,v)=>{const x=v[0]-u[0],z=v[1]-u[1],l=x*x+z*z,t=l?Math.max(0,Math.min(1,((p[0]-u[0])*x+(p[1]-u[1])*z)/l)):0;return Math.hypot(p[0]-u[0]-t*x,p[1]-u[1]-t*z)};
+ let dx=Infinity;
+ // For separated convex polygons the nearest pair includes a vertex and an edge.
+ for(const [from,to] of [[aa,bb],[bb,aa]])for(const p of from)for(let i=0;i<to.length;i++)dx=Math.min(dx,pointSegment(p,to[i],to[(i+1)%to.length]));
+ const distance=Math.hypot(dx,dy);return Number.isFinite(distance)?distance:0;
+}
+function assemblyPairDistance(a,b){
+ const aa=assemblySweepParts(a),bb=assemblySweepParts(b);let best=Infinity;
+ for(const p of aa)for(const q of bb){best=Math.min(best,assemblyEnvelopeDistance(p,q));if(best===0)return 0}
+ return best;
+}
+function assemblyPairPenetrates(a,b,tolerance=.01){
+ if(Math.abs(a.y-b.y)>=(a.h+b.h)/2-tolerance||Math.hypot(a.x-b.x,a.z-b.z)>Math.hypot(a.w,a.d)/2+Math.hypot(b.w,b.d)/2) return false;
+ if(a.volumes||a.cells||b.volumes||b.cells){
+  const coarse=p=>{const {volumes,cells,...q}=p;return q};
+  if(!sharedOverlap(coarse(a),coarse(b),0,-tolerance))return false;
+  const aa=assemblySweepParts(a),bb=assemblySweepParts(b);return aa.some(p=>bb.some(q=>sharedOverlap(p,q,0,0)));
+ }
+ return sharedOverlap(a,b,0,-tolerance);
+}
+function assemblyPoseCollision(candidate,ids,originals=model().objects,renderedBounds=null,withPreview=false,clearanceMm=0){
+ const margin=assemblyClearanceValue(clearanceMm);if(margin===null)return assemblyClearanceError();
  const pack=assemblyCollisionEnvelopes(candidate,ids,originals,renderedBounds);if(!pack.ok)return pack;
  const {moving,fixed,approximate,detailed}=pack,fail=(error,extra={})=>({ok:false,error,...extra});
- // Compare only moving vs external bodies. Internal mounted contacts are unchanged.
- // Existing envelope functions implement oriented X/Z SAT plus vertical separation.
- const tolerance=.01,collisions=[],seen=new Set();let pairCount=0;
+ const conflicts=new Map();let nearest=null;
  for(const a of moving)for(const b of fixed){
-  if(Math.abs(a.y-b.y)>=(a.h+b.h)/2-tolerance||Math.hypot(a.x-b.x,a.z-b.z)>Math.hypot(a.w,a.d)/2+Math.hypot(b.w,b.d)/2)continue;
-  const detail=a.volumes||a.cells||b.volumes||b.cells;
-  if(detail){
-   // Artificial slice seams must not each receive a penetration allowance.
-   const coarse=p=>{const {volumes,cells,...q}=p;return q};
-   if(!sharedOverlap(coarse(a),coarse(b),0,-tolerance))continue;
-   const aa=assemblySweepParts(a),bb=assemblySweepParts(b);if(!aa.some(p=>bb.some(q=>sharedOverlap(p,q,0,0))))continue;
-  }else if(!sharedOverlap(a,b,0,-tolerance))continue;
-  const key=a.id+'|'+b.id;if(seen.has(key))continue;seen.add(key);pairCount++;
-  if(collisions.length<12)collisions.push({moving:a.name||a.id,blocker:b.name||b.id,movingId:a.id,blockerId:b.id});
+  const penetration=assemblyPairPenetrates(a,b),measure=withPreview||margin>0||penetration;
+  const distance=measure?assemblyPairDistance(a,b):Infinity;
+  const pair={moving:a.name||a.id,blocker:b.name||b.id,movingId:a.id,blockerId:b.id,distanceMm:distance};
+  if(measure&&(!nearest||distance<nearest.distanceMm))nearest=pair;
+  if(!penetration&&!(margin>0&&distance<margin-1e-8))continue;
+  const key=JSON.stringify([a.id,b.id]),kind=penetration?'collision':'clearance',old=conflicts.get(key);
+  if(old){if(penetration)old.kind='collision';old.distanceMm=Math.min(old.distanceMm,distance)}
+  else conflicts.set(key,{...pair,kind,requiredMm:margin});
  }
+ const all=[...conflicts.values()],pairCount=all.length,penetrationCount=all.filter(c=>c.kind==='collision').length,clearanceCount=pairCount-penetrationCount;
+ const collisions=all.sort((a,b)=>Number(b.kind==='collision')-Number(a.kind==='collision')||a.distanceMm-b.distanceMm).slice(0,12);
  const preview=withPreview?{placementPreview:assemblyPreviewData(moving,fixed,collisions)}:{};
- if(pairCount)return fail('Interferenza nella posizione richiesta: '+collisions[0].moving+' ↔ '+collisions[0].blocker,{collisions,pairCount,approximate:[...approximate],detailed,...preview});
- return {ok:true,collisions:[],pairCount:0,approximate:[...approximate],detailed,checked:moving.length*fixed.length,...preview};
+ const meta={nearest,clearanceMm:margin,clearanceCount,penetrationCount,approximate:[...approximate],detailed,...preview};
+ if(pairCount){const first=collisions.find(c=>c.kind==='collision')||collisions[0];return fail((penetrationCount?'Interferenza nella posizione richiesta: ':'Distanza minima insufficiente nella posizione richiesta: ')+first.moving+' ↔ '+first.blocker,{collisions,pairCount,...meta})}
+ return {ok:true,collisions:[],pairCount:0,checked:moving.length*fixed.length,...meta};
 }
 // Continuous oriented-box SAT for fixed orientations and a linear translation.
 // The strict overlap intervals allow mere contact (within the placement tolerance).
@@ -1196,6 +1233,32 @@ function assemblyRotationSweep(a,b,pivot,move,angle,budget,maxFraction=1,toleran
  };
  return scan(0,maxFraction,0);
 }
+// Continuous clearance proof using a distance lower bound on each interval.
+ // Distance between closed volumes is Lipschitz under rigid motion; a point can
+ // travel at most translation + radius * angular travel. Ambiguous intervals
+ // are blocked conservatively rather than accepted from discrete samples.
+function assemblyClearanceSweep(a,b,pivot,move,angle,margin,budget,maxFraction=1){
+ const radius=Math.hypot(a.x-pivot.x,a.z-pivot.z)+Math.hypot(a.w,a.d)/2,speed=Math.hypot(...move)+radius*Math.abs(angle);
+ let from=0,to=maxFraction;
+ if(Math.abs(angle)<1e-10){
+  const broad=assemblyLinearSweep(a,b,move,-margin);if(!broad)return null;
+  from=broad.from;to=Math.min(to,broad.to);if(from>to)return null;
+ }else{
+  const br=Math.hypot(b.w,b.d)/2;
+  if(Math.min(a.y,a.y+move[1])-a.h/2>=b.y+b.h/2+margin||Math.max(a.y,a.y+move[1])+a.h/2<=b.y-b.h/2-margin)return null;
+  if(b.x+br+margin<Math.min(pivot.x,pivot.x+move[0])-radius||b.x-br-margin>Math.max(pivot.x,pivot.x+move[0])+radius||b.z+br+margin<Math.min(pivot.z,pivot.z+move[2])-radius||b.z-br-margin>Math.max(pivot.z,pivot.z+move[2])+radius)return null;
+ }
+ const at=t=>assemblyEnvelopeDistance(assemblyMotionPose(a,pivot,move,angle,t),b);
+ if(at(from)<margin-1e-8)return {from,to:from,kind:'clearance'};
+ const scan=(lo,hi,depth)=>{
+  if(++budget.used>budget.limit)return {unverified:true};
+  const mid=(lo+hi)/2,d=at(mid),bound=speed*(hi-lo)/2;
+  if(d-bound>=margin-1e-8)return null;
+  if(depth>=24||bound<=.05)return {from:lo,to:hi,possible:true,kind:'clearance'};
+  return scan(lo,mid,depth+1)||scan(mid,hi,depth+1);
+ };
+ return scan(from,to,0);
+}
 // Validate each segment against ALL original external envelopes. Waypoints are
 // absolute anchor poses; the parts are never moved or re-rounded at intermediate steps.
 function assemblyRoutePose(box,route,t){
@@ -1207,7 +1270,7 @@ function assemblyRouteCost(route,radius){
  let length=0,cost=0;for(let i=1;i<route.length;i++){const a=route[i-1],b=route[i],d=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);length+=d;cost+=d+radius*Math.abs(b.ry-a.ry)*Math.PI/180}
  return {length,cost};
 }
-function assemblyRouteSweep(moving,fixed,route,budget){
+function assemblyRouteSweep(moving,fixed,route,budget,margin=0){
  let checked=0;
  for(let i=1;i<route.length;i++){
   const first=route[0],a=route[i-1],b=route[i],move=['x','y','z'].map(k=>b[k]-a[k]),angle=(b.ry-a.ry)*Math.PI/180;
@@ -1217,16 +1280,19 @@ function assemblyRouteSweep(moving,fixed,route,budget){
    if(++budget.pairs>budget.pairLimit)return {unverified:true,checked};
    checked++;
    const tolerance=part.detail||obstacle.detail?0:.01;
-   const hit=Math.abs(angle)<1e-10?assemblyLinearSweep(part,obstacle,move,tolerance):assemblyRotationSweep(part,obstacle,a,move,angle,budget,earliest?.from??1,tolerance);
-   if(hit?.unverified)return {unverified:true,checked};
-   if(hit&&(!earliest||hit.from<earliest.from))earliest={...hit,moving:part.name||part.id,blocker:obstacle.name||obstacle.id,movingId:part.id,blockerId:obstacle.id,segment:i};
+   const physical=Math.abs(angle)<1e-10?assemblyLinearSweep(part,obstacle,move,tolerance):assemblyRotationSweep(part,obstacle,a,move,angle,budget,earliest?.from??1,tolerance);
+   if(physical?.unverified)return {unverified:true,checked};
+   const gap=margin>0?assemblyClearanceSweep(part,obstacle,a,move,angle,margin,budget,Math.min(physical?.from??1,earliest?.from??1)):null;
+   if(gap?.unverified)return {unverified:true,checked};
+   const hit=gap&&(!physical||gap.from<physical.from)?gap:physical?{...physical,kind:'collision'}:null;
+   if(hit&&(!earliest||hit.from<earliest.from||(hit.from===earliest.from&&hit.kind==='collision'&&earliest.kind!=='collision')))earliest={...hit,moving:part.name||part.id,blocker:obstacle.name||obstacle.id,movingId:part.id,blockerId:obstacle.id,segment:i,requiredMm:margin};
    if(earliest?.from===0)break;
   }
   if(earliest)return {earliest,checked};
  }
  return {checked};
 }
-function assemblyRouteCandidates(moving,fixed,start,end,blockerId){
+function assemblyRouteCandidates(moving,fixed,start,end,blockerId,margin=0){
  const keys=['x','y','z'],angle=Math.abs(end.ry-start.ry),radius=Math.max(0,...moving.map(b=>Math.hypot(b.x-start.x,b.z-start.z)+Math.hypot(b.w,b.d)/2)),lower=[Infinity,Infinity,Infinity],upper=[-Infinity,-Infinity,-Infinity];
  for(const b of moving)for(const p of assemblyPreviewCorners(b))for(let i=0;i<3;i++){lower[i]=Math.min(lower[i],p[i]-start[keys[i]]);upper[i]=Math.max(upper[i],p[i]-start[keys[i]])}
  if(angle>1e-8){lower[0]=lower[2]=-radius;upper[0]=upper[2]=radius}
@@ -1242,7 +1308,7 @@ function assemblyRouteCandidates(moving,fixed,start,end,blockerId){
   const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
   for(const b of group)for(const p of assemblyPreviewCorners(b))for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i])}
   for(const i of [0,2,1])for(const direction of i===1?[1]:[-1,1]){
-   const k=keys[i],offset=direction<0?lo[i]-upper[i]-Math.max(start[k],end[k])-50:hi[i]-lower[i]-Math.min(start[k],end[k])+50;
+   const k=keys[i],offset=direction<0?lo[i]-upper[i]-Math.max(start[k],end[k])-50-margin:hi[i]-lower[i]-Math.min(start[k],end[k])+50+margin;
    if(!Number.isFinite(offset)||offset*direction<=0||Math.abs(offset)>10000)continue;
    for(const extra of [0,250]){const d=offset+direction*extra;if(Math.abs(d)>10000)continue;
     add([start,{...start,[k]:start[k]+d},{...end,[k]:end[k]+d},end]);
@@ -1262,6 +1328,7 @@ function assemblyValidateRoute(route,start,end){
  return true;
 }
 function assemblyPathCollision(candidate,ids,pivotId,originals=model().objects,renderedBounds=null,withPreview=false,routeOptions={}){
+ const margin=assemblyClearanceValue(routeOptions.clearanceMm);if(margin===null)return assemblyClearanceError();
  const fail=(error,extra={})=>({ok:false,error,...extra}),original=new Map(originals.map(o=>[o.id,o])),end=new Map(candidate.map(o=>[o.id,o]));
  const pivot=original.get(pivotId),target=end.get(pivotId),tilted=o=>Math.abs(N(o.rx))>1e-8||Math.abs(N(o.rz))>1e-8;
  if(!pivot||!target)return fail('Riferimento percorso mancante',{unverified:true});
@@ -1287,13 +1354,13 @@ function assemblyPathCollision(candidate,ids,pivotId,originals=model().objects,r
  const pose=o=>({x:o.x,y:o.y,z:o.z,ry:N(o.ry)}),start=pose(pivot),finish=pose(target);
  const direct=[start,finish],requested=routeOptions.route;
  if(requested&&!assemblyValidateRoute(requested,start,finish))return fail('Percorso alternativo non più valido: ricalcolalo',{unverified:true});
- let route=requested||direct,result=assemblyRouteSweep(movingParts,fixedParts,route,budget),directHit=result.earliest,search=null;
+ let route=requested||direct,result=assemblyRouteSweep(movingParts,fixedParts,route,budget,margin),directHit=result.earliest,search=null;
  if(result.unverified)return fail('Percorso troppo complesso: suddividi il movimento in tappe',{unverified:true});
  if(!requested&&routeOptions.findRoute&&directHit){
-  const candidates=assemblyRouteCandidates(moving,fixed,start,finish,directHit.blockerId);let attempted=0,limited=false;
+  const candidates=assemblyRouteCandidates(moving,fixed,start,finish,directHit.blockerId,margin);let attempted=0,limited=false;
   for(const trial of candidates){
    if(!assemblyValidateRoute(trial,start,finish))continue;
-   attempted++;const check=assemblyRouteSweep(movingParts,fixedParts,trial,budget);
+   attempted++;const check=assemblyRouteSweep(movingParts,fixedParts,trial,budget,margin);
    if(check.unverified){limited=true;break}
    if(!check.earliest){route=trial;result=check;break}
   }
@@ -1302,16 +1369,17 @@ function assemblyPathCollision(candidate,ids,pivotId,originals=model().objects,r
  const alternative=route.length>2,earliest=result.earliest,checked=result.checked;
  const motion=alternative?{pivot,move,angle,fraction:null,route}: {pivot,move,angle,fraction:earliest?.from??null};
  // Failed revalidation is not a valid preview of the old alternative.
- if(earliest&&requested)return fail('Percorso alternativo non più verificato: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,routeInvalid:true,checked,approximate:pack.approximate,detailed:pack.detailed});
+ if(earliest&&requested)return fail('Percorso alternativo non più verificato: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,routeInvalid:true,checked,clearanceMm:margin,approximate:pack.approximate,detailed:pack.detailed});
  const preview=withPreview?{placementPreview:assemblyPreviewData(moving,fixed,earliest?[earliest]:directHit&&alternative?[directHit]:[],motion)}:{};
- if(earliest)return fail('Interferenza possibile lungo il percorso: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,approximate:pack.approximate,detailed:pack.detailed,checked,routeSearch:search,...preview});
- return {ok:true,pathChecked:true,checked,approximate:pack.approximate,detailed:pack.detailed,collisions:[],pairCount:0,routeSearch:search,...(alternative?{alternativeRoute:route.map(p=>({...p})),routeLength:assemblyRouteCost(route,0).length}:{}),...preview};
+ if(earliest)return fail((earliest.kind==='clearance'?'Distanza minima non verificata lungo il percorso: ':'Interferenza possibile lungo il percorso: ')+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,clearanceMm:margin,approximate:pack.approximate,detailed:pack.detailed,checked,routeSearch:search,...preview});
+ return {ok:true,pathChecked:true,checked,clearanceMm:margin,approximate:pack.approximate,detailed:pack.detailed,collisions:[],pairCount:0,routeSearch:search,...(alternative?{alternativeRoute:route.map(p=>({...p})),routeLength:assemblyRouteCost(route,0).length}:{}),...preview};
 }
 function assemblyPlacementCheck(candidate,ids,id,options={}){
- const originals=model().objects,provider=collisionRenderProvider(),target=assemblyPoseCollision(candidate,ids,originals,provider,!!(options.preview||options.visualize));
+ const margin=assemblyClearanceValue(options.clearanceMm);if(margin===null)return assemblyClearanceError();
+ const originals=model().objects,provider=collisionRenderProvider(),target=assemblyPoseCollision(candidate,ids,originals,provider,!!(options.preview||options.visualize),margin);
  if(!target.ok||!(options.checkPath||options.route||options.findRoute))return target;
- const path=assemblyPathCollision(candidate,ids,id,originals,provider,!!(options.preview||options.visualize),{route:options.route,findRoute:options.findRoute});
- return path.ok?{...target,pathChecked:true,pathPairs:path.checked,...(path.alternativeRoute?{alternativeRoute:path.alternativeRoute,routeLength:path.routeLength,routeSearch:path.routeSearch}:{}),approximate:[...new Set([...target.approximate,...path.approximate])],detailed:[...new Set([...(target.detailed||[]),...(path.detailed||[])])],...(path.placementPreview?{placementPreview:path.placementPreview}:{})}:path;
+ const path=assemblyPathCollision(candidate,ids,id,originals,provider,!!(options.preview||options.visualize),{route:options.route,findRoute:options.findRoute,clearanceMm:margin});
+ return path.ok?{...target,pathChecked:true,pathPairs:path.checked,...(path.alternativeRoute?{alternativeRoute:path.alternativeRoute,routeLength:path.routeLength,routeSearch:path.routeSearch}:{}),approximate:[...new Set([...target.approximate,...path.approximate])],detailed:[...new Set([...(target.detailed||[]),...(path.detailed||[])])],...(path.placementPreview?{placementPreview:path.placementPreview}:{})}:{...path,nearest:target.nearest};
 }
 // A detached view of the envelopes used by the collision solver. Never edits the project.
 function assemblyMotionPose(a,pivot,move,angle,t){
@@ -1784,7 +1852,7 @@ function openAssembly(id=U.selected){
   <form id="vsAssemblyForm"><h4>Posizione del centro lastra (mm)</h4><div class="vsFieldGrid">${fields.slice(0,3).map(([k,l])=>`<label>${l}<input required class="field" name="${k}" type="number" step="any" value="${N(p[k])}"></label>`).join('')}</div>
   <h4>Rotazione (gradi)</h4><div class="vsFieldGrid">${fields.slice(3).map(([k,l])=>`<label>${l}<input required class="field" name="${k}" type="number" step="any" value="${N(p[k])}" ${shared&&k!=='ry'?'readonly':''}></label>`).join('')}</div>
   <div class="actions"><button type="button" class="btn" id="vsAssemblyFloor">${shared?'Porta i vetri a Y=0':'Appoggia al piano Y=0'}</button><button type="button" class="btn" id="vsAssemblyReset">Azzera rotazioni</button><button type="button" class="btn" id="vsAssemblyRotate">Ruota Y +90°</button></div>
-  <p class="small">Le coordinate si riferiscono al centro della lastra selezionata. Gli accessori collegati seguono il movimento. Nel progetto libero verifica la posizione finale e, se selezionato, un percorso diretto con traslazione e rotazione Y simultanee. Non è una verifica strutturale.</p><p id="vsAssemblyError" role="status" class="small"></p>${model().studio.category==='libero'?`<label class="small"><input type="checkbox" name="checkPath" ${shared?'checked':''}> Verifica anche il percorso diretto</label><button type="button" class="btn" id="vsAssemblyCheck">Verifica interferenze</button><div id="vsAssemblyCollision"></div>`:''}
+  <p class="small">Le coordinate si riferiscono al centro della lastra selezionata. Gli accessori collegati seguono il movimento. Nel progetto libero verifica la posizione finale e, se selezionato, un percorso diretto con traslazione e rotazione Y simultanee. Non è una verifica strutturale.</p><p id="vsAssemblyError" role="status" class="small"></p>${model().studio.category==='libero'?`<div class="vsFieldGrid"><label>Distanza minima esterna (mm)<input type="number" class="field" name="clearanceMm" min="0" max="100" step="any" value="0" required></label></div><p class="small">0 = solo compenetrazioni secondo la tolleranza CAD. Un valore positivo richiede spazio anche da pareti e piano modellato, sia in partenza sia durante il percorso. I contatti interni al gruppo restano esclusi.</p><label class="small"><input type="checkbox" name="checkPath" ${shared?'checked':''}> Verifica anche il percorso diretto</label><button type="button" class="btn" id="vsAssemblyCheck">Verifica interferenze</button><div id="vsAssemblyCollision"></div>`:''}
   <div class="actions"><button class="btn primary" type="submit" ${shared&&!group.ok?'disabled':''}>${shared?'Sposta intero gruppo':'Applica posizione'}</button><button type="button" class="btn" id="vsAssemblyDone">Chiudi</button></div></form></div>`);
   const form=$id('vsAssemblyForm'),read=()=>Object.fromEntries(fields.map(([k])=>[k,form.elements[k].valueAsNumber]));
   $id('vsAssemblyPanel').onchange=e=>{select(e.target.value);render()};
@@ -1792,12 +1860,15 @@ function openAssembly(id=U.selected){
   $id('vsAssemblyRotate').onclick=()=>{form.elements.ry.value=N(form.elements.ry.value)+90;form.dispatchEvent(new Event('input'))};
   $id('vsAssemblyFloor').onclick=()=>{const v=read();if(Object.values(v).some(x=>!Number.isFinite(x)))return;if(shared){if(!group.ok)return;const bottom=Math.min(...group.panels.map(o=>o.y-o.h/2));form.elements.y.value=Math.ceil((p.y-bottom)*10)/10;form.dispatchEvent(new Event('input'));return}const candidate={...p,...v},outline=p.shape?.length>=3?p.shape:[[0,0],[p.w,0],[p.w,p.h],[0,p.h]],ys=outline.flatMap(([x,y])=>[-p.d/2,p.d/2].map(z=>panelVector(candidate,x-p.w/2,y-p.h/2,z)[1]));form.elements.y.value=Math.ceil(-Math.min(...ys)*10)/10;form.dispatchEvent(new Event('input'))};
   let selectedRoute=null;
-  const inspect=(preview,findRoute=false)=>{const opts={preview,visualize:true,checkCollision:true,checkPath:!!form.elements.checkPath?.checked,findRoute,route:selectedRoute};return shared?assemblyGroupTransform(p.id,read(),opts):assemblyTransform(p.id,read(),opts)};
+  const inspect=(preview,findRoute=false)=>{const opts={preview,visualize:true,checkCollision:true,checkPath:!!form.elements.checkPath?.checked,clearanceMm:form.elements.clearanceMm?form.elements.clearanceMm.valueAsNumber:0,findRoute,route:selectedRoute};return shared?assemblyGroupTransform(p.id,read(),opts):assemblyTransform(p.id,read(),opts)};
   const showResult=result=>{
    $id('vsAssemblyError').textContent=result.ok?'':result.error;
    const box=$id('vsAssemblyCollision');if(!box)return;
    box.innerHTML=result.ok?`<p class="small" role="status">Nessuna interferenza rilevata nella posizione finale${result.alternativeRoute?' e nel percorso alternativo':result.pathChecked?' e nel percorso diretto':''} · ${result.checked||0} coppie nella posizione finale${result.pathChecked?' · '+result.pathPairs+' nel percorso':''}.${result.approximate?.length?' Alcuni ingombri sono indicativi.':''}</p>`:
-    result.collisions?.length?`<p class="danger" role="status">${result.routeInvalid?'Percorso alternativo da ricalcolare.':result.pathBlocked?'Percorso potenzialmente bloccato dal '+Math.floor(result.fraction*100)+'% del movimento.':result.pairCount+' interferenze tra elementi.'} Posizione non applicata.</p><ul>${result.collisions.map(c=>`<li>${esc(c.moving)} ↔ ${esc(c.blocker)}</li>`).join('')}</ul><p class="small">Gli ingombri sono conservativi: controlla eventuali contatti voluti.</p>`:'';
+    result.collisions?.length?`<p class="danger" role="status">${result.routeInvalid?'Percorso alternativo da ricalcolare.':result.pathBlocked?'Percorso potenzialmente bloccato dal '+Math.floor(result.fraction*100)+'% del movimento.':(result.penetrationCount||0)+' collisioni · '+(result.clearanceCount||0)+' distanze insufficienti.'} Posizione non applicata.</p><ul>${result.collisions.map(c=>`<li>${esc(c.moving)} ↔ ${esc(c.blocker)}${c.kind==='clearance'?' · distanza minima non rispettata':c.kind==='collision'?' · collisione possibile':''}${Number.isFinite(c.distanceMm)?' · '+(Math.floor(c.distanceMm*100)/100).toFixed(2)+' mm':''}</li>`).join('')}</ul><p class="small">Gli ingombri sono conservativi: controlla eventuali contatti voluti.</p>`:'';
+   if(Number.isFinite(result.clearanceMm))box.insertAdjacentHTML('beforeend',`<p class="small" id="vsAssemblyClearanceStatus">Distanza richiesta: <strong>${result.clearanceMm} mm</strong>${result.ok&&result.clearanceMm>0?' · margine verificato':''}.</p>`);
+   if(result.nearest)box.insertAdjacentHTML('beforeend',`<p class="small" id="vsAssemblyNearest">Distanza minima nella posizione finale: <strong>${(Math.floor(result.nearest.distanceMm*100)/100).toFixed(2)} mm</strong> · ${esc(result.nearest.moving)} ↔ ${esc(result.nearest.blocker)}. Stima prudenziale sugli ingombri verificati, non misura fisica.</p>`);
+   else if(result.ok&&!result.checked)box.insertAdjacentHTML('beforeend','<p class="small">Nessun elemento esterno da confrontare.</p>');
    if(result.detailed?.length)box.insertAdjacentHTML('beforeend',`<p class="small" id="vsAssemblyDetail">Controllo con sottovolumi conservativi su ${result.detailed.length} elementi. Le geometrie complesse non verificabili nel dettaglio mantengono l’ingombro pieno.</p>`);
    if(result.alternativeRoute){
     selectedRoute=result.alternativeRoute;

@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyEnvelopeDistance,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -658,4 +658,48 @@ test('material coverage remains conservative across sloped slab seams and circul
  }
  const flat={...pane('flat',500),holes:[{x:500,y:500,r:80}]},pin={id:'pin',kind:'glass',x:500,y:500,z:-100,w:20,h:20,d:10,ry:0};
  assert.ok(api.assemblyPathCollision([{...pin,z:100,ry:90},flat],new Set(['pin']),'pin',[pin,flat]).ok);
+});
+
+test('final clearance distinguishes collision, contact, and true diagonal distances in XYZ',()=>{
+ const {api}=setup(),a={id:'a',kind:'glass',x:0,y:500,z:0,w:20,h:20,d:20,ry:0},b={id:'b',kind:'wall',x:23,y:524,z:0,w:20,h:20,d:20,ry:0},ids=new Set(['a']);
+ // Horizontal gap 3, vertical gap 4: Euclidean minimum 5 mm.
+ assert.ok(Math.abs(api.assemblyEnvelopeDistance(a,b)-5)<1e-8);
+ const equal=api.assemblyPoseCollision([a,b],ids,[a,b],null,true,5);assert.ok(equal.ok);assert.equal(equal.nearest.distanceMm,5);
+ const failing=api.assemblyPoseCollision([a,b],ids,[a,b],null,true,5.1);assert.equal(failing.ok,false);assert.equal(failing.clearanceCount,1);assert.equal(failing.penetrationCount,0);assert.equal(failing.collisions[0].kind,'clearance');
+ const contact={...b,x:20,y:500};assert.ok(api.assemblyPoseCollision([a,contact],ids,[a,contact],null,true,0).ok);
+ assert.equal(api.assemblyPoseCollision([a,contact],ids,[a,contact],null,true,.1).clearanceCount,1);
+ const collision={...contact,x:19.5};assert.equal(api.assemblyPoseCollision([a,collision],ids,[a,collision],null,true,1).penetrationCount,1);
+ const rotated={...b,x:20+Math.sqrt(200),y:500,ry:45};assert.ok(Math.abs(api.assemblyEnvelopeDistance(a,rotated)-10)<1e-8);
+});
+test('continuous clearance blocks a mid-path near miss, allows equality on a parallel path, and rechecks alternate route',()=>{
+ const {api}=setup(),a={id:'a',kind:'glass',x:0,y:500,z:0,w:20,h:20,d:10,ry:0},b={id:'b',kind:'wall',x:22,y:500,z:500,w:20,h:500,d:20,ry:0},ids=new Set(['a']);
+ const start=[a,b],end=[{...a,z:1000},b];
+ assert.ok(api.assemblyPathCollision(end,ids,'a',start).ok);
+ assert.ok(api.assemblyPathCollision(end,ids,'a',start,null,true,{clearanceMm:2}).ok);
+ const hit=api.assemblyPathCollision(end,ids,'a',start,null,true,{clearanceMm:3});
+ assert.equal(hit.ok,false);assert.equal(hit.collisions[0].kind,'clearance');assert.ok(hit.fraction>.45&&hit.fraction<.5);
+ const route=api.assemblyPathCollision(end,ids,'a',start,null,true,{clearanceMm:3,findRoute:true});assert.ok(route.ok,route.error);assert.ok(route.alternativeRoute.length>2);
+ assert.ok(api.assemblyPathCollision(end,ids,'a',start,null,false,{clearanceMm:3,route:route.alternativeRoute}).ok);
+ // Lower than requested initial clearance must not be bypassed by a detour.
+ const near={...b,z:0},initial=[a,near],final=[end[0],near];
+ assert.equal(api.assemblyPathCollision(final,ids,'a',initial,null,true,{clearanceMm:3,findRoute:true}).ok,false);
+});
+test('configured clearance is applied to machined voids and rigid rotation, not only final collision',()=>{
+ const {api}=setup(),a={id:'a',kind:'glass',x:0,y:500,z:0,w:1000,h:1000,d:10,ry:0},wall={id:'wall',kind:'wall',x:280,y:500,z:-300,w:10,h:1000,d:10,ry:0},ids=new Set(['a']);
+ // A separate pure yaw case: the vertically separated bodies have a 3 mm gap.
+ const high={...wall,y:1503,x:275,z:-275};
+ const start=[a,high],end=[{...a,ry:90},high];assert.ok(api.assemblyPathCollision(end,ids,'a',start,null,false,{clearanceMm:3}).ok);
+ assert.equal(api.assemblyPathCollision(end,ids,'a',start,null,false,{clearanceMm:4}).ok,false);
+ const glass={...pane('g',500),holes:[{x:500,y:500,r:80}]},pin={id:'pin',kind:'glass',x:500,y:500,z:-100,w:20,h:20,d:10,ry:0},pids=new Set(['pin']);
+ const start2=[pin,glass],end2=[{...pin,z:100,ry:90},glass];
+ assert.ok(api.assemblyPathCollision(end2,pids,'pin',start2,null,false,{clearanceMm:20}).ok);
+ assert.equal(api.assemblyPathCollision(end2,pids,'pin',start2,null,false,{clearanceMm:80}).ok,false);
+});
+test('invalid margins and insufficient final clearance leave project and history untouched, including unchanged group',()=>{
+ const f=setup(),{api,m,U}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ m.objects.push({id:'margin-wall',kind:'wall',x:500,y:500,z:19,w:800,h:1000,d:10,ry:0});
+ const before=JSON.stringify(m),count=U.undo.length,v={x:f.a.x,y:f.a.y,z:0,rx:0,ry:0,rz:0};
+ for(const n of [-1,101,NaN,'5',null]){assert.equal(api.assemblyGroupTransform('a',v,{clearanceMm:n}).ok,false)}
+ const r=api.assemblyGroupTransform('a',v,{clearanceMm:10});assert.equal(r.ok,false);assert.ok(r.clearanceCount>0);
+ assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,count);
 });

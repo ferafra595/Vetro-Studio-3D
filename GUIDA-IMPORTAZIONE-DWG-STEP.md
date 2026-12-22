@@ -192,3 +192,26 @@ trattati come vuoti esatti: si mantiene l'ingombro pieno oppure
 si segnala l'impossibilità della verifica. Limiti di complessità
 possono ridurre il dettaglio senza eliminare materiale; il controllo
 non certifica tolleranze di montaggio né resistenza strutturale.
+
+### Distanza minima esterna durante il posizionamento
+Nel posizionamento libero è possibile impostare una **Distanza minima
+esterna** da 0 a 100 mm per la singola operazione. Zero mantiene il
+controllo CAD precedente; un valore positivo aggiunge una verifica
+dello spazio tra gli ingombri mobili e gli elementi esterni, senza
+modificare la geometria né le quote di produzione.
+La posizione finale espone la coppia più vicina e la distanza euclidea
+stimata fra gli ingombri conservativi (inclusi i sottovolumi
+disponibili). Le compenetrazioni e il margine insufficiente vengono
+indicati separatamente. Un contatto ammesso con margine zero può
+bloccare una simulazione con margine positivo, anche in partenza:
+i contatti interni al gruppo restano esclusi, gli ostacoli esterni no.
+Con la verifica del percorso attiva, la distanza è controllata lungo
+tutti i segmenti, anche durante la rotazione Y e negli itinerari
+alternativi. Il limite viene calcolato con intervalli conservativi;
+una distanza molto vicina alla soglia può essere segnalata come
+non verificata. La distanza numerica mostrata è riferita alla
+posizione finale, non al minimo esatto lungo tutta la traiettoria.
+La conferma ripete i controlli; modificare il margine invalida
+l'anteprima e l'eventuale alternativa. Il parametro è un criterio
+di verifica geometrica virtuale, non una tolleranza normativa,
+produttiva o una certificazione di montaggio.

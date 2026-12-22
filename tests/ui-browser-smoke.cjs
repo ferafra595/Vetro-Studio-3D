@@ -216,6 +216,16 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  assert.equal(await page.locator('#vsPlacementCanvas').count(),1);
  assert.equal(await page.locator('#vsPlacementSlider').count(),0);
  assert.match(await page.locator('#vsAssemblyCollision').innerText(),/Nessuna interferenza rilevata nella posizione finale/);
+ await page.locator('#vsAssemblyForm [name=z]').fill('490');
+ await page.locator('#vsAssemblyForm [name=clearanceMm]').fill('6');
+ await page.locator('#vsAssemblyCheck').click();
+ assert.match(await page.locator('#vsAssemblyError').innerText(),/Distanza minima insufficiente/);
+ assert.match(await page.locator('#vsAssemblyNearest').innerText(),/4.50 mm/);
+ assert.match(await page.locator('#vsAssemblyClearanceStatus').innerText(),/6 mm/);
+ await page.getByRole('button',{name:'Sposta intero gruppo',exact:true}).click();
+ assert.equal(await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='a').z),0);
+ await page.locator('#vsAssemblyForm [name=clearanceMm]').fill('0');
+ await page.locator('#vsAssemblyForm [name=z]').fill('1000');
  await pathCheck.check();
  await page.evaluate(()=>{S.current.model.objects=S.current.model.objects.filter(o=>o.id!=='sweep-wall-ui')});
  await page.locator('#vsAssemblyForm [name=x]').fill('650.125');
