@@ -354,3 +354,26 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
   rilegge i file e confronta coordinate, bulge e layer.
 - Il risultato non certifica la producibilità: i contorni con
   archi non ricostruiti richiedono ancora verifica manuale.
+
+### Collaudo assemblaggi e ingombri degli archi
+- Il controllo della posizione finale, del percorso continuo e della
+  simulazione di apertura delle ante considera l'unione conservativa
+  delle dimensioni nominali, della sagoma salvata e degli estremi
+  analitici del profilo CAD. Gli ingombri sono centrati e orientati
+  nella posizione effettiva; una sagoma incoerente viene segnalata
+  come non verificabile. Quando l'ingombro supera il nominale
+  il controllo usa il volume pieno conservativo: può segnalare
+  interferenze anche in zone vuote della sagoma.
+- La validazione dei collegamenti condivisi usa tutte le lavorazioni
+  presenti nel modello candidato, senza confonderle con quelle
+  del progetto corrente durante il controllo di una copia.
+- La duplicazione dell'intero gruppo conserva lo spostamento rigido
+  con precisione interna di 8 decimali, rimappa i riferimenti e
+  verifica nuovamente tutti i collegamenti condivisi prima di
+  modificare il progetto. Un errore non crea copie o voci di cronologia.
+  La verifica delle collisioni dopo la duplicazione è un'operazione
+  distinta: le copie non sono automaticamente certificate montabili.
+- I test includono arco sporgente dal nominale, traslazione continua,
+  rotazione a 90°, ostacolo con arco nella simulazione di apertura,
+  foratura in conflitto nel modello candidato e copia rigida di
+  un gruppo ruotato con cerniera a schede eterogenee e undo/redo.

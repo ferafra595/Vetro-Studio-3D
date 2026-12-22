@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyReportSnapshot,assemblyReportHtml,assemblyReportCsv,assemblyReportRows,assemblyReportFilename,assemblyEnvelopeDistance,assemblyPairPenetrates,assemblySweepParts,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,sharedMountPlan,sharedMotionEnvelopes,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyReportSnapshot,assemblyReportHtml,assemblyReportCsv,assemblyReportRows,assemblyReportFilename,assemblyEnvelopeDistance,assemblyPairPenetrates,assemblySweepParts,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -896,4 +896,58 @@ test('multi-panel DXF keeps exact 100 mm clearance between curved extents and pr
  f.api.exportDXF('b');const single=read(f.downloaded.data);
  assert.deepEqual(single.hole('LASTRA_2_FORI'),[80,100,5]);assert.deepEqual(single.poly('LASTRA_2'),f.b.cadProfile);
  assert.equal(JSON.stringify(f.m),before);
+});
+
+test('collision envelopes include exact arc protrusions outside nominal size, even after rotation',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry,{api}=setup();
+ const points=Array.from({length:4},(_,i)=>{const a=(22+i*90)*Math.PI/180;return [100+100*Math.cos(a),100+100*Math.sin(a)]});
+ const bulges=Array(4).fill(Math.tan(Math.PI/8)),shape=G.tessellateProfile(points,bulges,.35),w=Math.max(...shape.map(p=>p[0]));
+ assert.ok(w<199.8);
+ const g={id:'g',kind:'glass',name:'Vetro curvo nel piano',x:w/2,y:w/2,z:0,w,h:w,d:10,ry:0,shape,cadProfile:{points,bulges}};
+ const probe={id:'pin',kind:'profile',x:199.9,y:100,z:0,w:.1,h:4,d:2,ry:0},ids=new Set(['pin']);
+ const start=[{...probe,z:-20},g],end=[{...probe,z:20},g];
+ const pack=api.assemblyCollisionEnvelopes([probe,g],ids,[probe,g]);
+ assert.ok(pack.ok,pack.error);assert.ok(Math.abs(pack.fixed[0].x+pack.fixed[0].w/2-200)<1e-8);
+ assert.equal(api.assemblyPoseCollision([probe,g],ids,[probe,g]).penetrationCount,1);
+ const path=api.assemblyPathCollision(end,ids,'pin',start);assert.equal(path.pathBlocked,true);
+ const rotated={...g,ry:90},touch={...probe,x:g.x,z:-(199.9-g.w/2)};
+ assert.equal(api.assemblyPoseCollision([touch,rotated],ids,[touch,rotated]).penetrationCount,1);
+ const broken={...g,cadProfile:{points,bulges:[0,0,0,0]}};
+ const bad=api.assemblyPoseCollision([probe,broken],ids,[probe,broken]);assert.equal(bad.ok,false);assert.equal(bad.unverified,true);
+});
+
+test('shared swing includes protruding exact contour of a fixed obstacle',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry,f=setup(),{api}=f;
+ assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);assert.ok(api.setSharedSwing('b',swing).ok);
+ const plan=api.sharedSwingPlan(f.b,f.hinge.sharedMotion);assert.ok(plan.ok);
+ const points=[[0,0],[100,0],[100,100],[0,100]],bulges=[0,1,0,0],shape=G.tessellateProfile(points,bulges,.35);
+ const g={id:'arc',kind:'glass',x:4000,y:500,z:0,w:149.8,h:100,d:10,ry:0,shape,cadProfile:{points,bulges}};
+ const pack=api.sharedMotionEnvelopes([{panel:f.b,plan}],[...f.m.objects,g]);
+ assert.ok(pack.moving);const obstacle=pack.blockers.find(o=>o.id==='arc');
+ assert.equal(obstacle.w,150);assert.ok(Math.abs(obstacle.x-4000.1)<1e-8);
+ assert.ok(pack.approximate.includes('arc'));
+});
+
+test('candidate shared fitting validation reads proposed machining, not the live project',()=>{
+ const f=setup(),{api}=f;
+ const snapshot=JSON.stringify(f.m);
+ assert.ok(api.sharedMountPlan(f.hinge,'b',4,true).ok);
+ const candidate=structuredClone(f.m.objects);candidate.push({id:'extra',kind:'accessory',name:'Foratura concorrente',attachTo:'b',localX:60,localY:350,technicalSpec:{holes:[{x:0,y:0,r:6}]}});
+ const invalid=api.sharedMountPlan(candidate.find(o=>o.id==='hinge'),'b',4,true,400,candidate);
+ assert.equal(invalid.ok,false);assert.match(invalid.error,/Conflitto/);
+ assert.equal(JSON.stringify(f.m),snapshot);assert.equal(f.U.undo.length,0);
+});
+
+test('duplicate rotated shared group keeps relative datums and undo redo without rounding drift',()=>{
+ const f=setup(angular(90,10,0,12)),{api}=f;
+ assert.ok(api.linkSharedFitting('hinge','b',10,true,{angle:90,edge:'left',offsetY:25,sheet:secondSheet}).ok);
+ assert.ok(api.setSharedSwing('b',swing).ok);
+ assert.ok(api.assemblyGroupTransform('a',{x:800.123,y:700.432,z:300.789,rx:0,ry:37.5,rz:0}).ok);
+ const snapshot=JSON.stringify(f.m),history=f.U.undo.length,dx=f.b.x-f.a.x,dz=f.b.z-f.a.z;
+ const result=api.duplicateSharedAssembly('a');assert.ok(result.ok,result.error);
+ const copy=f.m.objects.find(o=>o.sharedMount&&o.id!=='hinge'),a=f.m.objects.find(o=>o.id===copy.attachTo),b=f.m.objects.find(o=>o.id===copy.sharedMount.panelId);
+ assert.ok(Math.abs(b.x-a.x-dx)<2e-8);assert.ok(Math.abs(b.z-a.z-dz)<2e-8);
+ assert.equal(api.panelDeliveryIssue(a,true),null);assert.equal(api.panelDeliveryIssue(b,true),null);
+ assert.ok(api.sharedSwingPlan(b,copy.sharedMotion).ok);assert.equal(api.pricingModel().accessories,130);
+ const after=JSON.stringify(f.m);assert.equal(f.U.undo.length,history+1);assert.ok(api.undo());assert.equal(JSON.stringify(f.m),snapshot);assert.ok(api.redo());assert.equal(JSON.stringify(f.m),after);
 });

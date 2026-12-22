@@ -1115,10 +1115,12 @@ function assemblyCollisionEnvelopes(candidate,ids,originals=model().objects,rend
  const isComplex=o=>!!(o.curve||o.trayRadius||o.stairSection||o.drainDetail);
  const nominal=o=>{
   if(!['x','y','z','w','h','d'].every(k=>Number.isFinite(o[k]))||o.w<=0||o.h<=0||o.d<=0||['rx','ry','rz'].some(k=>o[k]!=null&&!Number.isFinite(o[k])))return null;
-  if(glass(o)&&o.shape?.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<-1e-7||p[0]>o.w+1e-7||p[1]<-1e-7||p[1]>o.h+1e-7))return null;
-  let box={id:o.id,name:name(o),x:o.x,y:o.y,z:o.z,w:o.w,h:o.h,d:glass(o)?Math.max(1,o.d):o.d,ry:N(o.ry)};
+  const local=glass(o)?glassCollisionBounds(o):{minX:0,maxX:o.w,minY:0,maxY:o.h};if(!local)return null;
+  const {minX,maxX,minY,maxY}=local;
+  const center=panelVector(o,(minX+maxX-o.w)/2,(minY+maxY-o.h)/2,0);
+  let box={id:o.id,name:name(o),x:o.x+center[0],y:o.y+center[1],z:o.z+center[2],w:maxX-minX,h:maxY-minY,d:glass(o)?Math.max(1,o.d):o.d,ry:N(o.ry)};
   if(tilted(o)){
-   const points=[];for(const x of [-o.w/2,o.w/2])for(const y of [-o.h/2,o.h/2])for(const z of [-box.d/2,box.d/2])points.push(panelVector(o,x,y,z));
+   const points=[];for(const x of [minX-o.w/2,maxX-o.w/2])for(const y of [minY-o.h/2,maxY-o.h/2])for(const z of [-box.d/2,box.d/2])points.push(panelVector(o,x,y,z));
    const span=k=>[Math.min(...points.map(p=>p[k])),Math.max(...points.map(p=>p[k]))],ext=points[0].map((_,k)=>span(k));
    box={...box,x:o.x+(ext[0][0]+ext[0][1])/2,y:o.y+(ext[1][0]+ext[1][1])/2,z:o.z+(ext[2][0]+ext[2][1])/2,w:ext[0][1]-ext[0][0],h:ext[1][1]-ext[1][0],d:ext[2][1]-ext[2][0],ry:0};
   }
@@ -1147,7 +1149,9 @@ function assemblyCollisionEnvelopes(candidate,ids,originals=model().objects,rend
   }
   if(isComplex(o)||asset&&['original','shared-original'].includes(meshStatus)&&!canRotateMesh){unsupported.push(name(o));continue}
   const bbox=nominal(o);if(!bbox||!valid(bbox)){unsupported.push(name(o));continue}
-  if(glass(o)&&!tilted(o)){
+  // The detailed cells use the nominal local center. An expanded outer
+  // envelope must stay solid rather than shifting or clipping those cells.
+  if(glass(o)&&!tilted(o)&&bbox.w===o.w&&bbox.h===o.h){
    const volumes=assemblyGlassVolumes(o,candidate);
    if(volumes){bbox.volumes=volumes;bbox.glassDetail=true;detailed.add(name(o))}
   }
@@ -2479,6 +2483,21 @@ function sharedContactExcluded(a,b){
  }
  return false;
 }
+// The saved nominal size may be rounded or based on sampled arcs. Never
+// shrink a collision envelope below the complete exact contour.
+function glassCollisionBounds(o){
+ try{
+  let minX=0,maxX=o.w,minY=0,maxY=o.h;
+  const extend=b=>{minX=Math.min(minX,b.minX);maxX=Math.max(maxX,b.maxX);minY=Math.min(minY,b.minY);maxY=Math.max(maxY,b.maxY)};
+  const original=o.shape||[[0,0],[o.w,0],[o.w,o.h],[0,o.h]];
+  if(o.shape)extend(window.VSGeometry.profileBounds({points:original}));
+  if(o.cadProfile){
+   if(!window.VSGeometry.profileConsistency(original,o.cadProfile).ok)return null;
+   extend(window.VSGeometry.profileBounds(o.cadProfile));
+  }
+  return {minX,maxX,minY,maxY};
+ }catch(e){return null}
+}
 function sharedMotionEnvelopes(entries,objects,renderedBounds){
  const ignored=new Set(),owners=new Map(),moving=new Map(),blockers=[],approximate=[],calibrated=new Map(),internalUnreviewed=[];
  const error=(message)=>({angle:0,unsupported:true,blocker:message});
@@ -2509,7 +2528,13 @@ function sharedMotionEnvelopes(entries,objects,renderedBounds){
   const target=owners.has(o.id)?moving.get(owners.get(o.id)):blockers;
   if(['glass','mirror'].includes(o.kind)||!renderedBounds&&['wall','profile'].includes(o.kind)){
    if(o.curve||N(o.rx)||N(o.rz)||!validBox(o))return error(o.name||o.id);
-   target.push(o);continue;
+   if(['glass','mirror'].includes(o.kind)){
+    const b=glassCollisionBounds(o);if(!b)return error((o.name||o.id)+' · Sagoma non verificabile');
+    const [dx,dy,dz]=panelVector(o,(b.minX+b.maxX-o.w)/2,(b.minY+b.maxY-o.h)/2,0);
+    target.push({...o,x:o.x+dx,y:o.y+dy,z:o.z+dz,w:b.maxX-b.minX,h:b.maxY-b.minY});
+    if(o.shape||o.cadProfile)approximate.push(o.name||o.id);
+   }else target.push(o);
+   continue;
   }
   if(!renderedBounds)return error(o.name||o.id);
   const bounds=renderedBounds(o);
@@ -2645,10 +2670,10 @@ function sharedMountPlan(part,targetId,gap,confirmed,y=part?.localY,objects=mode
  const bottom=Math.max(a.y-a.h/2,b.y-b.h/2),top=Math.min(a.y+a.h/2,b.y+b.h/2),ya=a.y-a.h/2+y,yb=b.y-b.h/2+bY;
  if(top<=bottom||Math.min(ya,yb)<bottom-.01||Math.max(ya,yb)>top+.01)return fail('I datum della cerniera devono rientrare nella zona verticale comune');
  for(const [panel,pattern,x,localY] of [[a,part.technicalSpec,aX,y],[b,spec,bX,bY]]){
-  const error=technicalPatternValid(panel,pattern,x,localY,part.id);
+  const error=technicalPatternValid(panel,pattern,x,localY,part.id,[],objects);
   if(error)return fail(panel.name+' · '+error);
   const added=(pattern.cutouts||[]).map(poly=>poly.map(([px,py])=>[x+px,localY+py]));
-  const existing=technicalCutouts(panel,part.id);
+  const existing=technicalCutouts(panel,part.id,[],objects);
   if(added.length&&existing.length){
    try{for(const a of added)for(const b of existing){const overlap=window.polygonClipping.intersection([a],[b]);if(overlap.some(poly=>poly.some(ring=>Math.abs(window.VSGeometry.signedArea(ring))>.0001)))return fail(panel.name+' · Scasso sovrapposto a un’altra lavorazione')}}catch(e){return fail(panel.name+' · Impossibile verificare gli scassi sovrapposti')}
   }
@@ -2659,6 +2684,7 @@ function sharedMountPlan(part,targetId,gap,confirmed,y=part?.localY,objects=mode
  return {ok:true,mount};
 }
 function linkSharedFitting(id,targetId,gap,confirmed,config=null){
+ const issue=projectAssemblyIssue();if(issue)return {ok:false,error:issue};
  const part=model().objects.find(o=>o.id===id);
  if(part?.sharedMount)return {ok:false,error:'Accessorio già collegato a due lastre'};
  const plan=sharedMountPlan(part,targetId,gap,confirmed,part?.localY,model().objects,config);
@@ -2680,6 +2706,7 @@ function moveSharedFitting(part,panelId,x,y){
 }
 function duplicateSharedAssembly(panelId){
  const objects=model().objects,panels=glassPanels(),ids=new Set([panelId]),queue=[panelId];
+ const integrity=projectAssemblyIssue(objects);if(integrity)return {ok:false,error:integrity};
  if(!sharedFittings(panelId).length)return {ok:false,error:'Nessuna cerniera condivisa sulla lastra'};
  for(let i=0;i<queue.length;i++)for(const part of sharedFittings(queue[i])){
   const other=part.attachTo===queue[i]?part.sharedMount.panelId:part.attachTo;
@@ -2695,14 +2722,21 @@ function duplicateSharedAssembly(panelId){
  const radius=p=>Math.hypot(p.w,p.d)/2,offset=Math.max(...panels.map(p=>p.x+radius(p)))+100-Math.min(...members.map(p=>p.x-radius(p)));
  const map=new Map(originals.map(o=>[o.id,uid()]));
  const copies=originals.map(o=>{
-  const c=structuredClone(o),patternIds=new Map();c.id=map.get(o.id);c.x=mm(o.x+offset);c.name=o.name+' (copia)';
+  const c=structuredClone(o),patternIds=new Map();c.id=map.get(o.id);c.x=Math.round((o.x+offset)*1e8)/1e8;c.name=o.name+' (copia)';
   if(c.attachTo)c.attachTo=map.get(c.attachTo);
   if(c.sharedMount)c.sharedMount.panelId=map.get(c.sharedMount.panelId);
   if(c.sharedMotion)c.sharedMotion.hingeIds=c.sharedMotion.hingeIds.map(id=>map.get(id)).sort();
   for(const h of c.holes||[]){if(h.patternId){if(!patternIds.has(h.patternId))patternIds.set(h.patternId,uid());h.patternId=patternIds.get(h.patternId)}if(map.has(h.stairBoltId))h.stairBoltId=map.get(h.stairBoltId)}
   delete c.doorMotion;delete c.doorGroup;delete c.motionGroup;return c;
  });
- if(copies.some(o=>!Number.isFinite(o.x)))return {ok:false,error:'Coordinate non valide nel gruppo'};
+ if(copies.some(o=>!assemblyValidPose(o)))return {ok:false,error:'Coordinate non valide nel gruppo'};
+ const candidate=[...objects,...copies],issue=projectAssemblyIssue(candidate);
+ if(issue)return {ok:false,error:issue};
+ for(const part of copies.filter(o=>o.sharedMount)){
+  const mount=part.sharedMount,check=sharedMountPlan(part,mount.panelId,mount.gap,mount.confirmed,part.localY,candidate);
+  if(!check.ok)return {ok:false,error:part.name+' · '+check.error};
+  if(JSON.stringify(check.mount)!==JSON.stringify(mount))return {ok:false,error:part.name+' · La copia cambierebbe il datum della seconda lastra'};
+ }
  remember();model().objects.push(...copies);U.selected=map.get(panelId);refresh(true);return {ok:true,id:U.selected};
 }
 function openSharedFitting(id,panelId=null){
@@ -2802,12 +2836,12 @@ function technicalContourProfile(panel,outline){
  }
  return window.VSGeometry.restoreContourArcs(outline,arcs);
 }
-function technicalPatternValid(owner,spec,x,y,excludedId=null,pending=[]){
+function technicalPatternValid(owner,spec,x,y,excludedId=null,pending=[],objects=model().objects){
  if(!owner)return 'Lastra di riferimento non disponibile';
  if(!Number.isFinite(x)||!Number.isFinite(y))return 'Coordinate non valide';
  if(!spec.holes?.length&&!spec.cutouts?.length&&(x<0||x>owner.w||y<0||y>owner.h))return 'Il punto di fissaggio deve essere entro l’ingombro della lastra';
  const added=(spec.cutouts||[]).map(poly=>poly.map(p=>[cutCoordinate(x+N(p[0])),cutCoordinate(y+N(p[1]))]));
- const existing=technicalHoles(owner,excludedId,pending),newHoles=(spec.holes||[]).map(h=>({x:cutCoordinate(x+N(h.x)),y:cutCoordinate(y+N(h.y)),r:N(h.r)}));
+ const existing=technicalHoles(owner,excludedId,pending,objects),newHoles=(spec.holes||[]).map(h=>({x:cutCoordinate(x+N(h.x)),y:cutCoordinate(y+N(h.y)),r:N(h.r)}));
  for(const h of newHoles)if(!(h.r>0)||!insidePanel(owner,h.x,h.y,h.r))return 'Una foratura esce dal vetro: sposta l’accessorio';
  let result;
  try{
@@ -2815,7 +2849,7 @@ function technicalPatternValid(owner,spec,x,y,excludedId=null,pending=[]){
    const outer=owner.shape?.length>=3?owner.shape:[[0,0],[owner.w,0],[owner.w,owner.h],[0,owner.h]];
    if(!added.length||!window.VSGlassCut.difference(outer,added).edgeNotch)return 'Lo scasso deve aprirsi sul bordo della lastra';
   }
-  result=technicalGlassShape(owner,added,excludedId,pending);
+  result=technicalGlassShape(owner,added,excludedId,pending,objects);
  }
  catch(err){return 'Taglio non applicabile: '+err.message}
 
