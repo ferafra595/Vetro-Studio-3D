@@ -801,3 +801,40 @@ test('swept bounds keep interior angular obstacles, tangencies and exact margin 
  const safe=api.assemblyRouteSweep([pin],[near],direct,budget(),5);assert.equal(safe.earliest,undefined);assert.equal(safe.sweepStats.pairsMeasured,1);
  const unsafe=api.assemblyRouteSweep([pin],[near],direct,budget(),5.1);assert.equal(unsafe.earliest.kind,'clearance');
 });
+
+test('3D scheduler coalesces invalidations, sleeps at rest, resumes animations and cancels pending frames',()=>{
+ const create=vm.runInNewContext(range('function createStudioFrameScheduler(','function initStudio(')+';createStudioFrameScheduler');
+ const queue=new Map(),deltas=[];let serial=0,active=true,moving=false;
+ const scheduler=create(fn=>{queue.set(++serial,fn);return serial},id=>queue.delete(id),()=>active,dt=>{deltas.push(dt);return moving});
+ const frame=at=>{const [id,fn]=queue.entries().next().value;queue.delete(id);fn(at)};
+ for(let i=0;i<50;i++)scheduler.invalidate();
+ assert.equal(queue.size,1);frame(10);assert.equal(deltas.length,1);assert.equal(queue.size,0);
+ moving=true;scheduler.invalidate();frame(10000);assert.equal(deltas.at(-1),0);assert.equal(queue.size,1);
+ frame(10016);assert.ok(deltas.at(-1)>0&&deltas.at(-1)<.1);assert.equal(queue.size,1);
+ moving=false;frame(10032);assert.equal(queue.size,0);
+ scheduler.invalidate();active=false;frame(10048);assert.equal(deltas.length,4);
+ active=true;scheduler.invalidate();scheduler.stop();assert.equal(queue.size,0);scheduler.invalidate();assert.equal(queue.size,0);
+});
+test('3D resource disposal deduplicates geometry/material/texture and retains borrowed original GLB maps',()=>{
+ const count=new Map(),resource=(id,texture=false)=>({isTexture:texture,dispose:()=>count.set(id,(count.get(id)||0)+1)});
+ const shared=resource('shared',true),owned=resource('owned',true),procedural=resource('procedural',true),geo=resource('geometry');
+ const a={...resource('matA'),map:shared,normalMap:shared},b={...resource('matB'),map:owned,bumpMap:owned,roughnessMap:procedural};
+ const root={traverse(fn){fn({geometry:geo,material:a,userData:{sharedStudioMaps:true}});fn({geometry:geo,material:[b,b],userData:{}})}};
+ const dispose=vm.runInNewContext(range('function disposeStudioResources(','function disposeModel(')+';disposeStudioResources',{materialCache:new Map([['wood',procedural]]),porcelainMaterials:new Map()});
+ dispose([root]);
+ assert.equal(count.get('geometry'),1);assert.equal(count.get('matA'),1);assert.equal(count.get('matB'),1);assert.equal(count.get('owned'),1);
+ assert.equal(count.has('shared'),false);assert.equal(count.has('procedural'),false);
+ dispose([{traverse(fn){fn({material:{...resource('sourceMat'),map:shared}})}}],true);assert.equal(count.get('shared'),1);
+});
+test('technical GLB cache deduplicates active loads, releases retired sources and ignores obsolete failed requests',async()=>{
+ const pending=[],released=[];
+ const context={techGLBCache:new Map(),fetch:()=>new Promise((resolve,reject)=>pending.push({resolve,reject})),THREE:{GLTFLoader:class{parse(bytes,path,ok){ok({scene:{userData:{},id:bytes}})}}},disposeStudioResources:roots=>released.push(...roots.map(o=>o.id))};
+ const api=vm.runInNewContext(range('function retireTechnicalGLB(','async function loadTechnicalGLB(')+';({cachedTechnicalGLB,retireTechnicalGLB,pruneTechnicalGLB})',context);
+ const first=api.cachedTechnicalGLB('one');assert.equal(api.cachedTechnicalGLB('one'),first);assert.equal(pending.length,1);
+ api.retireTechnicalGLB('one');const next=api.cachedTechnicalGLB('one');assert.notEqual(first,next);
+ pending[0].reject(Error('obsolete'));await first.catch(()=>{});assert.equal(api.cachedTechnicalGLB('one'),next);
+ pending[1].resolve({ok:true,arrayBuffer:async()=>2});await next;
+ api.pruneTechnicalGLB(new Set(['one']));assert.equal(context.techGLBCache.size,1);
+ api.pruneTechnicalGLB(new Set());await Promise.resolve();assert.equal(context.techGLBCache.size,0);assert.deepEqual(released,[2]);
+ const late=api.cachedTechnicalGLB('late');api.pruneTechnicalGLB(new Set());pending[2].resolve({ok:true,arrayBuffer:async()=>3});await late;await Promise.resolve();assert.deepEqual(released,[2,3]);assert.equal(context.techGLBCache.size,0);
+});

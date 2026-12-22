@@ -294,3 +294,22 @@ controllano collisioni, margini, sottovolumi di vetri forati e ferramenta,
 nonché ostacoli che si incontrano solo a metà rotazione.
 Il beneficio dipende dalla distribuzione degli elementi; non è una
 misura delle prestazioni grafiche o un collaudo di commesse reali.
+
+### Rendering 3D e ciclo di vita delle risorse
+- La vista WebGL ridisegna la scena su richiesta (modifica, selezione,
+  cambio camera, ridimensionamento e caricamento degli asset). Durante
+  un'animazione delle ante continua a produrre fotogrammi fino al termine.
+  A riposo non mantiene un ciclo di rendering continuo.
+- Più eventi di trascinamento nello stesso fotogramma sono accorpati:
+  il modello rimane aggiornato e il rilascio del puntatore esegue il
+  normale aggiornamento e salvataggio.
+- Gli originali GLB sono condivisi fra istanze attive del medesimo
+  accessorio; le richieste in corso sono deduplicate. Le risorse
+  non necessarie vengono rilasciate dopo la ricostruzione della scena
+  o la chiusura del designer, anche se il caricamento termina in ritardo.
+  Le texture condivise sono possedute dall'originale, non dalle istanze.
+- I test automatici controllano l'accorpamento dei fotogrammi, la
+  ripresa/fine delle animazioni, l'annullamento dei callback e la
+  proprietà delle risorse, inclusi caricamenti obsoleti.
+  FPS, memoria GPU e consumo energetico effettivi dipendono dal dispositivo
+  e restano da misurare su progetti rappresentativi in un browser reale.

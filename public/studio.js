@@ -2393,6 +2393,7 @@ function clearSharedCollisionReport(){
  if(!sharedCollisionReport)return;
  for(const helper of sharedCollisionReport.helpers){helper.parent?.remove(helper);helper.geometry.dispose();helper.material.dispose()}
  sharedCollisionReport=null;
+ if(typeof V!=='undefined'&&V?.studio)requestStudioRender();
 }
 function showSharedCollisionReport(limit,panelIds){
  clearSharedCollisionReport();
@@ -2407,6 +2408,7 @@ function showSharedCollisionReport(limit,panelIds){
   helper.renderOrder=100;helper.frustumCulled=false;helper.userData.sharedCollisionOverlay=true;
   V.scene.add(helper);sharedCollisionReport.helpers.push(helper);
  }
+ requestStudioRender();
 }
 function updateSharedCollisionOverlay(){
  if(!sharedCollisionReport)return;
@@ -3574,7 +3576,7 @@ function createMesh(o){
 }
 const techGLBCache=new Map(),hingeSlotCache=new WeakMap();
 function invalidateTechnicalAsset(id){
- if(!id)return;techGLBCache.delete(id);
+ if(!id)return;retireTechnicalGLB(id);
  if(V?.studio&&S.view==='designer')drawScene();
 }
 
@@ -3756,8 +3758,19 @@ function calibratedDoorPivot(panel,parts,defaultPivot){
  if(axes.some(point=>point.clone().sub(origin).cross(axis).length()>1))return defaultPivot;
  return origin.clone();
 }
+function retireTechnicalGLB(key){
+ const pending=techGLBCache.get(key);if(!pending)return;
+ techGLBCache.delete(key);
+ // Existing clones retain shared texture maps until the synchronous scene
+ // rebuild/disposal finishes. Late parses are discarded without being mounted.
+ pending.then(source=>disposeStudioResources([source],true),()=>{});
+}
+function pruneTechnicalGLB(activeKeys){
+ for(const key of techGLBCache.keys())if(!activeKeys.has(key))retireTechnicalGLB(key);
+}
 function cachedTechnicalGLB(key){
- if(!techGLBCache.has(key))techGLBCache.set(key,(async()=>{
+ if(!techGLBCache.has(key)){
+ const pending=(async()=>{
   const r=await fetch('/api/technical-accessories/'+encodeURIComponent(key)+'/files/glb',{credentials:'same-origin',cache:'no-cache'});
   if(!r.ok)throw Error('GLB HTTP '+r.status);
   const bytes=await r.arrayBuffer();
@@ -3766,7 +3779,11 @@ function cachedTechnicalGLB(key){
    v.scene.userData.vsSharedHingeCalibration=v.asset?.extras?.vsSharedHingeCalibration;
    resolve(v.scene);
   },reject));
- })());
+ })();
+ techGLBCache.set(key,pending);
+ // An obsolete request must never evict a newer request for the same key.
+ pending.catch(()=>{if(techGLBCache.get(key)===pending)techGLBCache.delete(key)});
+ }
  return techGLBCache.get(key);
 }
 async function loadTechnicalGLB(o,placeholder){
@@ -3816,7 +3833,7 @@ async function loadTechnicalGLB(o,placeholder){
    dx=edge-o.localX-sign*(calibrated.glassStart.x-center.x);
   }
   oriented.position.set(dx+N(o.mountX),dy+N(o.mountY),N(o.mountZ));
-  placeholder.traverse(mesh=>{mesh.geometry?.dispose();for(const m of Array.isArray(mesh.material)?mesh.material:[mesh.material])m?.dispose();});
+  disposeStudioResources([placeholder]);
   placeholder.clear();placeholder.add(oriented);placeholder.userData.assetStatus='original';
   placeholder.traverse(n=>{if(n.isMesh)n.userData.studioId=o.id});
   if(calibrated&&doorOpening(owner)?.type==='swing'){
@@ -3827,22 +3844,30 @@ async function loadTechnicalGLB(o,placeholder){
    placeholder.userData.hingeFit='gs304';
   }
   updateSlideLimits();highlight();if(U.selected===o.id)renderProps();
- }catch(e){if(!placeholder.parent||!V?.studio)return;techGLBCache.delete(key);placeholder.userData.assetStatus='fallback';console.warn('GLB accessorio non disponibile:',e);if(U.selected===o.id)renderProps()}
+ }catch(e){if(!placeholder.parent||!V?.studio)return;placeholder.userData.assetStatus='fallback';console.warn('GLB accessorio non disponibile:',e);if(U.selected===o.id)renderProps()}
+}
+function disposeStudioResources(roots,source=false){
+ const geometries=new Set(),materials=new Set(),textures=new Set(),borrowed=new Set();
+ const textureKeys=['map','alphaMap','aoMap','bumpMap','displacementMap','emissiveMap','envMap','lightMap','metalnessMap','normalMap','roughnessMap','specularMap','clearcoatMap','clearcoatNormalMap','clearcoatRoughnessMap','sheenColorMap','sheenRoughnessMap','transmissionMap','thicknessMap'];
+ for(const root of roots)root?.traverse(node=>{
+  if(node.geometry)geometries.add(node.geometry);
+  for(const material of Array.isArray(node.material)?node.material:[node.material]){
+   if(!material)continue;materials.add(material);
+   for(const key of textureKeys){
+    const texture=material[key];if(!texture?.isTexture)continue;
+    if(!source&&(node.userData?.sharedStudioMaps||key==='envMap'))borrowed.add(texture);else textures.add(texture);
+   }
+  }
+ });
+ for(const texture of materialCache.values())borrowed.add(texture);
+ for(const maps of porcelainMaterials.values()){borrowed.add(maps.map);borrowed.add(maps.bump)}
+ for(const geometry of geometries)geometry.dispose();
+ for(const material of materials)material.dispose();
+ for(const texture of textures)if(!borrowed.has(texture))texture.dispose();
 }
 function disposeModel(group){
- for(const child of [...group.children]){
-  group.remove(child);
-  child.traverse(node=>{
-   node.geometry?.dispose();
-   const materials=Array.isArray(node.material)?node.material:[node.material];
-   for(const material of materials){
-    if(!material)continue;
-    if(material.map&&!node.userData.sharedStudioMaps&&material.map!==materialCache.get(material.userData?.surface))material.map.dispose();
-    if(material.userData.porcelain)material.bumpMap.dispose();
-    material.dispose();
-   }
-  });
- }
+ const children=[...group.children];for(const child of children)group.remove(child);
+ disposeStudioResources(children);
  renderMeshes.clear();
 }
 function showerTrackOffset(panel){
@@ -4069,16 +4094,13 @@ async function loadSharedTechnicalGLB(o,placeholder){
   const installation=sharedInstallation(o);
   const result=window.VSSharedHinge.build(T(),source,raw,installation,placeholder.position.toArray());
   // Only swap the reference after every check succeeds; the project itself is untouched.
-  const materials=new Set();
-  placeholder.traverse(n=>{n.geometry?.dispose();for(const m of Array.isArray(n.material)?n.material:[n.material])if(m)materials.add(m)});
-  for(const m of materials)m.dispose();
+  disposeStudioResources([placeholder]);
   placeholder.clear();placeholder.add(...result.group.children);
   placeholder.userData.assetStatus='shared-original';placeholder.userData.hingeFit='shared-original';
   placeholder.userData.sharedVerification=result.verification;placeholder.userData.sharedAxis=result.axis;placeholder.userData.sharedCollisionReviewed=result.collisionReviewed;placeholder.userData.sharedContacts=result.contacts;delete placeholder.userData.sharedReason;
   highlight();if(U.selected===o.id)renderProps();
  }catch(e){
   if(!placeholder.parent||!V?.studio)return;
-  if(pending&&techGLBCache.get(key)===pending){try{await pending}catch{techGLBCache.delete(key)}}
   // Keep the correct schematic instead of showing an uncalibrated original in the wrong position.
   placeholder.userData.assetStatus='shared-review';placeholder.userData.sharedReason=e.message;
   if(U.selected===o.id)renderProps();
@@ -4087,6 +4109,7 @@ async function loadSharedTechnicalGLB(o,placeholder){
 function drawScene(){
  clearSharedCollisionReport();
  if(!V?.studio)return;
+ V.sceneRebuildPending=false;
  // Rebuilt shared references start in the closed pose.
  for(const [id,state] of doorPreviews)if(state.shared)doorPreviews.delete(id);
  applyStudioLighting();
@@ -4094,6 +4117,7 @@ function drawScene(){
  disposeModel(group);
  hingePlates.clear();
  const objects=model().objects;
+ pruneTechnicalGLB(new Set(objects.map(o=>o.technicalId||o.stairLibraryItem).filter(Boolean)));
  for(const o of objects){
   if(o.technicalSpec)linkedAccessoryPosition(o);
   if(o.accessoryType==='maniglia'&&!o.technicalSpec)seatDoorHandle(o);
@@ -4134,6 +4158,7 @@ function doorOpening(panel){
  return null;
 }
 function toggleSharedGroup(){
+ requestStudioRender();
  const current=[...doorPreviews.values()].filter(state=>state.group);
  if(current.length){
   const target=current.some(state=>state.target)?0:1;
@@ -4158,7 +4183,9 @@ function toggleSharedGroup(){
  for(const {panel,plan} of group.entries)doorPreviews.set(panel.id,{value:0,target:1,shared:true,group:true,plan,limit:{...limit,angle:limit.fraction*plan.config.maxAngle*Math.PI/180}});
  renderProps();
 }
+function requestStudioRender(){if(typeof V!=='undefined'&&V?.studio)V.frameScheduler?.invalidate()}
 function toggleDoor(id){
+ requestStudioRender();
  let panel=model().objects.find(o=>o.id===id);
  if(panel?.foldRoot)panel=model().objects.find(o=>o.id===panel.foldRoot);
  if(!panel)return;
@@ -4301,10 +4328,11 @@ function previewDoors(dt){
   if(!state.value&&!state.target)doorPreviews.delete(id);
  }
 }
-function highlight(){for(const [id,node] of renderMeshes){node.traverse(v=>{if(v.isMesh&&v.material?.emissive){v.material.emissive.setHex(id===U.selected?0x13798b:0);v.material.emissiveIntensity=id===U.selected&&!v.userData.calibratedHardware?(v.userData.hardwareFinish?.065:.24):0}})}}
+function highlight(){requestStudioRender();for(const [id,node] of renderMeshes){node.traverse(v=>{if(v.isMesh&&v.material?.emissive){v.material.emissive.setHex(id===U.selected?0x13798b:0);v.material.emissiveIntensity=id===U.selected&&!v.userData.calibratedHardware?(v.userData.hardwareFinish?.065:.24):0}})}}
 function positionCamera(){if(!V?.studio)return;const target=orbit.target||new (T().Vector3)(0,1000,0);let camera=V.camera;camera.position.set(target.x+orbit.dist*Math.sin(orbit.az)*Math.cos(orbit.el),target.y+orbit.dist*Math.sin(orbit.el),target.z+orbit.dist*Math.cos(orbit.az)*Math.cos(orbit.el));camera.lookAt(target);camera.updateMatrixWorld();
  const ceiling=V.stairRoom?.userData.ceilingDetails;
  if(ceiling)ceiling.visible=camera.position.y<V.stairRoom.userData.ceilingY-210;
+ requestStudioRender();
 }
 function frameFitting(){
  const mesh=renderMeshes.get(U.selected);
@@ -4367,7 +4395,9 @@ function disposeStudio(){
  doorPreviews.clear();
  hingePlates.clear();slideLimits.clear();
  if(!V?.studio)return;
+ V.frameScheduler?.stop();V.resizeObserver?.disconnect();V.removeResizeListener?.();
  disposeModel(V.group);
+ pruneTechnicalGLB(new Set());
  V.environment.dispose();
  V.presentationEnvironment?.dispose();
  disposeStudioRoom(V.bathroom);
@@ -4681,18 +4711,7 @@ function createBathroomScene(Three,back,tray,layout,returns){
  }
  return group;
 }
-function disposeStudioRoom(room){
- if(!room)return;
- const materials=new Set();
- room.traverse(mesh=>{
-  if(!mesh.isMesh)return;
-  mesh.geometry.dispose();
-  materials.add(mesh.material);
- });
- const maps=new Set();
- for(const material of materials){if(material.map)maps.add(material.map);material.dispose();}
- for(const map of maps)map.dispose();
-}
+function disposeStudioRoom(room){if(room)disposeStudioResources([room])}
 function updateBathroomScene(){
  const enabled=viewMode==='studio'&&model().studio.category==='doccia';
  const objects=model().objects;
@@ -4912,6 +4931,19 @@ function applyStudioLighting(){
  V.hemisphere.intensity=studio?(category==='doccia'||category==='scala'?.38:room?.32:.38):.7;
  V.renderer.toneMappingExposure=studio?(bathroom?.90:room?.87:1.06):.9;
 }
+// Invalidation renders one frame for a burst of edits. Continuous frames
+// are requested only while a door is moving. Stop cancels pending callbacks.
+function createStudioFrameScheduler(request,cancel,active,draw){
+ let pending=null,last=null,stopped=false,drawing=false;
+ const invalidate=()=>{if(!stopped&&!drawing&&pending===null)pending=request(tick)};
+ const tick=now=>{
+  pending=null;if(stopped||!active()){last=null;return}
+  const dt=last===null?0:Math.max(0,Math.min(.1,(now-last)/620));last=now;
+  let moving=false;drawing=true;try{moving=draw(dt)}finally{drawing=false}
+  if(moving)invalidate();else last=null;
+ };
+ return {invalidate,stop(){stopped=true;if(pending!==null)cancel(pending);pending=null;last=null}};
+}
 function initStudio(){
  if(!T())return toast('Three.js non caricato');
  const canvas=$id('canvas3d');
@@ -4997,12 +5029,12 @@ function initStudio(){
   if(start&&end){
    const delta=end.sub(start);
    drag.technicalPosition={x:drag.start.x+delta.x,y:drag.start.y+delta.y,z:drag.start.z+delta.z};
-   moveTechnicalAccessory(o,drag.technicalPosition,true);
+   moveTechnicalAccessory(o,drag.technicalPosition,true);requestStudioRender();
   }
   return;
  }
  const step=worldScale();const right=new Three.Vector3().setFromMatrixColumn(camera.matrixWorld,0),up=new Three.Vector3().setFromMatrixColumn(camera.matrixWorld,1);if(drag.shift){o.x=mm(drag.start.x+right.x*dx*step-up.x*dy*step);o.z=mm(drag.start.z+right.z*dx*step-up.z*dy*step)}else{o.x=mm(drag.start.x+(right.x*dx-up.x*dy)*step);o.y=mm(drag.start.y+(right.y*dx-up.y*dy)*step);o.z=mm(drag.start.z+(right.z*dx-up.z*dy)*step)}
- drawScene();
+ V.sceneRebuildPending=true;requestStudioRender();
  }else{orbit.az=drag.az-dx*.006;orbit.el=Math.max(-1.4,Math.min(1.5,drag.el+dy*.005));positionCamera()}});
  canvas.addEventListener('pointerup',event=>{if(drag&&!drag.moved&&!event.altKey){
   const clicked=model().objects.find(o=>o.id===drag.id);
@@ -5023,8 +5055,19 @@ function initStudio(){
  });
  canvas.addEventListener('pointercancel',()=>{if(drag?.technicalPosition)drawScene();drag=null;});
 canvas.addEventListener('wheel',e=>{e.preventDefault();orbit.dist=Math.max(250,Math.min(70000,orbit.dist*(e.deltaY>0?1.1:.9)));positionCamera()},{passive:false});
- let lastFrame=performance.now();
- function tick(now=lastFrame){if(!V?.studio||V.renderer!==renderer||!document.contains(canvas))return;let rect=canvas.parentElement.getBoundingClientRect(),w=Math.max(1,Math.floor(rect.width)),h=Math.max(1,Math.floor(rect.height));if(canvas.width!==Math.round(w*renderer.getPixelRatio())||canvas.height!==Math.round(h*renderer.getPixelRatio())){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}previewDoors(Math.max(0,Math.min(.1,(now-lastFrame)/620)));lastFrame=now;updateSharedCollisionOverlay();renderer.render(scene,camera);requestAnimationFrame(tick)}tick()}
+ const active=()=>V?.studio&&V.renderer===renderer&&document.contains(canvas);
+ const scheduler=createStudioFrameScheduler(fn=>requestAnimationFrame(fn),id=>cancelAnimationFrame(id),active,dt=>{
+  if(V.sceneRebuildPending)drawScene();
+  const rect=canvas.parentElement.getBoundingClientRect(),w=Math.max(1,Math.floor(rect.width)),h=Math.max(1,Math.floor(rect.height));
+  if(canvas.width!==Math.round(w*renderer.getPixelRatio())||canvas.height!==Math.round(h*renderer.getPixelRatio())){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+  previewDoors(dt);updateSharedCollisionOverlay();renderer.render(scene,camera);
+  return [...doorPreviews.values()].some(state=>state.value!==state.target);
+ });
+ V.frameScheduler=scheduler;
+ if(typeof ResizeObserver==='function'){V.resizeObserver=new ResizeObserver(()=>scheduler.invalidate());V.resizeObserver.observe(canvas.parentElement)}
+ const onResize=()=>scheduler.invalidate();window.addEventListener('resize',onResize);V.removeResizeListener=()=>window.removeEventListener('resize',onResize);
+ scheduler.invalidate();
+}
 function select(id){U.selected=id;highlight();renderProps();renderSidebar()}
 function add(kind){if(['wall','floor','stair','balcony'].includes(kind))return toast('Gli elementi ambientali sono definiti dal modello');remember();let data={glass:[1000,1700,10],wall:[1900,2300,150],floor:[2000,90,1500],stair:[950,50,285],balcony:[2600,130,1100],profile:[50,1200,35],mirror:[800,1400,6]}[kind]||[900,1200,10],o=object(kind,{glass:'Lastra',wall:'Muro',floor:'Pavimento',stair:'Gradino',balcony:'Balcone',profile:'Profilo',mirror:'Specchio'}[kind],0,data[1]/2,0,...data);if(['wall','floor','balcony','stair'].includes(kind))o.finish=kind==='stair'?'wood':kind==='floor'?'stone':'concrete';model().objects.push(o);U.selected=o.id;refresh(true)}
 function accessory(kind){let owner=model().objects.find(o=>o.id===U.selected&&['glass','mirror'].includes(o.kind));if(!owner)return toast('Seleziona prima un vetro');remember();let o=object('accessory',kind,owner.x+owner.w*.28,owner.y,owner.z+owner.d/2+25,50,kind==='maniglia'?220:65,35,{accessoryType:kind,attachTo:owner.id});model().objects.push(o);U.selected=o.id;refresh(true)}
@@ -5398,7 +5441,7 @@ function applyFittingRevision(){
  const result=placeTechnicalBatch([{item:updated,x,y,existingId:mounted.id,anchor:mounted.verticalAnchor,upgrade:true}]);
  U.selected=selection;
  if(!result.ok)return toast(result.error);
- techGLBCache.delete(mounted.technicalId);
+ retireTechnicalGLB(mounted.technicalId);
  refresh(true);
  reviewDelivery(review.format,review.panelId);
 }
@@ -5482,9 +5525,9 @@ function applyShape(){
 function changeSettings(key,v){const studio=model().studio;if(studio.customAssignment)return toast('Modello con lastre personalizzate: usa Applica a modello 3D per riconfigurarlo senza perdere le lavorazioni');if(studio.category!=='scala')return;const before=structuredClone(studio.settings),updated={...before,[key]:['fix','side','finish','layout','placement','postShape'].includes(key)?v:key==='handrail'?v==='true':N(v)};if(['rise','tread','width','steps','maxPanel','railHeight','thickness'].includes(key)&&updated[key]<=0){toast('Inserisci una misura maggiore di zero');return}if(['steps','layout','width','rise','tread'].includes(key)&&!confirm('Aggiornare la geometria della scala e dei pannelli collegati? Gli oggetti aggiunti manualmente saranno conservati.'))return;remember();studio.settings=updated;if(key==='layout')resetPresentation();const detached=model().objects.filter(o=>o.manual);model().objects=[...runStairs(updated),...detached];U.selected=null;refresh(true);frameModel()}
 function updateParamPanel(){const el=$id('vsParams');if(!el)return;const st=model().studio;if(st.category!=='scala'){el.innerHTML='';return}const s=st.settings;el.innerHTML=`<h3 style="margin-top:20px">Configura scala</h3><p class="small">Modifica il modello completo. I valori sono in millimetri.</p><label class="label">Tipo scala</label><select class="field" onchange="VS.changeSettings('layout',this.value)">${[['straight','Dritta'],['L','A L'],['U','A U']].map(([v,l])=>`<option value="${v}" ${s.layout===v?'selected':''}>${l}</option>`).join('')}</select><label class="label">Sistema di fissaggio</label><select class="field" onchange="VS.changeSettings('fix',this.value)">${[['borchie','Borchie laterali'],['profilo','Profilo continuo'],['morsetti','Morsetti'],['montanti','Montanti']].map(([v,l])=>`<option value="${v}" ${s.fix===v?'selected':''}>${l}</option>`).join('')}</select><label class="label">Posizione nell’ambiente</label><select class="field" onchange="VS.changeSettings('placement',this.value)"><option value="free" ${s.placement!=='wall'?'selected':''}>Libera su entrambi i lati</option><option value="wall" ${s.placement==='wall'?'selected':''}>Addossata a una parete</option></select>${s.fix==='montanti'?`<label class="label">Sezione montante</label><select class="field" onchange="VS.changeSettings('postShape',this.value)"><option value="square" ${s.postShape!=='round'?'selected':''}>Quadra</option><option value="round" ${s.postShape==='round'?'selected':''}>Tonda</option></select>`:''}<label class="label">Lato parapetto</label><select class="field" onchange="VS.changeSettings('side',this.value)">${[['auto','Automatico · lati liberi'],['right','Destro'],['left','Sinistro'],['both','Entrambi']].map(([v,l])=>`<option value="${v}" ${s.side===v?'selected':''}>${l}</option>`).join('')}</select><label class="label"><input type="checkbox" ${s.handrail?'checked':''} onchange="VS.changeSettings('handrail',String(this.checked))"> Corrimano</label>${[['steps','Numero alzate'],['rise','Alzata mm'],['tread','Pedata mm'],['width','Larghezza mm'],['railHeight','Altezza parapetto mm'],['maxPanel','Larghezza massima lastra mm'],['thickness','Spessore vetro mm']].map(([k,l])=>`<label class="label">${l}</label><input class="field" type="number" min="1" step="1" value="${N(s[k])}" onchange="VS.changeSettings('${k}',this.value)">`).join('')}`}
 function navToolbar(){}
-function toggleLeft(){document.body.classList.toggle('vsLeftClosed')}
-function toggleRight(){document.body.classList.toggle('vsRightClosed')}
-function toggleQuote(){document.body.classList.remove('vsRightClosed');$id('vsQuoteDetails').open=!$id('vsQuoteDetails').open}
+function toggleLeft(){document.body.classList.toggle('vsLeftClosed');requestStudioRender()}
+function toggleRight(){document.body.classList.toggle('vsRightClosed');requestStudioRender()}
+function toggleQuote(){document.body.classList.remove('vsRightClosed');$id('vsQuoteDetails').open=!$id('vsQuoteDetails').open;requestStudioRender()}
 function cameraPreset(k){const p={front:[0,0],side:[Math.PI/2,0],top:[0,Math.PI/2-.02]}[k]||presentationAngle();orbit.az=p[0];orbit.el=p[1];frameModel()}
 function roomView(){
  if(V?.stairRoom?.visible){
