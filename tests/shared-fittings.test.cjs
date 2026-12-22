@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -378,4 +378,55 @@ test('preflight blocks orphaned, cyclic and ambiguous attachments without changi
  }
  const f=setup();assert.equal(f.api.linkSharedFitting('hinge','b',4,true).ok,true);
  assert.equal(f.api.projectAssemblyIssue(),null);f.api.exportDXF();assert.ok(f.downloaded);
+});
+
+test('rigid shared component moves three panels through chained hinges, with immutable machining and one undo',()=>{
+ const f=setup(objects=>{
+  objects.push(pane('c',2508,575),{...structuredClone(hinge),id:'hinge2',attachTo:'b',x:2004,y:450,localY:400});
+  objects.push({id:'nested',kind:'accessory',name:'Perno',attachTo:'hinge2',x:2004,y:450,z:20,w:3,h:3,d:3});
+  objects.push({id:'outside',kind:'wall',name:'Parete fissa',x:100,y:900,z:100,w:10,h:1000,d:10});
+ });
+ const {api,m,U}=f;
+ assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ assert.ok(api.linkSharedFitting('hinge2','c',4,true).ok);
+ const data=()=>JSON.stringify(m.objects.filter(o=>o.kind==='glass').map(p=>({id:p.id,holes:api.technicalHoles(p),shape:api.technicalGlassShape(p)})));
+ const before=JSON.stringify(m),count=U.undo.length,geometry=data();
+ api.exportDXF();const dxf=f.downloaded.data;
+ const group=api.assemblyGroupMembers('b');assert.ok(group.ok,group.error);assert.equal(group.panels.length,3);assert.equal(group.hinges.length,2);
+ const result=api.assemblyGroupTransform('b',{x:2100.125,y:650.23,z:-730.45,rx:0,ry:37.5,rz:0});assert.ok(result.ok,result.error);assert.equal(result.count,6);
+ assert.equal(U.undo.length,count+1);assert.equal(data(),geometry);
+ assert.deepEqual([f.b.x,f.b.y,f.b.z,f.b.ry],[2100.125,650.23,-730.45,37.5]);
+ assert.equal(JSON.stringify(m.objects.find(o=>o.id==='outside')),JSON.stringify(JSON.parse(before).objects.find(o=>o.id==='outside')));
+ assert.equal(api.panelDeliveryIssue(f.a,true),null);assert.equal(api.panelDeliveryIssue(f.b,true),null);assert.equal(api.panelDeliveryIssue(m.objects.find(o=>o.id==='c'),true),null);
+ api.exportDXF();assert.equal(f.downloaded.data,dxf);
+ const after=JSON.stringify(m);assert.ok(api.undo());assert.equal(JSON.stringify(m),before);assert.ok(api.redo());assert.equal(JSON.stringify(m),after);
+ const noop=api.assemblyGroupTransform('b',{x:2100.125,y:650.23,z:-730.45,rx:0,ry:37.5,rz:0});assert.equal(noop.unchanged,true);assert.equal(JSON.stringify(m),after);assert.equal(U.undo.length,count+1);
+});
+
+test('angled heterogeneous hinge with approved side and simulation retains datums through repeated rigid rotations',()=>{
+ const f=setup(angular(90,10,0,12)),{api}=f;
+ assert.ok(api.linkSharedFitting('hinge','b',10,true,{angle:90,edge:'left',offsetY:25,sheet:secondSheet}).ok);
+ assert.ok(api.setSharedSwing('b',swing).ok);
+ const snapshot=JSON.stringify(f.hinge.sharedMount),motion=JSON.stringify(f.hinge.sharedMotion);
+ api.exportDXF('b');const dxf=f.downloaded.data;
+ for(const ry of [15.25,92.75,-137.4,0]){
+  const r=api.assemblyGroupTransform('a',{x:800.123,y:700.432,z:300.789,rx:0,ry,rz:0});assert.ok(r.ok,r.error);
+  assert.equal(JSON.stringify(f.hinge.sharedMount),snapshot);assert.equal(JSON.stringify(f.hinge.sharedMotion),motion);
+  assert.equal(api.panelDeliveryIssue(f.b,true),null);assert.ok(api.sharedSwingPlan(f.b,f.hinge.sharedMotion).ok);
+  api.exportDXF('b');assert.equal(f.downloaded.data,dxf);
+ }
+});
+
+test('invalid group movement is atomic: tilted hinges, external constraints, bad datum, missing object',()=>{
+ const f=setup(),{api,m,U}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ const pose={x:500,y:700,z:0,rx:0,ry:45,rz:0};
+ for(const bad of [{...pose,rx:1},{...pose,rz:1},{...pose,x:NaN}]){
+  const before=JSON.stringify(m),count=U.undo.length;assert.equal(api.assemblyGroupTransform('a',bad).ok,false);assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,count)
+ }
+ f.hinge.sharedMount.localY+=1;let before=JSON.stringify(m),count=U.undo.length;
+ assert.equal(api.assemblyGroupTransform('a',pose).ok,false);assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,count);
+ f.hinge.sharedMount.localY-=1;f.b.stairBinding={key:'external'};before=JSON.stringify(m);
+ assert.equal(api.assemblyGroupTransform('a',pose).ok,false);assert.equal(JSON.stringify(m),before);
+ delete f.b.stairBinding;f.m.objects=f.m.objects.filter(o=>o.id!=='b');before=JSON.stringify(m);
+ assert.equal(api.assemblyGroupTransform('a',pose).ok,false);assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,count);
 });

@@ -74,3 +74,21 @@ mancanti, identificativi duplicati e cicli nei collegamenti. Un errore
 d'integrità blocca anche l'export della singola lastra: occorre correggere il
 modello, senza perdere automaticamente le lavorazioni collegate.
 I contorni approssimati restano da verificare fisicamente prima di produrre.
+
+### Movimento rigido dei gruppi collegati (CAD 5.3)
+
+Nel progetto libero selezionare una lastra con ferramenta condivisa e aprire
+**Sposta gruppo collegato** (anche dalla panoramica CAD). Il gruppo viene
+individuato automaticamente attraverso tutte le cerniere condivise, anche
+indirette, includendo i relativi elementi dipendenti. Posizione X/Y/Z e
+rotazione Y sono riferite al centro della lastra selezionata: tutto il gruppo
+si muove rigidamente; i riferimenti locali, le sagome, i fori, gli scassi,
+le schede tecniche e la configurazione delle ante restano invariati.
+Le rotazioni X/Z sono bloccate per conservare le cerniere verticali. Il
+comando Porta i vetri a Y=0 allinea la base della lastra più bassa al piano.
+Il movimento è una sola operazione di annullamento/ripristino; gli altri
+gruppi e gli elementi non collegati non vengono inclusi. I vincoli esterni,
+i collegamenti corrotti o i datum non coerenti impediscono l'applicazione.
+La modifica non equivale a una verifica delle interferenze con l'ambiente
+né a una certificazione strutturale. I modelli guidati e le lastre curve
+o pieghevoli continuano a usare i propri strumenti di configurazione.

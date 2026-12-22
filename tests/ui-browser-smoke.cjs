@@ -167,7 +167,21 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.locator('#vsSharedForm button[type=submit]').click();
  await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='shared-hinge').sharedMount?.panelId==='b');
  assert.equal(await page.locator('#cadRoot').count(),1);
- await page.evaluate(()=>{VSCAD2D.close();VS.openCad('b','shared-hinge')});
+ // Explicit rigid group movement: UI, retained second-side drilling, and one undo.
+ await page.evaluate(()=>{VSCAD2D.close();VS.openAssembly('a')});
+ await page.getByText('Movimento gruppo collegato',{exact:true}).waitFor();
+ assert.equal(await page.locator('#vsAssemblyForm [name=rx]').getAttribute('readonly'),'');
+ await page.locator('#vsAssemblyForm [name=x]').fill('650.125');
+ await page.locator('#vsAssemblyForm [name=y]').fill('700');
+ await page.locator('#vsAssemblyForm [name=z]').fill('100');
+ await page.locator('#vsAssemblyForm [name=ry]').fill('37.5');
+ await page.getByRole('button',{name:'Sposta intero gruppo',exact:true}).click();
+ await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='a').ry===37.5);
+ const moved=await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='b'));
+ assert.equal(moved.ry,37.5);assert.equal(moved.y,700);assert.ok(Math.abs(Math.hypot(moved.x-650.125,moved.z-100)-1004)<.0001);
+ await page.evaluate(()=>{VS.undo();navigate('cad');VS.openCad('b','shared-hinge')});
+ assert.equal(await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='b').x),1504);
+
  assert.equal(await page.evaluate(()=>VSCADBridge.selected().holes[0].x),60);
  assert.equal(await page.locator('#cadEditFitting').isDisabled(),true);
  await page.locator('#cadDuplicateShared').click();

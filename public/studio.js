@@ -776,7 +776,7 @@ function renderProps(){
  ${o.technicalSpec&&o.accessoryType==='cerniera'&&['left','right'].includes(o.mountEdge)?`<button class="btn" onclick="VS.openSharedFitting('${o.id}')">${o.sharedMount?'Scollega seconda lastra':'Collega seconda lastra'}</button>`:''}
  <div class="vsFieldGrid" ${o.technicalSpec?'hidden':''}>${fields([['w','Larghezza (mm)'],['h','Altezza (mm)'],['d',panel?'Spessore (mm)':'Profondità (mm)']])}</div>
  ${hardwareFinish}${hingeSide}${motionControls}${sharedControls}${sharedGroupControl}${collisionControls}
- ${panel?`<div class="actions"><button class="btn primary" onclick="VSTech.picker()">Aggiungi accessorio</button><button class="btn" onclick="VS.openAssembly()">Assembla lastra</button>${sharedFittings(o.id).length?'<button class="btn" onclick="VS.duplicateSharedGroup()">Duplica gruppo collegato</button>':''}</div>`:''}
+ ${panel?`<div class="actions"><button class="btn primary" onclick="VSTech.picker()">Aggiungi accessorio</button><button class="btn" onclick="VS.openAssembly()">${sharedFittings(o.id).length?'Sposta gruppo collegato':'Assembla lastra'}</button>${sharedFittings(o.id).length?'<button class="btn" onclick="VS.duplicateSharedGroup()">Duplica gruppo collegato</button>':''}</div>`:''}
  <details ${toolsOpen?'open':''}><summary>Strumenti avanzati</summary>
  <div class="vsFieldGrid">${fields([['x','X (mm)'],['y','Y (mm)'],['z','Z (mm)'],['rx','Rotazione X (°)'],['ry','Rotazione Y (°)'],['rz','Rotazione Z (°)']])}</div>
  ${openingFields}${mounting}${finishes}<div class="actions"><button class="btn" onclick="VS.duplicate()">Duplica</button><button class="btn danger" onclick="VS.remove()">Elimina</button></div>
@@ -861,7 +861,7 @@ function cadOverview(){
  <div class="cadOverviewTitle"><b>${d.index+1}. ${esc(d.panel.name)}</b><small>${esc(d.material)} · ${N(d.panel.d)} mm</small></div>
  <button class="cadOverviewPreview" data-id="${esc(d.panel.id)}" onclick="VS.${d.panel.curve?'show3D':'openCad'}(this.dataset.id)" aria-label="Apri lastra ${d.index+1}">${cadOverviewDrawing(d,maxW,maxH)}</button>
  <div class="cadOverviewDetails"><b>${d.width} × ${d.height} mm</b><span>${d.area.toFixed(3)} m² · ${d.holes.length} fori/asole · ${d.attachments} accessori</span>${d.error?`<span class="cadOverviewError">${esc(d.error)}</span>`:''}</div>
- <div class="actions"><button class="btn primary" data-id="${esc(d.panel.id)}" onclick="VS.${d.panel.curve?'show3D':'openCad'}(this.dataset.id)">${d.panel.curve?'Apri 3D':'Modifica 2D'}</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.cadOverviewAction('duplicate',this.dataset.id)">Duplica</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.openAssembly(this.dataset.id)">Assembla</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.show3D(this.dataset.id)">3D</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.downloadDxf(this.dataset.id)">DXF</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.downloadDwg(this.dataset.id)">DWG</button></div></article>`).join('')}</div>
+ <div class="actions"><button class="btn primary" data-id="${esc(d.panel.id)}" onclick="VS.${d.panel.curve?'show3D':'openCad'}(this.dataset.id)">${d.panel.curve?'Apri 3D':'Modifica 2D'}</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.cadOverviewAction('duplicate',this.dataset.id)">Duplica</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.openAssembly(this.dataset.id)">${sharedFittings(d.panel.id).length?'Sposta gruppo':'Assembla'}</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.show3D(this.dataset.id)">3D</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.downloadDxf(this.dataset.id)">DXF</button><button class="btn" data-id="${esc(d.panel.id)}" onclick="VS.downloadDwg(this.dataset.id)">DWG</button></div></article>`).join('')}</div>
  <p id="cadOverviewEmpty" class="small" ${data.length?'hidden':''}>Nessuna lastra da visualizzare.</p></section>`;
 }
 function filterCadOverview(){const q=$id('cadOverviewSearch')?.value.trim().toLowerCase()||'',f=$id('cadOverviewFilter')?.value||'';let count=0;for(const card of document.querySelectorAll('#cadOverviewGrid .cadOverviewCard')){card.hidden=!(card.dataset.search.includes(q)&&(!f||(f==='worked'&&card.dataset.worked==='true')||(f==='plain'&&card.dataset.worked==='false')||(f==='error'&&card.dataset.error==='true')));if(!card.hidden)count++}if($id('cadOverviewEmpty'))$id('cadOverviewEmpty').hidden=count>0}
@@ -907,7 +907,7 @@ function openCad(id=$id('vsCadPanel')?.value,fittingId=null){
 function assemblyTransform(id,values){
  const panel=glassPanels().find(p=>p.id===id);
  if(!panel)return {ok:false,error:'Lastra non trovata'};
- if(sharedFittings(id).length)return {ok:false,error:'Lastra con cerniera condivisa: scollega il secondo lato prima di spostarla'};
+ if(sharedFittings(id).length)return {ok:false,error:'Lastra con cerniera condivisa: usa Sposta gruppo collegato, oppure scollega il secondo lato'};
  if(panel.stairBinding||panel.stairAuto||panel.balustradeBinding||panel.storefrontBinding||panel.showerBinding||panel.doorBinding)return {ok:false,error:'Lastra vincolata al modello: modifica la suddivisione nel CAD guidato'};
  if(panel.curve||panel.foldRoot||panel.foldPartner||panel.openingType==='fold'||panel.openingType==='curve')return {ok:false,error:'Lastra curva o pieghevole: usa le impostazioni del modello'};
  const keys=['x','y','z','rx','ry','rz'];
@@ -916,7 +916,7 @@ function assemblyTransform(id,values){
  const tree=attachmentTree(model().objects,id),updates=[];
  if(tree.error)return {ok:false,error:tree.error};
  const children=tree.descendants;
- if(children.some(p=>p.sharedMount||sharedFittings(p.id).length))return {ok:false,error:'Assemblaggio con ferramenta condivisa: scollega prima il secondo lato'};
+ if(children.some(p=>p.sharedMount||sharedFittings(p.id).length))return {ok:false,error:'Assemblaggio con ferramenta condivisa: usa Sposta gruppo collegato, oppure scollega prima il secondo lato'};
  if(children.some(part=>part.stairBinding||part.stairAuto||part.balustradeBinding||part.storefrontBinding||part.showerBinding||part.doorBinding||part.curve||part.foldRoot||part.foldPartner))return {ok:false,error:'Elemento collegato vincolato a un modello: modifica dal CAD guidato'};
  const Three=T(),rotationChanged=keys.slice(3).some(k=>N(before[k])!==N(next[k]));
  if(rotationChanged&&children.some(o=>!o.technicalSpec)&&!Three)return {ok:false,error:'Motore 3D non disponibile'};
@@ -940,6 +940,77 @@ function assemblyTransform(id,values){
  remember();doorPreviews.clear();Object.assign(panel,next);
  for(const [part,change] of updates)Object.assign(part,change);
  U.selected=id;refresh(true);return {ok:true};
+}
+// Only a rigid movement of the entire connected component is allowed for shared hinges.
+function assemblyGroupMembers(id,objects=model().objects){
+ const fail=error=>({ok:false,error});
+ const integrity=projectAssemblyIssue(objects);if(integrity)return fail(integrity);
+ if(model().studio.category!=='libero')return fail('Movimento del gruppo disponibile nel progetto libero');
+ const byId=new Map(objects.map(o=>[o.id,o])),edges=new Map(),add=(id,part)=>{if(!edges.has(id))edges.set(id,[]);edges.get(id).push(part)};
+ for(const o of objects)if(o.sharedMount){add(o.attachTo,o);add(o.sharedMount.panelId,o)}
+ const panel=byId.get(id);if(!panel||!edges.has(id))return fail('Seleziona una lastra con ferramenta condivisa');
+ const panelIds=new Set([id]),queue=[id],hinges=new Set();
+ for(let i=0;i<queue.length;i++)for(const part of edges.get(queue[i])||[]){
+  hinges.add(part.id);const other=part.attachTo===queue[i]?part.sharedMount.panelId:part.attachTo;
+  if(!panelIds.has(other)){panelIds.add(other);queue.push(other)}
+ }
+ const panels=queue.map(id=>byId.get(id)),ids=new Set(panelIds);
+ for(const p of panels){
+  if(!sharedPanelEligible(p))return fail(p.name+' · Gruppo composto solo da lastre piane verticali libere');
+  const tree=attachmentTree(objects,p.id);if(tree.error)return fail(tree.error);
+  for(const child of tree.descendants)ids.add(child.id);
+ }
+ const members=objects.filter(o=>ids.has(o.id));
+ if(members.some(o=>o.attachTo&&!ids.has(o.attachTo)||o.sharedMount&&(!hinges.has(o.id)||!panelIds.has(o.sharedMount.panelId))))return fail('Vincoli esterni al gruppo');
+ if(members.some(o=>o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.curve||o.foldRoot||o.foldPartner||o.openingType==='fold'||o.openingType==='curve'))return fail('Gruppo con elementi vincolati: modifica dal CAD guidato');
+ if(members.some(o=>!['x','y','z'].every(k=>Number.isFinite(o[k]))||['rx','ry','rz'].some(k=>o[k]!=null&&!Number.isFinite(o[k]))))return fail('Posizione non valida nel gruppo');
+ return {ok:true,panel,panels,ids,members,hinges:[...hinges].map(id=>byId.get(id))};
+}
+function assemblyGroupTransform(id,values){
+ const fail=error=>({ok:false,error}),group=assemblyGroupMembers(id);if(!group.ok)return group;
+ const keys=['x','y','z','rx','ry','rz'];
+ if(keys.some(k=>!Number.isFinite(values?.[k]))||['x','y','z'].some(k=>Math.abs(values[k])>1e7)||Math.abs(values.ry)>36000)return fail('Inserisci coordinate e angoli validi');
+ if(Math.abs(values.rx)>1e-8||Math.abs(values.rz)>1e-8)return fail('Le cerniere condivise devono restare verticali: ruota solo attorno all’asse Y');
+ const {panel,panels,members,hinges}=group,delta=values.ry-N(panel.ry),rotation=delta*Math.PI/180;
+ if(keys.every(k=>Math.abs(values[k]-N(panel[k]))<1e-9))return {ok:true,count:members.length,unchanged:true};
+ // Validate current local machining once per pane. The tentative model changes only poses.
+ for(const p of panels){const issue=panelDeliveryIssue(p);if(issue)return fail(p.name+' · '+issue)}
+ const Three=T(),tilted=members.some(o=>!o.technicalSpec&&(Math.abs(N(o.rx))>1e-8||Math.abs(N(o.rz))>1e-8));
+ if(tilted&&Math.abs(delta)>1e-8&&!Three)return fail('Motore 3D necessario per ruotare gli elementi inclinati');
+ const radians=Math.PI/180,cos=Math.cos(rotation),sin=Math.sin(rotation);
+ // Keep millimetric precision without rounding the inter-pane gap after rotation.
+ const precise=v=>Math.round(v*1e8)/1e8,poses=new Map();
+ for(const o of members){
+  const x=o.x-panel.x,z=o.z-panel.z;
+  const change={x:precise(values.x+x*cos+z*sin),y:precise(values.y+o.y-panel.y),z:precise(values.z-x*sin+z*cos)};
+  if(Math.abs(delta)>1e-8){
+   if(!o.technicalSpec&&(Math.abs(N(o.rx))>1e-8||Math.abs(N(o.rz))>1e-8)){
+    const q=new Three.Quaternion().setFromAxisAngle(new Three.Vector3(0,1,0),rotation).multiply(new Three.Quaternion().setFromEuler(new Three.Euler(N(o.rx)*radians,N(o.ry)*radians,N(o.rz)*radians,'XYZ')));
+    const e=new Three.Euler().setFromQuaternion(q,'XYZ');Object.assign(change,{rx:precise(e.x/radians),ry:precise(e.y/radians),rz:precise(e.z/radians)});
+   }else Object.assign(change,{rx:N(o.rx),ry:precise(N(o.ry)+delta),rz:N(o.rz)});
+  }
+  poses.set(o.id,{...o,...change});
+ }
+ // Technical hardware follows its unchanged local datum, just as the renderer does.
+ for(const o of members.filter(o=>o.technicalSpec)){
+  const owner=poses.get(o.attachTo),next=poses.get(o.id);
+  if(!owner||![o.localX,o.localY,owner.w,owner.h,owner.d].every(Number.isFinite))return fail(o.name+' · Datum di montaggio non valido');
+  const [x,y,z]=panelVector(owner,o.localX-owner.w/2,o.localY-owner.h/2,owner.d/2);
+  Object.assign(next,{x:mm(owner.x+x),y:mm(owner.y+y),z:mm(owner.z+z),rx:N(owner.rx),ry:N(owner.ry),rz:N(owner.rz)});
+ }
+ const candidate=model().objects.map(o=>poses.get(o.id)||o);
+ if([...poses.values()].some(o=>['x','y','z'].some(k=>!Number.isFinite(o[k]))||['rx','ry','rz'].some(k=>o[k]!=null&&!Number.isFinite(o[k]))))return fail('Coordinate non valide dopo la trasformazione');
+ // The manufacturing pattern is unchanged; sharedMountPlan rechecks the candidate
+ // relative edge geometry, the original local patterns and the exact secondary datum.
+ for(const h of hinges){
+  const next=poses.get(h.id),m=h.sharedMount;
+  const check=sharedMountPlan(next,m.panelId,m.gap,m.confirmed,next.localY,candidate);
+  if(!check.ok)return fail(h.name+' · '+check.error);
+  if(JSON.stringify(check.mount)!==JSON.stringify(m))return fail(h.name+' · Il movimento cambierebbe il datum della seconda lastra');
+ }
+ remember();doorPreviews.clear();
+ for(const o of members)Object.assign(o,poses.get(o.id));
+ U.selected=id;refresh(true);return {ok:true,count:members.length};
 }
 // Assign manufacturing panels to template slots without rescaling their local geometry.
 function modelAssignmentPlan(cat,code,assignments,template=null){
@@ -1338,20 +1409,20 @@ function openAssembly(id=U.selected){
  show3D(panel.id);U.tab='objects';
  const fields=[['x','X · sinistra / destra'],['y','Y · altezza'],['z','Z · profondità'],['rx','Rotazione X'],['ry','Rotazione Y'],['rz','Rotazione Z']];
  const render=()=>{
-  const p=glassPanels().find(v=>v.id===U.selected)||panel;
-  openModal(`<div class="vsAssembly"><h3>Assemblaggio libero 3D</h3><p class="small">Posiziona le lastre senza cambiare sagome, fori, scassi e quote di produzione.</p><label>Lastra<select id="vsAssemblyPanel" class="field">${glassPanels().map(v=>`<option value="${esc(v.id)}" ${p.id===v.id?'selected':''}>${esc(v.name)} · ${v.w} × ${v.h} mm</option>`).join('')}</select></label>
+  const p=glassPanels().find(v=>v.id===U.selected)||panel,shared=sharedFittings(p.id).length>0,group=shared?assemblyGroupMembers(p.id):null;
+  openModal(`<div class="vsAssembly"><h3>${shared?'Movimento gruppo collegato':'Assemblaggio libero 3D'}</h3><p class="small">Posiziona le lastre senza cambiare sagome, fori, scassi e quote di produzione.</p>${shared?group.ok?`<p><strong>${group.panels.length} lastre · ${group.hinges.length} cerniere condivise · ${group.members.length} elementi</strong></p><p class="small">Tutto il gruppo segue la lastra di riferimento. Rotazione solo su Y per conservare le cerniere verticali.</p>`:`<p class="danger">${esc(group.error)}</p>`: ''}<label>Lastra<select id="vsAssemblyPanel" class="field">${glassPanels().map(v=>`<option value="${esc(v.id)}" ${p.id===v.id?'selected':''}>${esc(v.name)} · ${v.w} × ${v.h} mm</option>`).join('')}</select></label>
   <div class="vsAssemblyAxes"><span>X · larghezza</span><span>Y · altezza</span><span>Z · profondità</span></div>
   <form id="vsAssemblyForm"><h4>Posizione del centro lastra (mm)</h4><div class="vsFieldGrid">${fields.slice(0,3).map(([k,l])=>`<label>${l}<input required class="field" name="${k}" type="number" step="any" value="${N(p[k])}"></label>`).join('')}</div>
-  <h4>Rotazione (gradi)</h4><div class="vsFieldGrid">${fields.slice(3).map(([k,l])=>`<label>${l}<input required class="field" name="${k}" type="number" step="any" value="${N(p[k])}"></label>`).join('')}</div>
-  <div class="actions"><button type="button" class="btn" id="vsAssemblyFloor">Appoggia al piano Y=0</button><button type="button" class="btn" id="vsAssemblyReset">Azzera rotazioni</button><button type="button" class="btn" id="vsAssemblyRotate">Ruota Y +90°</button></div>
-  <p class="small">Le coordinate si riferiscono al centro della lastra. Gli accessori collegati seguono il movimento. Nessuna verifica strutturale o interferenze automatica.</p><p id="vsAssemblyError" role="status" class="small"></p>
-  <div class="actions"><button class="btn primary" type="submit">Applica posizione</button><button type="button" class="btn" id="vsAssemblyDone">Chiudi</button></div></form></div>`);
+  <h4>Rotazione (gradi)</h4><div class="vsFieldGrid">${fields.slice(3).map(([k,l])=>`<label>${l}<input required class="field" name="${k}" type="number" step="any" value="${N(p[k])}" ${shared&&k!=='ry'?'readonly':''}></label>`).join('')}</div>
+  <div class="actions"><button type="button" class="btn" id="vsAssemblyFloor">${shared?'Porta i vetri a Y=0':'Appoggia al piano Y=0'}</button><button type="button" class="btn" id="vsAssemblyReset">Azzera rotazioni</button><button type="button" class="btn" id="vsAssemblyRotate">Ruota Y +90°</button></div>
+  <p class="small">Le coordinate si riferiscono al centro della lastra selezionata. Gli accessori collegati seguono il movimento. Non verifica automaticamente collisioni con altri gruppi o ambiente, né la resistenza strutturale.</p><p id="vsAssemblyError" role="status" class="small"></p>
+  <div class="actions"><button class="btn primary" type="submit" ${shared&&!group.ok?'disabled':''}>${shared?'Sposta intero gruppo':'Applica posizione'}</button><button type="button" class="btn" id="vsAssemblyDone">Chiudi</button></div></form></div>`);
   const form=$id('vsAssemblyForm'),read=()=>Object.fromEntries(fields.map(([k])=>[k,form.elements[k].valueAsNumber]));
   $id('vsAssemblyPanel').onchange=e=>{select(e.target.value);render()};
   $id('vsAssemblyReset').onclick=()=>{for(const k of ['rx','ry','rz'])form.elements[k].value=0};
   $id('vsAssemblyRotate').onclick=()=>{form.elements.ry.value=N(form.elements.ry.value)+90};
-  $id('vsAssemblyFloor').onclick=()=>{const v=read();if(Object.values(v).some(x=>!Number.isFinite(x)))return;const candidate={...p,...v},outline=p.shape?.length>=3?p.shape:[[0,0],[p.w,0],[p.w,p.h],[0,p.h]],ys=outline.flatMap(([x,y])=>[-p.d/2,p.d/2].map(z=>panelVector(candidate,x-p.w/2,y-p.h/2,z)[1]));form.elements.y.value=Math.ceil(-Math.min(...ys)*10)/10};
-  form.onsubmit=e=>{e.preventDefault();const result=assemblyTransform(p.id,read());if(!result.ok){$id('vsAssemblyError').textContent=result.error;return}closeModal();frameModel();toast('Posizione applicata')};
+  $id('vsAssemblyFloor').onclick=()=>{const v=read();if(Object.values(v).some(x=>!Number.isFinite(x)))return;if(shared){if(!group.ok)return;const bottom=Math.min(...group.panels.map(o=>o.y-o.h/2));form.elements.y.value=Math.ceil((p.y-bottom)*10)/10;return}const candidate={...p,...v},outline=p.shape?.length>=3?p.shape:[[0,0],[p.w,0],[p.w,p.h],[0,p.h]],ys=outline.flatMap(([x,y])=>[-p.d/2,p.d/2].map(z=>panelVector(candidate,x-p.w/2,y-p.h/2,z)[1]));form.elements.y.value=Math.ceil(-Math.min(...ys)*10)/10};
+  form.onsubmit=e=>{e.preventDefault();const result=shared?assemblyGroupTransform(p.id,read()):assemblyTransform(p.id,read());if(!result.ok){$id('vsAssemblyError').textContent=result.error;return}closeModal();frameModel();toast(shared?'Gruppo spostato · '+result.count+' elementi':'Posizione applicata')};
   $id('vsAssemblyDone').onclick=()=>closeModal();
  };
  render();
@@ -4955,7 +5026,7 @@ window.VSCADBridge={
 };
 // Capture the visible saved project only; never change geometry or camera.
 function commercialPreview(){try{if(!V?.studio||!V.renderer||!V.scene||!V.camera)return null;V.renderer.render(V.scene,V.camera);const source=V.renderer.domElement,canvas=document.createElement('canvas'),scale=Math.min(1,1000/Math.max(source.width,source.height));canvas.width=Math.max(1,Math.round(source.width*scale));canvas.height=Math.max(1,Math.round(source.height*scale));canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.72);return data.length<=300000?data:null}catch{return null}}
-window.VS={dismissSharedCollision,frameSharedCollision,openSharedSwing,toggleSharedGroup,duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,editProductionProfile,downloadProductionReport,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
+window.VS={dismissSharedCollision,frameSharedCollision,openSharedSwing,toggleSharedGroup,duplicateSharedGroup:()=>{if(!confirm('Duplicare tutte le lastre e le cerniere del gruppo collegato?'))return;const r=duplicateSharedAssembly(U.selected);if(!r.ok)toast(r.error)},openSharedFitting,invalidateTechnicalAsset,openDoorCad,openShowerCad,openStorefrontCad,openBalustradeCad,openStairCad,openLegacyModelAssignment,openModelAssignment,applyModelAssignment,openAssembly,assemblyTransform,assemblyGroupTransform,filterCadOverview,toggleCadOverview,cadOverviewAction,commercialPreview,newCadProject,openCadArchive,loadCadProject,roomView,frameFitting,deliveryRevision,reviewDelivery,editProductionProfile,downloadProductionReport,reviewInspect,saveDelivery,finishDelivery,compareFitting,backToReview,applyFittingRevision,downloadDxf,downloadDwg,editFitting,saveState,toggleDoor,setHingeSide,setOpening,cadPage,openCad,show3D,addCadPanel,choose,blank,add,accessory,applyModernScene,edit,duplicate,remove,finish,select,shapeEditor,addVertex:()=>{if(!U.shape)return;const p=U.shape.vertices,q=p[p.length-1];p.push([q[0]+100,q[1]+100]);renderShapeFields()},removeVertex:i=>{if(U.shape.vertices.length<=3)return toast('Servono almeno 3 vertici');U.shape.vertices.splice(i,1);renderShapeFields()},addHole:()=>{const result=window.VSGeometry.validate(U.shape.vertices);if(!result.ok)return toast(result.error);let p=U.shape.vertices,x=p.reduce((a,v)=>a+v[0],0)/p.length,y=p.reduce((a,v)=>a+v[1],0)/p.length;U.shape.holes.push({x:mm(x),y:mm(y),r:15});renderShapeFields()},removeHole:i=>{U.shape.holes.splice(i,1);renderShapeFields()},hole:(i,k,v)=>{U.shape.holes[i][k==='diameter'?'r':k]=k==='diameter'?N(v)/2:N(v);renderShapeFields()},cadZoom:f=>{U.shape.zoom=f?Math.max(.4,Math.min(5,U.shape.zoom*f)):1;drawCadShape()},cadGrid:v=>{U.shape.grid=N(v,10);drawCadShape()},cadSnap:v=>{U.shape.snap=!!v},shapePreset:t=>{const o=model().objects.find(o=>o.id===U.shape.id),w=o.w,h=o.h;U.shape.vertices=t==='rectangle'?[[0,0],[w,0],[w,h],[0,h]]:t==='triangle'?[[0,0],[w,0],[w/2,h]]:[[0,0],[w,0],[w*.8,h],[w*.2,h]];U.shape.holes=[];renderShapeFields()},vertex:(i,j,v)=>{U.shape.vertices[i][j]=N(v);renderShapeFields()},applyShape,undo,redo,cost,export:exports,frame:frameModel,camera:cameraPreset,toggleLeft,toggleRight,toggleQuote,toggleSnap:()=>{U.snap=!U.snap;const b=$id('vsSnapBtn');if(b)b.textContent=U.snap?'🧲 Snap: ON':'🧲 Snap: OFF'},viewMode:switchMode,title:updateTitle,changeSettings,tab:t=>{U.tab=t;document.body.classList.remove('vsLeftClosed');bindUI()},setCategory:c=>{U.cat=c;bindUI()}};
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId,format='dxf',approved=null){
