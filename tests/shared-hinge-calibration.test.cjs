@@ -63,9 +63,11 @@ test('Studio swaps schematic only after matching calibrated original, otherwise 
  const object={id:'hinge',technicalId:'real-hinge',sharedMount:{panelId:'b'}};
  source.userData.vsSharedHingeCalibration=f.raw;
  let install=f.installation;
- const context=vm.createContext({window:{THREE:{GLTFLoader:true},VSSharedHinge:api},T:()=>THREE,V:{studio:true},techGLBCache:cache,cachedTechnicalGLB:key=>{const p=Promise.resolve(source);cache.set(key,p);return p},sharedInstallation:()=>install,highlight:()=>{},renderProps:()=>{},U:{selected:object.id}});
- const load=vm.runInContext(code.slice(start,end)+';loadSharedTechnicalGLB',context);
- await load(object,placeholder);assert.equal(placeholder.userData.assetStatus,'shared-original');assert.equal(placeholder.children.length,3);assert.equal(reference.parent,null);
+ let disposed=0;reference.geometry.addEventListener('dispose',()=>disposed++);reference.material.addEventListener('dispose',()=>disposed++);
+ const context=vm.createContext({materialCache:new Map(),porcelainMaterials:new Map(),window:{THREE:{GLTFLoader:true},VSSharedHinge:api},T:()=>THREE,V:{studio:true},techGLBCache:cache,cachedTechnicalGLB:key=>{const p=Promise.resolve(source);cache.set(key,p);return p},sharedInstallation:()=>install,highlight:()=>{},renderProps:()=>{},U:{selected:object.id}});
+ const disposal=code.slice(code.indexOf('function disposeStudioResources('),code.indexOf('function disposeModel('));
+ const load=vm.runInContext(disposal+code.slice(start,end)+';loadSharedTechnicalGLB',context);
+ await load(object,placeholder);assert.equal(placeholder.userData.assetStatus,'shared-original');assert.equal(placeholder.children.length,3);assert.equal(reference.parent,null);assert.equal(disposed,2);
  const other=new THREE.Group(),schematic=new THREE.Mesh(new THREE.BoxGeometry(1,1,1));other.position.copy(placeholder.position);other.add(schematic);scene.add(other);
  install={...install,pivot:{x:999,z:0}};
  await load(object,other);assert.equal(other.userData.assetStatus,'shared-review');assert.equal(other.children[0],schematic);assert.match(other.userData.sharedReason,/asse di apertura/);

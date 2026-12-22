@@ -125,8 +125,9 @@ test('vertex support footprint safely removes empty box corners and retains actu
 test('collision overlays isolate same-hinge mesh identities, follow the pose and dispose without model changes',()=>{
  const scene=new THREE.Scene(),modelGroup=new THREE.Group(),root=new THREE.Group(),a=box(0,0,0),b=box(60,0,0);
  scene.add(modelGroup);modelGroup.add(root);root.add(a,b);
- const meshes=new Map([['h',root]]),context=vm.createContext({renderMeshes:meshes,T:()=>THREE,V:{studio:true,scene},renderProps:()=>{}});
- const api=vm.runInContext(range('let sharedCollisionReport=','// A rendered hardware envelope')+';({showSharedCollisionReport,clearSharedCollisionReport,updateSharedCollisionOverlay,sharedCollisionTarget,report:()=>sharedCollisionReport})',context);
+ let invalidations=0;
+ const meshes=new Map([['h',root]]),context=vm.createContext({renderMeshes:meshes,T:()=>THREE,V:{studio:true,scene,frameScheduler:{invalidate:()=>invalidations++}},renderProps:()=>{}});
+ const api=vm.runInContext(range('function requestStudioRender(','function toggleDoor(')+range('let sharedCollisionReport=','// A rendered hardware envelope')+';({showSharedCollisionReport,clearSharedCollisionReport,updateSharedCollisionOverlay,sharedCollisionTarget,report:()=>sharedCollisionReport})',context);
  assert.equal(api.sharedCollisionTarget({id:'h',meshIndex:1}),b);
  api.showSharedCollisionReport({movingRef:{id:'h',meshIndex:1,name:'Piastra'},blockerRef:{id:'h',meshIndex:0,name:'Perno'}},['pane']);
  const helpers=api.report().helpers;assert.equal(helpers.length,2);
@@ -137,7 +138,7 @@ test('collision overlays isolate same-hinge mesh identities, follow the pose and
  assert.notDeepEqual(Array.from(helpers[0].geometry.attributes.position.array),old);
  let disposed=0;for(const h of helpers){h.geometry.addEventListener('dispose',()=>disposed++);h.material.addEventListener('dispose',()=>disposed++)}
  api.clearSharedCollisionReport();assert.equal(disposed,4);assert.equal(scene.children.length,1);assert.equal(api.report(),null);
- assert.equal(b.position.x,80);assert.equal(root.children.length,2);
+ assert.equal(b.position.x,80);assert.equal(root.children.length,2);assert.equal(invalidations,2);
 });
 
 test('closed extruded hardware preserves a through-hole and still stops at the actual surrounding material',()=>{
