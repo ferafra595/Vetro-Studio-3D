@@ -29,7 +29,7 @@ function slotOutline(h,segments=32){
  for(let i=0;i<=segments/2;i++){const t=a+Math.PI/2+Math.PI*i/(segments/2);out.push([c1[0]+r*Math.cos(t),c1[1]+r*Math.sin(t)])}
  return out;
 }
-function validate(points,holes=[]){
+function validate(points,holes=[],voids=[]){
  if(!Array.isArray(points)||points.length<3)return {ok:false,error:'La sagoma richiede almeno tre vertici'};
  if(points.length>300)return {ok:false,error:'La sagoma supera il limite di 300 vertici'};
  if(points.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!finite(v))))return {ok:false,error:'Coordinate non numeriche o non valide'};
@@ -40,19 +40,36 @@ function validate(points,holes=[]){
    if(segmentsIntersect(points[i],points[(i+1)%n],points[j],points[(j+1)%n]))return {ok:false,error:`Contorno auto-intersecante tra lati ${i+1} e ${j+1}`};
  }
  const area=Math.abs(signedArea(points));if(area<1)return {ok:false,error:'Area della sagoma insufficiente'};
- const safeHoles=[],shapes=[];
+ // Exact capsule tests replace inscribed polygons (which can miss near-tangencies).
+ // A cheap bounding-box rejection avoids segment/arc work on unrelated holes.
+ if(!Array.isArray(holes)||!Array.isArray(voids))return {ok:false,error:'Lavorazioni non valide'};
+ const shapes=[];
+ const bounds=poly=>({minX:Math.min(...poly.map(p=>p[0])),maxX:Math.max(...poly.map(p=>p[0])),minY:Math.min(...poly.map(p=>p[1])),maxY:Math.max(...poly.map(p=>p[1]))});
+ const overlaps=(a,b,tol=EPS)=>a.minX<=b.maxX+tol&&a.maxX+tol>=b.minX&&a.minY<=b.maxY+tol&&a.maxY+tol>=b.minY;
+ const voidShapes=[];
+ for(const poly of voids){
+  if(!Array.isArray(poly)||poly.length<3||poly.length>1000||poly.some(p=>!Array.isArray(p)||p.length!==2||!p.every(finite)))return {ok:false,error:'Scasso interno non valido'};
+  voidShapes.push({poly,box:bounds(poly)});
+ }
+ const touches=(cap,poly)=>{for(let j=0;j<poly.length;j++)if(segmentDistance(cap.a,cap.b,poly[j],poly[(j+1)%poly.length])<=cap.r+.01)return true;return false};
  for(let i=0;i<holes.length;i++){
-  const h=holes[i],p=[h.x,h.y],r=h.r;
-  if(!finite(h.x)||!finite(h.y)||!finite(r)||r<=0)return {ok:false,error:`Foro ${i+1}: coordinate o raggio non validi`};
-  if(h.type==='slot'&&(!finite(h.length)||h.length<=2*r||!finite(h.angle||0)))return {ok:false,error:`Asola ${i+1}: lunghezza insufficiente`};
-  const outline=h.type==='slot'?slotOutline(h):Array.from({length:48},(_,j)=>[h.x+r*Math.cos(2*Math.PI*j/48),h.y+r*Math.sin(2*Math.PI*j/48)]);
-  for(const q of outline){if(!pointInside(q,points))return {ok:false,error:`Foro/asola ${i+1} esterno alla lastra`};for(let k=0;k<n;k++)if(distanceToSegment(q,points[k],points[(k+1)%n])<.01)return {ok:false,error:`Foro/asola ${i+1} tocca il bordo`}}
-  for(const previous of shapes){if(outline.some(q=>pointInside(q,previous))||previous.some(q=>pointInside(q,outline)))return {ok:false,error:`Fori/asole ${i+1}: sovrapposizione`};
-   for(let a=0;a<outline.length;a++)for(let b=0;b<previous.length;b++)if(segmentsIntersect(outline[a],outline[(a+1)%outline.length],previous[b],previous[(b+1)%previous.length]))return {ok:false,error:`Fori/asole ${i+1}: intersezione`};}
-  safeHoles.push(h);shapes.push(outline);
+  const h=holes[i];let cap;
+  try{cap=capsule(h)}catch(e){return {ok:false,error:`Foro/asola ${i+1}: ${e.message}`}}
+  const {a,b,r}=cap,box={minX:Math.min(a[0],b[0])-r,maxX:Math.max(a[0],b[0])+r,minY:Math.min(a[1],b[1])-r,maxY:Math.max(a[1],b[1])+r};
+  if(!pointInside(a,points)||!pointInside(b,points))return {ok:false,error:`Foro/asola ${i+1} esterno alla lastra`};
+  if(touches(cap,points))return {ok:false,error:`Foro/asola ${i+1} tocca il bordo o lo attraversa`};
+  for(let j=0;j<voidShapes.length;j++){
+   const v=voidShapes[j];if(!overlaps(box,v.box,.01))continue;
+   if(pointInside(a,v.poly)||pointInside(b,v.poly)||touches(cap,v.poly))return {ok:false,error:`Foro/asola ${i+1} tocca o attraversa lo scasso interno ${j+1}`};
+  }
+  for(const previous of shapes){
+   if(!overlaps(box,previous.box))continue;
+   if(segmentDistance(a,b,previous.cap.a,previous.cap.b)<=r+previous.cap.r+EPS)return {ok:false,error:`Fori/asole ${i+1}: sovrapposizione o contatto`};
+  }
+  shapes.push({cap,box});
  }
  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
- return {ok:true,areaMm2:area-holes.reduce((a,h)=>a+Math.PI*h.r*h.r+(h.type==='slot'?2*h.r*(h.length-2*h.r):0),0),outlineMm2:area,bounds:{minX,minY,maxX,maxY,width:maxX-minX,height:maxY-minY},winding:signedArea(points)>0?'ccw':'cw'};
+ return {ok:true,areaMm2:area-voids.reduce((sum,p)=>sum+Math.abs(signedArea(p)),0)-holes.reduce((a,h)=>a+Math.PI*h.r*h.r+(h.type==='slot'?2*h.r*(h.length-2*h.r):0),0),outlineMm2:area,bounds:{minX,minY,maxX,maxY,width:maxX-minX,height:maxY-minY},winding:signedArea(points)>0?'ccw':'cw'};
 }
 function normalize(points,holes=[]){const v=validate(points,holes);if(!v.ok)return v;const {minX,minY,width,height}=v.bounds;
  return {...v,points:points.map(p=>[+(p[0]-minX).toFixed(3),+(p[1]-minY).toFixed(3)]),holes:holes.map(h=>({...h,x:+(h.x-minX).toFixed(3),y:+(h.y-minY).toFixed(3)})),width,height};
@@ -225,10 +242,18 @@ function segmentDistance(a,b,c,d){
 }
 function capsule(h){
  if(!finite(h?.x)||!finite(h.y)||!finite(h.r)||h.r<=0)throw Error('Foro/asola non valido');
- const angle=(h.angle??0)*Math.PI/180;
+ const angle=finite(h.angle??0)?(h.angle??0)*Math.PI/180:NaN;
  if(h.type==='slot'&&(!finite(h.length)||h.length<=2*h.r||!finite(angle)))throw Error('Asola non valida');
  const l=h.type==='slot'?(h.length-2*h.r)/2:0,dx=l*Math.cos(h.type==='slot'?angle:0),dy=l*Math.sin(h.type==='slot'?angle:0);
  return {a:[h.x-dx,h.y-dy],b:[h.x+dx,h.y+dy],r:h.r};
+}
+// Exact oblong, two straight sides and two semicircles (DXF bulge +1).
+function slotProfile(h){
+ if(h?.type!=='slot')throw Error('Asola richiesta');
+ const {a,b,r}=capsule(h),dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+ if(!finite(len)||len<.1||2*r<.1)throw Error('Asola: dimensioni troppo piccole per il CAD');
+ const nx=-dy/len*r,ny=dx/len*r;
+ return {points:[[a[0]-nx,a[1]-ny],[b[0]-nx,b[1]-ny],[b[0]+nx,b[1]+ny],[a[0]+nx,a[1]+ny]],bulges:[0,1,0,1]};
 }
 // Analytic primitives of the exported closed DXF profiles (lines and circular arcs).
 const TAU=Math.PI*2;
@@ -342,5 +367,5 @@ function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profi
  for(let i=0;i<cutPolys.length;i++)for(let j=0;j<i;j++)record('cuts',polyDistance(cutPolys[i],cutPolys[j]),'Scasso '+(j+1)+' / '+(i+1),false,{cuts:[j,i]});
  return {profile,approximate:!!approximate,minima,issues,issueCount,affected:{holes:[...affected.holes],voids:[...affected.voids],cuts:[...affected.cuts],contour:affected.contour},failedKeys:[...failedKeys],checked:entries.filter(k=>profile?.limits[k]!=null&&minima[k]),unconfigured:entries.filter(k=>minima[k]&&profile?.limits[k]==null)};
 }
-return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
+return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,slotProfile,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });

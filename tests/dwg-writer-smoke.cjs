@@ -21,6 +21,8 @@ const server=http.createServer((req,res)=>{
    '0','LINE','8','LASTRA_1','10','0','20','0','30','0','11','100','21','0','31','0',
    '0','CIRCLE','8','LASTRA_1_FORI','10','20','20','30','30','0','40','5',
    '0','LWPOLYLINE','100','AcDbEntity','8','LASTRA_2','100','AcDbPolyline','90','3','70','1','10','0','20','0','42','0','10','100','20','0','42','1','10','0','20','100','42','0',
+   // Native oblong: four vertices, two straight segments and two exact semicircles.
+   '0','LWPOLYLINE','100','AcDbEntity','8','LASTRA_2_ASOLE','100','AcDbPolyline','90','4','70','1','10','20','20','40','42','0','10','60','20','40','42','1','10','60','20','50','42','0','10','20','20','50','42','1',
    '0','ENDSEC','0','EOF'].join('\n')+'\n';
   const blob=await exportDwg(dxf);
   // Regression: the actual 300 x 300 mm GS-304 sample supplied by the user.

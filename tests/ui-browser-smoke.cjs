@@ -80,7 +80,10 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.getByRole('button',{name:'Configura limiti',exact:true}).click();
  await page.locator('#vsProductionClear').click();
  assert.equal(await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='p-test').productionProfile),undefined);
- await page.evaluate(()=>{closeModal();VS.openCad('p-test')});
+ await page.evaluate(()=>{S.current.model.objects.push({id:'orphan-regression',kind:'accessory',name:'Collegamento test',attachTo:'missing-panel',technicalSpec:{holes:[],cutouts:[]}});return VS.reviewDelivery('workshop','p-test')});
+ await page.getByText('Assemblaggio: Collegamento test · Collegamento a elemento mancante',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Scarica scheda',exact:true}).isEnabled(),false);
+ await page.evaluate(()=>{S.current.model.objects=S.current.model.objects.filter(o=>o.id!=='orphan-regression');closeModal();VS.openCad('p-test')});
  await page.locator('#cadRoot').waitFor();
  await page.locator('#cadAccessory').click();await page.locator('#pickHoleSpacing').waitFor();
  await page.locator('#pickHoleSpacing').fill('240');await page.locator('#pickHoleDiameter').fill('14');

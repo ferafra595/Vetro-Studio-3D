@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -351,4 +351,31 @@ test('workshop drawing preserves analytic arcs and labels the machining referenc
  const svg=api.workshopDrawing({w:100,h:200},null,[{x:50,y:100,r:5}],{profiles:{outline:profile,voids:[]}});
  assert.match(svg,/100 mm/);assert.match(svg,/200 mm/);assert.match(svg,/>F1</);assert.match(svg,/>P1</);
  assert.equal(JSON.stringify(profile),snapshot);
+});
+
+test('DXF exports a rotated oblong as one closed native profile, not tessellated lines',()=>{
+ const f=setup(),h={x:400,y:500,r:8,type:'slot',length:70,angle:37};
+ f.b.holes=[h];const before=JSON.stringify(f.m);
+ assert.equal(f.api.panelDeliveryIssue(f.b,true),null);
+ f.api.exportDXF('b');const d=f.downloaded.data;
+ assert.match(d,/\nLWPOLYLINE\n100\nAcDbEntity\n8\nLASTRA_2_ASOLE\n100\nAcDbPolyline\n90\n4\n70\n1\n/);
+ assert.equal((d.match(/\n42\n1\n/g)||[]).length,2);
+ assert.doesNotMatch(d,/\nLINE\n8\nLASTRA_2_ASOLE\n/);
+ assert.equal(JSON.stringify(f.m),before);
+});
+
+test('preflight blocks orphaned, cyclic and ambiguous attachments without changing the model',()=>{
+ for(const [change,expected] of [
+  [f=>{f.hinge.attachTo='missing'},/mancante/],
+  [f=>{f.m.objects.push({...f.b})},/duplicato/],
+  [f=>{f.a.attachTo=f.hinge.id},/ciclico/],
+  [f=>{f.hinge.sharedMount={panelId:'missing'}},/condiviso/],
+  [f=>{delete f.hinge.attachTo},/senza lastra/]
+ ]){
+  const f=setup();assert.equal(f.api.projectAssemblyIssue(),null);change(f);
+  assert.match(f.api.projectAssemblyIssue(),expected);const before=JSON.stringify(f.m);
+  f.api.exportDXF('b');assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),before);
+ }
+ const f=setup();assert.equal(f.api.linkSharedFitting('hinge','b',4,true).ok,true);
+ assert.equal(f.api.projectAssemblyIssue(),null);f.api.exportDXF();assert.ok(f.downloaded);
 });

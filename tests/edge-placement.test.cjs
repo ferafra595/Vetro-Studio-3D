@@ -114,3 +114,36 @@ test('analytic arc-to-arc and line-to-arc distances cover internal voids, crossi
  const rectangular={outline:[[0,0],[200,0],[200,200],[0,200]],voids:[poly(circ(30,40,10))]};
  assert.ok(Math.abs(G.productionCheck(rectangular,[],[],null,false,{voids:[circ(30,40,10)]}).minima.cutEdge.value-20)<1e-8);
 });
+
+test('exact capsule validation catches contacts missed by inscribed circles and slots',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const square=[[0,0],[500,0],[500,500],[0,500]],theta=Math.PI/48;
+ const a={x:200,y:200,r:50},b={x:200+99.95*Math.cos(theta),y:200+99.95*Math.sin(theta),r:50};
+ assert.equal(G.validate(square,[a,b]).ok,false);
+ assert.equal(G.validate(square,[a,{...b,x:200+100.1*Math.cos(theta),y:200+100.1*Math.sin(theta)}]).ok,true);
+ const slot={x:250,y:200,r:5,type:'slot',length:220,angle:0};
+ const voids=[[[235,180],[265,180],[265,220],[235,220]]];
+ assert.match(G.validate(square,[slot],voids).error,/scasso interno/);
+ const void2=[[[340,202],[360,202],[360,240],[340,240]]];
+ assert.match(G.validate(square,[slot],void2).error,/scasso interno/);
+ assert.equal(G.validate(square,[{...slot,y:150}],voids).ok,true);
+ // Concave contour: both endpoints are inside, but the cutting axis crosses a notch.
+ const notch=[[0,0],[500,0],[500,500],[270,500],[270,175],[230,175],[230,500],[0,500]];
+ assert.equal(G.validate(notch,[slot]).ok,false);
+ const valid=G.validate(square,[],voids);assert.equal(valid.areaMm2,250000-1200);
+});
+
+test('native slot profile has two exact semicircles and preserves rotated dimensions',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ for(const angle of [0,37,90,-45,180]){
+  const h={x:123,y:456,r:7,type:'slot',length:83,angle};
+  const source=JSON.stringify(h),p=G.slotProfile(h);
+  assert.deepEqual(p.bulges,[0,1,0,1]);
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8);
+  for(const i of [1,3]){const arc=G.arcGeometry(p.points[i],p.points[(i+1)%4],p.bulges[i]);near(arc.angle,Math.PI);near(arc.radius,h.r)}
+  near(Math.hypot(p.points[0][0]-p.points[1][0],p.points[0][1]-p.points[1][1]),h.length-2*h.r);
+  near(p.points.reduce((n,q)=>n+q[0],0)/4,h.x);near(p.points.reduce((n,q)=>n+q[1],0)/4,h.y);
+  assert.ok(G.signedArea(p.points)>0);assert.equal(JSON.stringify(h),source);
+ }
+ assert.throws(()=>G.slotProfile({type:'slot',x:0,y:0,r:5,length:10,angle:0}),/Asola/);
+});

@@ -59,3 +59,18 @@ Il disegno non è una dima in scala: fanno fede le coordinate e il file CAD veri
 Le maschere di scasso sono indicative; la geometria finale è descritta nei contorni.
 I profili sono dichiarazioni della vetreria, non limiti normativi certificati.
 Verificare fisicamente i campioni e gli archi approssimati prima di produrre.
+
+### Asole native e controllo integrità assemblaggio
+
+Le asole del CAD sono esportate in DXF/DWG come una polilinea chiusa a quattro
+vertici con due tratti rettilinei e due semicirconferenze native (bulge +1).
+Diametro, lunghezza complessiva e angolo restano quelli del modello. La scheda
+officina usa lo stesso profilo. Le viste di lavoro possono usare una
+tassellazione per la visualizzazione, non per il file di lavorazione.
+Il controllo in modifica verifica fori e asole mediante distanza geometrica
+tra assi e raggi, anche nei confronti di scassi interni e contorni concavi.
+Prima di esportare, la commessa viene inoltre controllata per riferimenti
+mancanti, identificativi duplicati e cicli nei collegamenti. Un errore
+d'integrità blocca anche l'export della singola lastra: occorre correggere il
+modello, senza perdere automaticamente le lavorazioni collegate.
+I contorni approssimati restano da verificare fisicamente prima di produrre.

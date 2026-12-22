@@ -216,7 +216,7 @@ function fillet(i,r){
  while(delta>Math.PI)delta-=2*Math.PI;while(delta< -Math.PI)delta+=2*Math.PI;
  const arcBulge=Math.tan(delta/4),nextPts=[...s.pts.slice(0,i),begin,end,...s.pts.slice(i+1)];
  const nextBulges=Array.from({length:n+1},(_,j)=>j===i?arcBulge:(j===(i-1+n+1)%(n+1)||j===i+1)?0:(j<i?s.bulges[j]||0:s.bulges[j-1]||0));
- let result=G().validate(G().tessellateProfile(nextPts,nextBulges,.35),s.holes);
+ let result=G().validate(G().tessellateProfile(nextPts,nextBulges,.35),s.holes,s.cutouts||[]);
  if(!result.ok)return setStatus('Raccordo non valido: '+result.error,true);
  record();clearEdgeLocks();s.pts=nextPts;s.bulges=nextBulges;s.constraints={};s.selected=null;render();
 }
@@ -251,7 +251,7 @@ function commitPending(){
  anchorOrigin();
  if(snapshot()===s.initialSnapshot)return true;
  const lockError=resolveEdgeLocks();if(lockError){setStatus(lockError,true);return false;}
- const result=G().validate(sampled(),s.holes);
+ const result=G().validate(sampled(),s.holes,s.cutouts||[]);
  if(!result.ok){setStatus('Impossibile applicare: '+result.error,true);return false;}
  const applied=window.VSCADBridge.commit(sampled(),s.holes,{points:s.pts,bulges:s.bulges,constraints:s.constraints});
  if(!applied.ok){setStatus(applied.error||'Errore di applicazione',true);return false;}
@@ -391,7 +391,7 @@ function openHolePattern(index,editing=false){
   const template={...source,r:diameter/2};if(template.type==='slot'&&template.length<diameter)throw Error('Diametro superiore alla lunghezza dell’asola');
   const copies=G().duplicateHoles(s.pts,s.bulges,template,cfg);
   const base=s.holes.filter(h=>!editing||h.patternId!==source.patternId||h.patternIndex===0);
-  const validation=G().validate(sampled(),[...base,...copies]);return {copies,base,validation};
+  const validation=G().validate(sampled(),[...base,...copies],s.cutouts||[]);return {copies,base,validation};
  }
  function preview(){
   const result=$('cadPatternResult'),confirm=$('cadPatternConfirm');
@@ -463,7 +463,7 @@ function productionOverlay(outline){
  for(const i of cuts)if(report.cutPolys?.[i])mark+=ring(report.cutPolys[i]);
  return `<g pointer-events="none" aria-label="Anomalie produzione">${mark}</g>`;
 }
-function draw(){if(!s)return;anchorOrigin();const lockError=resolveEdgeLocks();const svg=$('cadCanvas'),el=$('cadStats'),d=dimensions(),outline=sampled(),validation=G().validate(outline,s.holes),p=s.pts.map(xy),str=outline.map(xy).map(q=>q.join(',')).join(' ');let svgText=`<defs><pattern id="cadGridPattern" width="${Math.max(1,s.grid*s.scale)}" height="${Math.max(1,s.grid*s.scale)}" patternUnits="userSpaceOnUse"><path d="M ${s.grid*s.scale} 0 L 0 0 0 ${s.grid*s.scale}" fill="none" stroke="#c5d5de" stroke-width=".65"/></pattern></defs><rect width="1000" height="640" fill="#f2f6f8"/>`;
+function draw(){if(!s)return;anchorOrigin();const lockError=resolveEdgeLocks();const svg=$('cadCanvas'),el=$('cadStats'),d=dimensions(),outline=sampled(),validation=G().validate(outline,s.holes,s.cutouts||[]),p=s.pts.map(xy),str=outline.map(xy).map(q=>q.join(',')).join(' ');let svgText=`<defs><pattern id="cadGridPattern" width="${Math.max(1,s.grid*s.scale)}" height="${Math.max(1,s.grid*s.scale)}" patternUnits="userSpaceOnUse"><path d="M ${s.grid*s.scale} 0 L 0 0 0 ${s.grid*s.scale}" fill="none" stroke="#c5d5de" stroke-width=".65"/></pattern></defs><rect width="1000" height="640" fill="#f2f6f8"/>`;
  if(s.gridOn&&s.grid*s.scale>=5)svgText+=`<rect x="0" y="0" width="1000" height="640" fill="url(#cadGridPattern)"/>`;
  svgText+=`<line x1="0" y1="${xy([0,0])[1]}" x2="1000" y2="${xy([0,0])[1]}" stroke="#b0bec7"/><line x1="${xy([0,0])[0]}" y1="0" x2="${xy([0,0])[0]}" y2="640" stroke="#b0bec7"/>`;
  svgText+=`<polygon points="${str}" fill="${validation.ok?'#6dbdce3d':'#f4aaaa60'}" stroke="${validation.ok?'#167c98':'#c94a45'}" stroke-width="2.5" data-fill="1"/>`;

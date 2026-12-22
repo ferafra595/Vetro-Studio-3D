@@ -2135,13 +2135,8 @@ function technicalPatternValid(owner,spec,x,y,excludedId=null,pending=[]){
  }
  catch(err){return 'Taglio non applicabile: '+err.message}
 
- const verified=window.VSGeometry.validate(result.outline,[...existing,...newHoles]);
+ const verified=window.VSGeometry.validate(result.outline,[...existing,...newHoles],result.voids);
  if(!verified.ok)return 'Conflitto fra le lavorazioni: '+verified.error;
- for(const h of [...existing,...newHoles]){
-  const check=window.VSGeometry.validate(result.outline,[h]);
-  if(!check.ok)return 'Una foratura tocca uno scasso o il bordo: '+check.error;
-  if(result.voids.some(poly=>window.VSGeometry.pointInside([h.x,h.y],poly)))return 'Una foratura coincide con uno scasso';
- }
  // The boolean engine rejects disconnected pieces. The CAD 2D and 3D render from this same derived outline.
  return null;
 }
@@ -4483,14 +4478,38 @@ function panelDeliveryIssue(panel,production=false){
  try{
   for(const part of sharedFittings(panel.id)){const next=sharedMountPlan(part,part.sharedMount.panelId,part.sharedMount.gap,part.sharedMount.confirmed);if(!next.ok)return next.error;if(JSON.stringify(next.mount)!==JSON.stringify(part.sharedMount))return 'Collegamento condiviso incoerente: scollega e riconfigura la cerniera';}
   const shape=technicalGlassShape(panel),holes=technicalHoles(panel);
-  const result=window.VSGeometry.validate(shape.outline,holes);
+  const result=window.VSGeometry.validate(shape.outline,holes,shape.voids);
   if(!result.ok)return result.error;
-  if(production){const issue=productionIssue(productionReport(panel,shape,holes));if(issue)return issue;}
+  if(production){for(const h of holes)if(h.type==='slot')window.VSGeometry.slotProfile(h);const issue=productionIssue(productionReport(panel,shape,holes));if(issue)return issue;}
   for(const part of panelMounts(panel.id)){
    const error=technicalPatternValid(panel,part.technicalSpec,part.localX,part.localY,part.id);
    if(error)return part.name+' · '+error;
   }
  }catch(e){return e.message;}
+ return null;
+}
+// Validate the full saved attachment graph before issuing any manufacturing file.
+function projectAssemblyIssue(objects=model().objects){
+ const byId=new Map(),done=new Set();
+ const glass=o=>o&&['glass','mirror'].includes(o.kind);
+ const name=o=>String(o?.name||o?.id||'Elemento');
+ for(const o of objects){
+  if(typeof o?.id!=='string'||!o.id||byId.has(o.id))return 'Identificativo elemento mancante o duplicato: '+name(o);
+  byId.set(o.id,o);
+ }
+ for(const o of objects){
+  const parent=byId.get(o.attachTo);
+  if(o.attachTo&&!parent)return name(o)+' · Collegamento a elemento mancante';
+  if(o.kind==='accessory'&&o.technicalSpec&&!glass(parent))return name(o)+' · Ferramenta tecnica senza lastra di riferimento';
+  if(o.sharedMount&&(!glass(parent)||!glass(byId.get(o.sharedMount.panelId))||o.attachTo===o.sharedMount.panelId))return name(o)+' · Collegamento condiviso non valido';
+  if(done.has(o.id))continue;
+  const path=new Set();let next=o;
+  while(next&&!done.has(next.id)){
+   if(path.has(next.id))return name(next)+' · Collegamento ciclico nell’assemblaggio';
+   path.add(next.id);next=byId.get(next.attachTo);
+  }
+  for(const id of path)done.add(id);
+ }
  return null;
 }
 function productionReport(panel,shape=technicalGlassShape(panel),holes=technicalHoles(panel),draftProfile=null){
@@ -4587,12 +4606,12 @@ function editProductionProfile(index){
 function downloadProductionReport(){
  const review=deliveryReview;if(!review||review.signature!==projectSignature())return toast('Riapri il controllo della commessa');
  const sections=review.panels.map(({panel,metric,issue,index})=>`<section><h2>Lastra ${index+1} · ${esc(panel.name)}</h2><p>${N(panel.w)} × ${N(panel.h)} × ${N(panel.d)} mm</p>${issue?'<p class="danger">'+esc(issue)+'</p>':''}${productionMarkup(metric)}</section>`).join('');
- const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(deliveryRevision())} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi conservati nel profilo sono controllati analiticamente; quelli non ricostruibili sono approssimati. Gli scassi sporgenti sono controllati conservativamente.</p>${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
+ const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(deliveryRevision())} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi conservati nel profilo sono controllati analiticamente; quelli non ricostruibili sono approssimati. Gli scassi sporgenti sono controllati conservativamente.</p>${review.assemblyIssue?'<p class="danger">Assemblaggio: '+esc(review.assemblyIssue)+'</p>':''}${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
  download('controllo-lavorazioni-'+deliveryFilename()+'.html',html,'text/html;charset=utf-8');
 }
 function reviewMarkup(review){
  const {panels,format,panelId,library,error}=review;
- const blocked=panels.some(p=>p.issue);
+ const blocked=!!review.assemblyIssue||panels.some(p=>p.issue);
  const label={pdf:'Apri preventivo',workshop:'Scarica scheda',dxf:'Scarica DXF',dwg:'Scarica DWG'}[format];
  const revision=deliveryRevision();
  const cards=panels.map(({panel,index,parts,issue,metric})=>`<section class="panel">
@@ -4613,6 +4632,7 @@ function reviewMarkup(review){
  <button class="btn" onclick="VS.reviewInspect(${index})" ${panel.curve?'disabled':''}>Controlla lastra in 2D</button>
  </section>`).join('');
  return `<div class="vsDelivery"><h3>Controllo commessa</h3><p>${esc(revision)}${revision==='Bozza'?' · Salva la commessa per assegnare la revisione.':''}</p>
+ ${review.assemblyIssue?`<p class="danger">Assemblaggio: ${esc(review.assemblyIssue)}</p>`: ''}
  ${error?`<p class="small">${esc(error)}</p>`:!library&&review.parts.length?'<p class="small">Verifica Libreria tecnica in corso…</p>':''}
  ${cards}
  <div class="actions">
@@ -4630,7 +4650,7 @@ async function reviewDelivery(format=null,panelId){
   item.issue=panelDeliveryIssue(item.panel,true);
   try{if(!item.panel.curve)item.metric=productionReport(item.panel)}catch(err){item.issue??=err.message}
  }
- const review={format,panelId,panels,parts:panels.flatMap(o=>o.parts.map(p=>p.id)),signature:projectSignature()};
+ const review={format,panelId,panels,assemblyIssue:projectAssemblyIssue(),parts:panels.flatMap(o=>o.parts.map(p=>p.id)),signature:projectSignature()};
  deliveryReview=review;
  openModal(reviewMarkup(review));
  if(!review.parts.length)return;
@@ -4716,7 +4736,7 @@ function finishDelivery(){
  const review=deliveryReview;
  if(!review)return;
  if(review.signature!==projectSignature())return reviewDelivery(review.format,review.panelId);
- if(review.format!=='pdf'&&review.panels.some(p=>panelDeliveryIssue(p.panel,true)))return reviewDelivery(review.format,review.panelId);
+ if(review.format!=='pdf'&&(projectAssemblyIssue()||review.panels.some(p=>panelDeliveryIssue(p.panel,true))))return reviewDelivery(review.format,review.panelId);
  closeModal();
  if(review.format==='dxf')exportDXF(review.panelId);
  if(review.format==='dwg')exportDXF(review.panelId,'dwg');
@@ -4916,7 +4936,7 @@ window.VSCADBridge={
   const derived=technicalGlassShape(o);
   if(!same(derived.outline,outline))return {ok:false,error:'Sagoma con ferramenta montata: modifica le forature o rimuovi gli accessori prima di cambiare il contorno.'};
   const candidate={...o,holes:manualHoles};
-  const check=window.VSGeometry.validate(derived.outline,[...manualHoles,...technicalHoles(o).filter(h=>h.technicalInstanceId)]);
+  const check=window.VSGeometry.validate(derived.outline,[...manualHoles,...technicalHoles(o).filter(h=>h.technicalInstanceId)],derived.voids);
   if(!check.ok)return check;
   for(const part of mounted){const error=technicalPatternValid(candidate,part.technicalSpec,part.localX,part.localY,part.id);if(error)return {ok:false,error:part.name+' · '+error}}
   r={ok:true,holes:structuredClone(manualHoles),points:o.shape||[[0,0],[o.w,0],[o.w,o.h],[0,o.h]],width:o.w,height:o.h,bounds:{minX:0,minY:0}};
@@ -4939,6 +4959,7 @@ window.VS={dismissSharedCollision,frameSharedCollision,openSharedSwing,toggleSha
 // Existing SaaS remains untouched. Only the old editor entrypoints are replaced.
 designer=designerHTML;init3d=initStudio;rebuild3d=drawScene;camPreset=cameraPreset;calc=pricingModel;
 exportDXF=function(panelId,format='dxf',approved=null){
+ const assemblyIssue=projectAssemblyIssue();if(assemblyIssue)return toast('Esportazione bloccata · '+assemblyIssue);
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind));
  if(!panels.length)return toast('Nessuna lastra da esportare');
  if(panelId!==undefined&&!panels.some(o=>o.id===panelId))return toast('Seleziona una lastra da esportare');
@@ -4960,10 +4981,10 @@ exportDXF=function(panelId,format='dxf',approved=null){
   let derived;
   try{derived=technicalGlassShape(o)}catch(error){return toast('Esportazione DXF bloccata per '+o.name+': '+error.message)}
   const layer='LASTRA_'+(i+1),pts=derived.outline;
-  if(!window.VSGeometry.validate(pts,technicalHoles(o)).ok){toast('Esportazione DXF bloccata: geometria non valida '+o.name);return}
+  if(!window.VSGeometry.validate(pts,technicalHoles(o),derived.voids).ok){toast('Esportazione DXF bloccata: geometria non valida '+o.name);return}
   const profile=!technicalCutouts(o).length&&o.cadProfile?.points?.length>=3?o.cadProfile:technicalContourProfile(o,pts);
   contour(profile,layer);
-  for(const h of technicalHoles(o)){if(h.type==='slot'&&h.length>2*h.r){const poly=window.VSGeometry.slotOutline(h,32);for(let j=0;j<poly.length;j++)line(poly[j],poly[(j+1)%poly.length],layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x+offsetX),'20',String(h.y),'30','0','40',String(h.r))}for(const polygon of derived.voids)contour(technicalContourProfile(o,polygon),layer+'_TAGLI');
+  for(const h of technicalHoles(o)){if(h.type==='slot'&&h.length>2*h.r){contour(window.VSGeometry.slotProfile(h),layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x+offsetX),'20',String(h.y),'30','0','40',String(h.r))}for(const polygon of derived.voids)contour(technicalContourProfile(o,polygon),layer+'_TAGLI');
   if(panelId===undefined)offsetX+=Math.max(o.w,...pts.map(p=>p[0]))+100;
  }
  rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+(approved?'Revisione approvata '+approved.revision:deliveryRevision()));
@@ -4993,7 +5014,7 @@ function workshopDrawing(panel,shape,holes,report){
  const line=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#526b76" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
  const dimension=(a,b)=>line(...a,...b);
  const drillMarks=holes.map((h,n)=>{
-  const mark=h.type==='slot'?`<polygon points="${G.slotOutline(h,32).map(([x,y])=>x+','+(-y)).join(' ')}" fill="#fff" stroke="#a45b23" vector-effect="non-scaling-stroke"/>`:`<circle cx="${h.x}" cy="${-h.y}" r="${h.r}" fill="#fff" stroke="#a45b23" vector-effect="non-scaling-stroke"/>`;
+  const mark=h.type==='slot'?`<path d="${workshopPath(G.slotProfile(h))}" fill="#fff" stroke="#a45b23" vector-effect="non-scaling-stroke"/>`:`<circle cx="${h.x}" cy="${-h.y}" r="${h.r}" fill="#fff" stroke="#a45b23" vector-effect="non-scaling-stroke"/>`;
   return mark+label(h.x,-h.y-font*.35,'F'+(n+1));
  }).join('');
  const inner=profiles.voids.map((p,i)=>{
@@ -5008,6 +5029,7 @@ function workshopDrawing(panel,shape,holes,report){
   <g transform="translate(${-pad*.75} ${-height/2}) rotate(-90)">${label(0,0,height+' mm')}</g>${label(0,pad*.2,'0,0')}</svg>`;
 }
 function exportWorkshopSheet(panelId,approved=null,printWindow=null){
+ const assemblyIssue=projectAssemblyIssue();if(assemblyIssue)return toast('Scheda bloccata · '+assemblyIssue);
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind));
  if(!panels.length)return toast('Nessuna lastra da esportare');
  const sections=[];
@@ -5017,7 +5039,7 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
   let shape;
   try{shape=technicalGlassShape(panel)}catch(error){return toast('Scheda bloccata per '+panel.name+': '+error.message)}
   const holes=technicalHoles(panel);
-  if(!window.VSGeometry.validate(shape.outline,holes).ok)return toast('Scheda bloccata: geometria non valida per '+panel.name);
+  if(!window.VSGeometry.validate(shape.outline,holes,shape.voids).ok)return toast('Scheda bloccata: geometria non valida per '+panel.name);
   const accessories=panelMounts(panel.id);
   const round=n=>Number(n.toFixed(3)),report=productionReport(panel,shape,holes);
   const holeRows=holes.map((h,n)=>{

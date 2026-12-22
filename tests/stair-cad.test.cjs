@@ -165,7 +165,7 @@ test('DXF multi-panel layout preserves local machining and blocks invalid export
  const shape=[[0,0],[1000,0],[1000,800],[0,800]];
  const objects=['a','b'].map(id=>({id,kind:'glass',name:id,w:1000,shape,holes:[{x:200,y:300,r:8}]}));
  let result=null,warning=null,blocked=false;
- const run=vm.runInNewContext('let exportDXF;'+code.slice(start,end)+';exportDXF',{model:()=>({objects}),window:{VSGeometry:G},panelDeliveryIssue:o=>blocked&&o.id==='b'?'invalid':null,technicalGlassShape:o=>({outline:o.shape,voids:[]}),technicalHoles:o=>o.holes,technicalCutouts:()=>[],technicalContourProfile:(o,points)=>({points,bulges:[]}),deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'test',download:(name,data)=>{result={name,data}},toast:m=>{warning=m}});
+ const run=vm.runInNewContext('let exportDXF;'+code.slice(start,end)+';exportDXF',{model:()=>({objects}),window:{VSGeometry:G},projectAssemblyIssue:()=>null,panelDeliveryIssue:o=>blocked&&o.id==='b'?'invalid':null,technicalGlassShape:o=>({outline:o.shape,voids:[]}),technicalHoles:o=>o.holes,technicalCutouts:()=>[],technicalContourProfile:(o,points)=>({points,bulges:[]}),deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'test',download:(name,data)=>{result={name,data}},toast:m=>{warning=m}});
  const circles=data=>{const rows=data.split('\n'),xs=[];for(let i=0;i<rows.length;i+=2)if(rows[i]==='0'&&rows[i+1]==='CIRCLE'){for(let j=i+2;j<rows.length&&rows[j]!=='0';j+=2)if(rows[j]==='10')xs.push(Number(rows[j+1]))}return xs};
  run();assert.deepEqual(circles(result.data),[200,1300]);
  run('b');assert.deepEqual(circles(result.data),[200]);
