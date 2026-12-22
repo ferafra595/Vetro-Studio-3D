@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -606,4 +606,56 @@ test('route planner can separate yaw from translation or detour around a mid-arc
  assert.ok(r.ok,r.error);assert.ok(r.alternativeRoute.length>2);assert.equal(r.alternativeRoute.at(-1).ry,90);
  const final=api.assemblyRoutePose(r.placementPreview.moving[0],r.alternativeRoute,1);assert.equal(final.ry,90);assert.equal(final.x,0);assert.equal(final.z,0);
  const invalid=structuredClone(r.alternativeRoute);invalid[1].ry=100;assert.equal(api.assemblyPathCollision([{...a,ry:90},wall],ids,'a',[a,wall],null,false,{route:invalid}).ok,false);
+});
+
+test('manufactured triangular glass avoids empty-corner false positives in placement and sweep',()=>{
+ const {api}=setup(),glass={...pane('g',500),shape:[[0,0],[1000,0],[0,1000]]},pin={id:'pin',kind:'accessory',x:800,y:800,z:-100,w:20,h:20,d:20,ry:0},ids=new Set(['pin']);
+ const start=[pin,glass],end=[{...pin,z:100},glass];
+ const result=api.assemblyPathCollision(end,ids,'pin',start);assert.ok(result.ok,result.error);assert.ok(result.detailed.includes('g'));
+ assert.ok(api.assemblyPoseCollision([{...pin,z:0},glass],ids,start).ok);
+ assert.equal(api.assemblyPoseCollision([{...pin,x:100,y:100,z:0},glass],ids,[pin,glass]).ok,false);
+ assert.equal(api.assemblyPathCollision([{...pin,x:100,y:100,z:100},glass],ids,'pin',[{...pin,x:100,y:100},glass]).ok,false);
+});
+test('conservative circle and oblique slot voids permit clear normal passage and block rim collisions',()=>{
+ const {api}=setup(),ids=new Set(['pin']);
+ for(const hole of [{x:500,y:500,r:80},{type:'slot',x:500,y:500,r:40,length:220,angle:30}]){
+  const g={...pane('g',500),holes:[hole]},pin={id:'pin',kind:'accessory',x:500,y:500,z:-100,w:20,h:20,d:20,ry:0};
+  const volumes=api.assemblyGlassVolumes(g,[g]);assert.ok(volumes?.length>2,'detail available');
+  const start=[pin,g],end=[{...pin,z:100},g];
+  assert.ok(api.assemblyPathCollision(end,ids,'pin',start).ok);
+  assert.ok(api.assemblyPoseCollision([{...pin,z:0},g],ids,start).ok);
+  const rim={...pin,y:hole.r+500-5};
+  assert.equal(api.assemblyPoseCollision([{...rim,z:0},g],ids,[rim,g]).ok,false);
+  assert.equal(api.assemblyPathCollision([{...rim,z:100},g],ids,'pin',[rim,g]).ok,false);
+  const movingGlass=[pin,{...g,z:100}],initial=[{...pin,z:0},{...g,z:-100}];
+  assert.ok(api.assemblyPathCollision([initial[0],movingGlass[1]],new Set(['g']),'g',initial).ok);
+ }
+});
+test('edge notch and internal cutout are derived from supplied mounting data, not live model',()=>{
+ const {api}=setup(),g={...pane('g',500)},part={...hinge,id:'cut',attachTo:'g',x:-1000,y:500,z:0,localX:1000,localY:500,technicalSpec:{cutouts:[[[-100,-100],[10,-100],[10,100],[-100,100]],[[-400,-50],[-300,-50],[-300,50],[-400,50]]],holes:[]}},pin={id:'pin',kind:'accessory',x:950,y:500,z:-100,w:20,h:20,d:20,ry:0},ids=new Set(['pin']);
+ assert.ok(api.assemblyGlassVolumes(g,[g,part])?.length>2);
+ for(const x of [950,650]){
+  const a={...pin,x};assert.ok(api.assemblyPathCollision([{...a,z:100},g,part],ids,'pin',[a,g,part]).ok);
+ }
+ const solid={...pin,x:880};assert.equal(api.assemblyPathCollision([{...solid,z:100},g,part],ids,'pin',[solid,g,part]).ok,false);
+ assert.equal(api.assemblyPathCollision([{...pin,z:100},g],ids,'pin',[pin,g]).ok,false);
+});
+test('GLB subvolume void is respected during sweep, with conservative fallback for arc profiles',()=>{
+ const {api}=setup(),pin={id:'pin',kind:'glass',x:0,y:500,z:-100,w:20,h:20,d:10,ry:0},asset={id:'asset',kind:'accessory',x:0,y:500,z:0,w:200,h:200,d:20,ry:0},ids=new Set(['pin']);
+ const provider=()=>({boxes:[{...asset,volumes:[[-75,0,0,50,200,20],[75,0,0,50,200,20]]}]});
+ const hit=api.assemblyPathCollision([{...pin,z:100},asset],ids,'pin',[pin,asset],provider);assert.ok(hit.ok,hit.error);assert.ok(hit.detailed.includes('asset'));
+ const solid={...pin,x:75};assert.equal(api.assemblyPathCollision([{...solid,z:100},asset],ids,'pin',[solid,asset],provider).ok,false);
+ const arc={...pane('g',500),holes:[{x:500,y:500,r:80}],cadProfile:{bulges:[.2,0,0,0]}},probe={...pin,x:500};
+ assert.equal(api.assemblyGlassVolumes(arc,[arc]),null);
+ assert.equal(api.assemblyPathCollision([{...probe,z:100},arc],ids,'pin',[probe,arc]).ok,false);
+});
+test('material coverage remains conservative across sloped slab seams and circular voids',()=>{
+ const {api}=setup(),g={...pane('g',500),shape:[[0,0],[1000,0],[0,1000]],holes:[{x:200,y:200,r:55}]},volumes=api.assemblyGlassVolumes(g,[g]);
+ assert.ok(volumes?.length>2);
+ for(let y=5;y<995;y+=11)for(let x=5;x<995-y;x+=13){
+  if(Math.hypot(x-200,y-200)<55)continue;
+  assert.ok(volumes.some(v=>Math.abs(x-500-v[0])<=v[3]/2+1e-8&&Math.abs(y-500-v[1])<=v[4]/2+1e-8),'missing material '+x+','+y);
+ }
+ const flat={...pane('flat',500),holes:[{x:500,y:500,r:80}]},pin={id:'pin',kind:'glass',x:500,y:500,z:-100,w:20,h:20,d:10,ry:0};
+ assert.ok(api.assemblyPathCollision([{...pin,z:100,ry:90},flat],new Set(['pin']),'pin',[pin,flat]).ok);
 });

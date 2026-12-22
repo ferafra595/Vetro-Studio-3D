@@ -178,6 +178,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.locator('#vsAssemblyCheck').click();
  assert.match(await page.locator('#vsAssemblyCollision').innerText(),/Percorso potenzialmente bloccato/);
  assert.match(await page.locator('#vsAssemblyCollision').innerText(),/Parete sul percorso/);
+ assert.match(await page.locator('#vsAssemblyDetail').innerText(),/sottovolumi conservativi/);
  await page.locator('#vsPlacementCanvas').waitFor();
  const snapshot=await page.evaluate(()=>JSON.stringify(S.current.model.objects));
  const pixels=await page.locator('#vsPlacementCanvas').evaluate(c=>c.toDataURL());

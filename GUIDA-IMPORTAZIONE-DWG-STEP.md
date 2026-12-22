@@ -174,3 +174,21 @@ la posizione finale con una singola operazione annullabile. Non vengono
 modificati fori, scassi, collegamenti o quote produttive.
 Modificare i parametri annulla la selezione del percorso. Non costituisce
 una procedura fisica di installazione, sollevamento o verifica strutturale.
+
+### Collisioni con la geometria lavorata
+Per le lastre piane verticali, il controllo può scomporre la sagoma
+lavorata in sottovolumi rettangolari conservativi. Le sagome concave,
+i tagli laterali e i vuoti interni vengono ricavati dalla geometria
+CAD e dalle lavorazioni degli accessori collegati (anche condivisi).
+Fori circolari e asole sono rappresentati con poligoni inscritti:
+il vuoto verificato non è mai più grande di quello nominale. I bordi
+obliqui sono coperti da fasce che includono tutto il materiale.
+Il controllo continuo della traiettoria, comprese le alternative,
+usa questi sottovolumi e quelli già disponibili per la ferramenta
+3D (celle/volumi conservativi). L'anteprima continua a disegnare
+gli involucri esterni, non le cavità. Gli archi di contorno,
+le lastre inclinate e le geometrie troppo complesse non vengono
+trattati come vuoti esatti: si mantiene l'ingombro pieno oppure
+si segnala l'impossibilità della verifica. Limiti di complessità
+possono ridurre il dettaglio senza eliminare materiale; il controllo
+non certifica tolleranze di montaggio né resistenza strutturale.

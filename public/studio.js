@@ -1029,9 +1029,57 @@ function collisionRenderProvider(){
  if(!T()||doorPreviews.size||!renderMeshes.size)return null;
  const cache=new Map();return o=>{if(!cache.has(o.id))cache.set(o.id,sharedRenderedBounds(o));return cache.get(o.id)};
 }
+// Conservative XY slabs of manufactured glass. In each open interval between
+// vertex heights the material boundaries are linear; expand to the extrema at
+// both ends. Circular holes are INSCRIBED polygons, so no extra material is removed.
+function assemblyGlassVolumes(o,objects){
+ const mounts=panelMounts(o.id,objects),hasArc=p=>Array.isArray(p?.bulges)&&p.bulges.some(v=>!Number.isFinite(v)||Math.abs(v)>1e-9);
+ const custom=!!o.shape?.length||!!o.holes?.length||mounts.some(a=>a.technicalSpec.holes?.length||a.technicalSpec.cutouts?.length);
+ if(!custom)return null;
+ if(hasArc(o.cadProfile)||mounts.some(a=>a.technicalSpec.exactPaths?.some(hasArc)))return null;
+ try{
+  const derived=technicalGlassShape(o,[],null,[],objects),holes=technicalHoles(o,null,[],objects);
+  if(holes.length>20||derived.outline.length>300||derived.voids.reduce((n,r)=>n+r.length,0)>500)return null;
+  if(!window.VSGeometry.validate(derived.outline,holes,derived.voids).ok)return null;
+  const rings=[derived.outline,...derived.voids,...holes.map(h=>h.type==='slot'&&h.length>2*h.r?window.VSGeometry.slotOutline(h,32):Array.from({length:24},(_,i)=>{const a=i*Math.PI/12;return [h.x+h.r*Math.cos(a),h.y+h.r*Math.sin(a)]}))];
+  if(rings.reduce((n,r)=>n+r.length,0)>500||rings.some(r=>r.some(p=>!p.every(Number.isFinite)||p[0]<-1e-7||p[0]>o.w+1e-7||p[1]<-1e-7||p[1]>o.h+1e-7)))return null;
+  const levels=[...new Set(rings.flatMap(r=>r.map(p=>p[1])))].sort((a,b)=>a-b),edges=[];
+  for(const ring of rings)for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];if(a[1]!==b[1])edges.push({a,b,lo:Math.min(a[1],b[1]),hi:Math.max(a[1],b[1])})}
+  const xAt=(e,y)=>e.a[0]+(e.b[0]-e.a[0])*(y-e.a[1])/(e.b[1]-e.a[1]),rects=[];
+  let previous=new Map();
+  for(let i=1;i<levels.length;i++){
+   const lo=levels[i-1],hi=levels[i],mid=lo+(hi-lo)/2;
+   const active=edges.filter(e=>e.lo<=lo&&e.hi>=hi).sort((a,b)=>xAt(a,mid)-xAt(b,mid)||xAt(a,lo)-xAt(b,lo)||xAt(a,hi)-xAt(b,hi));
+   if(active.length%2)return null;
+   const steps=Math.min(16,Math.max(1,Math.ceil(active.reduce((m,e)=>Math.max(m,Math.abs(xAt(e,hi)-xAt(e,lo))),0)/20)));
+   for(let j=0;j<steps;j++){
+    const y0=lo+(hi-lo)*j/steps,y1=j===steps-1?hi:lo+(hi-lo)*(j+1)/steps,next=new Map();
+    for(let k=0;k<active.length;k+=2){
+     const x0=Math.min(xAt(active[k],y0),xAt(active[k],y1)),x1=Math.max(xAt(active[k+1],y0),xAt(active[k+1],y1));
+     if(!Number.isFinite(x0)||!Number.isFinite(x1)||x1<x0)return null;
+     if(x1===x0)continue;
+     // Merge identical adjacent material rectangles, never approximate their edges inward.
+     const key=x0+':'+x1,prior=previous.get(key),r=prior&&prior.y1===y0?prior:{x0,x1,y0,y1};
+     if(r!==prior)rects.push(r);r.y1=y1;next.set(key,r);
+     if(rects.length>128)return null;
+    }
+    previous=next;
+   }
+  }
+  if(!rects.length)return null;
+  const volumes=rects.map(r=>[(r.x0+r.x1)/2-o.w/2,(r.y0+r.y1)/2-o.h/2,0,r.x1-r.x0,r.y1-r.y0,Math.max(1,o.d)]);
+  return volumes.length>1||volumes.some(v=>v[3]<o.w-1e-7||v[4]<o.h-1e-7)?volumes:null;
+ }catch(e){return null}
+}
+// Expand conservative sub-volumes for continuous sweep; never sample endpoints only.
+function assemblySweepParts(box){
+ const parts=box.volumes?box.volumes.map(v=>sharedVolumePose(box,v)):box.cells?box.cells.map(c=>sharedCellPose(box,c)):null;
+ if(!parts?.length)return [box];
+ return parts.map(p=>({...p,id:box.id,name:box.name||box.id,detail:true}));
+}
 function assemblyCollisionEnvelopes(candidate,ids,originals=model().objects,renderedBounds=null){
  const fail=(error,extra={})=>({ok:false,error,...extra}),original=new Map(originals.map(o=>[o.id,o]));
- const moving=[],fixed=[],approximate=new Set(),unsupported=[];
+ const moving=[],fixed=[],approximate=new Set(),detailed=new Set(),unsupported=[];
  const valid=b=>b&&['x','y','z','w','h','d','ry'].every(k=>Number.isFinite(b[k]))&&b.w>0&&b.h>0&&b.d>0;
  const name=o=>o.name||o.id;
  const tilted=o=>Math.abs(N(o.rx))>1e-8||Math.abs(N(o.rz))>1e-8;
@@ -1039,9 +1087,10 @@ function assemblyCollisionEnvelopes(candidate,ids,originals=model().objects,rend
  const isComplex=o=>!!(o.curve||o.trayRadius||o.stairSection||o.drainDetail);
  const nominal=o=>{
   if(!['x','y','z','w','h','d'].every(k=>Number.isFinite(o[k]))||o.w<=0||o.h<=0||o.d<=0||['rx','ry','rz'].some(k=>o[k]!=null&&!Number.isFinite(o[k])))return null;
-  let box={id:o.id,name:name(o),x:o.x,y:o.y,z:o.z,w:o.w,h:o.h,d:o.d,ry:N(o.ry)};
+  if(glass(o)&&o.shape?.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<-1e-7||p[0]>o.w+1e-7||p[1]<-1e-7||p[1]>o.h+1e-7))return null;
+  let box={id:o.id,name:name(o),x:o.x,y:o.y,z:o.z,w:o.w,h:o.h,d:glass(o)?Math.max(1,o.d):o.d,ry:N(o.ry)};
   if(tilted(o)){
-   const points=[];for(const x of [-o.w/2,o.w/2])for(const y of [-o.h/2,o.h/2])for(const z of [-o.d/2,o.d/2])points.push(panelVector(o,x,y,z));
+   const points=[];for(const x of [-o.w/2,o.w/2])for(const y of [-o.h/2,o.h/2])for(const z of [-box.d/2,box.d/2])points.push(panelVector(o,x,y,z));
    const span=k=>[Math.min(...points.map(p=>p[k])),Math.max(...points.map(p=>p[k]))],ext=points[0].map((_,k)=>span(k));
    box={...box,x:o.x+(ext[0][0]+ext[0][1])/2,y:o.y+(ext[1][0]+ext[1][1])/2,z:o.z+(ext[2][0]+ext[2][1])/2,w:ext[0][1]-ext[0][0],h:ext[1][1]-ext[1][0],d:ext[2][1]-ext[2][0],ry:0};
   }
@@ -1064,35 +1113,49 @@ function assemblyCollisionEnvelopes(candidate,ids,originals=model().objects,rend
      const x=b.x-source.x,z=b.z-source.z;
      target.push({...b,id:o.id,x:o.x+x*c+z*s,y:o.y+b.y-source.y,z:o.z-x*s+z*c,ry:b.ry+delta*180/Math.PI});
     }
-    approximate.add(name(o));continue;
+    approximate.add(name(o));if(bounds.boxes.some(b=>b.volumes?.length||b.cells?.length))detailed.add(name(o));continue;
    }
    if(isComplex(o)||['original','shared-original'].includes(meshStatus))return fail('Ingombro 3D non verificabile: '+name(o),{unverified:true});
   }
   if(isComplex(o)||asset&&['original','shared-original'].includes(meshStatus)&&!canRotateMesh){unsupported.push(name(o));continue}
   const bbox=nominal(o);if(!bbox||!valid(bbox)){unsupported.push(name(o));continue}
-  if(asset||tilted(o)||glass(o)&&(o.shape?.length&&o.shape.length!==4||o.cadProfile||o.holes?.length))approximate.add(name(o));
+  if(glass(o)&&!tilted(o)){
+   const volumes=assemblyGlassVolumes(o,candidate);
+   if(volumes){bbox.volumes=volumes;bbox.glassDetail=true;detailed.add(name(o))}
+  }
+  if(asset||tilted(o)||glass(o)&&(o.shape?.length||o.cadProfile||o.holes?.length||panelMounts(o.id,candidate).some(a=>a.technicalSpec.cutouts?.length||a.technicalSpec.holes?.length)))approximate.add(name(o));
   target.push(bbox);
  }
  if(unsupported.length)return fail('Ingombro non verificabile: '+unsupported.slice(0,3).join(', ')+(unsupported.length>3?'…':''),{unverified:true});
  const weight=boxes=>boxes.reduce((sum,b)=>sum+(b.volumes?.length||b.cells?.length||1),0);
+ if(weight(moving)*weight(fixed)>30000){
+  // Fallback to the complete solid envelope of complex glass; do not omit material.
+  for(const b of [...moving,...fixed])if(b.glassDetail){delete b.volumes;delete b.glassDetail;if(![...moving,...fixed].some(p=>p!==b&&p.name===b.name&&(p.volumes||p.cells)))detailed.delete(b.name)}
+ }
  if(moving.length*fixed.length>10000||weight(moving)*weight(fixed)>30000)return fail('Troppi ingombri da verificare: semplifica la scena',{unverified:true});
- return {ok:true,moving,fixed,approximate:[...approximate]};
+ return {ok:true,moving,fixed,approximate:[...approximate],detailed:[...detailed]};
 }
 function assemblyPoseCollision(candidate,ids,originals=model().objects,renderedBounds=null,withPreview=false){
  const pack=assemblyCollisionEnvelopes(candidate,ids,originals,renderedBounds);if(!pack.ok)return pack;
- const {moving,fixed,approximate}=pack,fail=(error,extra={})=>({ok:false,error,...extra});
+ const {moving,fixed,approximate,detailed}=pack,fail=(error,extra={})=>({ok:false,error,...extra});
  // Compare only moving vs external bodies. Internal mounted contacts are unchanged.
  // Existing envelope functions implement oriented X/Z SAT plus vertical separation.
  const tolerance=.01,collisions=[],seen=new Set();let pairCount=0;
  for(const a of moving)for(const b of fixed){
   if(Math.abs(a.y-b.y)>=(a.h+b.h)/2-tolerance||Math.hypot(a.x-b.x,a.z-b.z)>Math.hypot(a.w,a.d)/2+Math.hypot(b.w,b.d)/2)continue;
-  if(!sharedOverlap(a,b,0,-tolerance))continue;
+  const detail=a.volumes||a.cells||b.volumes||b.cells;
+  if(detail){
+   // Artificial slice seams must not each receive a penetration allowance.
+   const coarse=p=>{const {volumes,cells,...q}=p;return q};
+   if(!sharedOverlap(coarse(a),coarse(b),0,-tolerance))continue;
+   const aa=assemblySweepParts(a),bb=assemblySweepParts(b);if(!aa.some(p=>bb.some(q=>sharedOverlap(p,q,0,0))))continue;
+  }else if(!sharedOverlap(a,b,0,-tolerance))continue;
   const key=a.id+'|'+b.id;if(seen.has(key))continue;seen.add(key);pairCount++;
   if(collisions.length<12)collisions.push({moving:a.name||a.id,blocker:b.name||b.id,movingId:a.id,blockerId:b.id});
  }
  const preview=withPreview?{placementPreview:assemblyPreviewData(moving,fixed,collisions)}:{};
- if(pairCount)return fail('Interferenza nella posizione richiesta: '+collisions[0].moving+' ↔ '+collisions[0].blocker,{collisions,pairCount,approximate:[...approximate],...preview});
- return {ok:true,collisions:[],pairCount:0,approximate:[...approximate],checked:moving.length*fixed.length,...preview};
+ if(pairCount)return fail('Interferenza nella posizione richiesta: '+collisions[0].moving+' ↔ '+collisions[0].blocker,{collisions,pairCount,approximate:[...approximate],detailed,...preview});
+ return {ok:true,collisions:[],pairCount:0,approximate:[...approximate],detailed,checked:moving.length*fixed.length,...preview};
 }
 // Continuous oriented-box SAT for fixed orientations and a linear translation.
 // The strict overlap intervals allow mere contact (within the placement tolerance).
@@ -1114,9 +1177,8 @@ function assemblyLinearSweep(a,b,move,tolerance=.01){
 // Conservative intervals for a simultaneous linear XYZ move and rigid rotation around Y.
 // In each interval the midpoint envelope is padded by the maximum displacement
 // of any point. Clear intervals can be skipped, regardless of traversal speed.
-function assemblyRotationSweep(a,b,pivot,move,angle,budget,maxFraction=1){
+function assemblyRotationSweep(a,b,pivot,move,angle,budget,maxFraction=1,tolerance=.01){
  const radius=Math.hypot(a.x-pivot.x,a.z-pivot.z)+Math.hypot(a.w,a.d)/2,travel=Math.hypot(move[0],move[2]),speed=travel+radius*Math.abs(angle),vertical=Math.abs(move[1]);
- const tolerance=.01;
  // Bounding sphere in X/Z, swept vertical range.
  if(Math.min(a.y,a.y+move[1])-a.h/2>=b.y+b.h/2-tolerance||Math.max(a.y,a.y+move[1])+a.h/2<=b.y-b.h/2+tolerance)return null;
  const x0=pivot.x,x1=x0+move[0],z0=pivot.z,z1=z0+move[2],br=Math.hypot(b.w,b.d)/2;
@@ -1154,7 +1216,8 @@ function assemblyRouteSweep(moving,fixed,route,budget){
   for(const part of posed)for(const obstacle of fixed){
    if(++budget.pairs>budget.pairLimit)return {unverified:true,checked};
    checked++;
-   const hit=Math.abs(angle)<1e-10?assemblyLinearSweep(part,obstacle,move):assemblyRotationSweep(part,obstacle,a,move,angle,budget,earliest?.from??1);
+   const tolerance=part.detail||obstacle.detail?0:.01;
+   const hit=Math.abs(angle)<1e-10?assemblyLinearSweep(part,obstacle,move,tolerance):assemblyRotationSweep(part,obstacle,a,move,angle,budget,earliest?.from??1,tolerance);
    if(hit?.unverified)return {unverified:true,checked};
    if(hit&&(!earliest||hit.from<earliest.from))earliest={...hit,moving:part.name||part.id,blocker:obstacle.name||obstacle.id,movingId:part.id,blockerId:obstacle.id,segment:i};
    if(earliest?.from===0)break;
@@ -1220,17 +1283,17 @@ function assemblyPathCollision(candidate,ids,pivotId,originals=model().objects,r
  }
  const pack=assemblyCollisionEnvelopes(originals,ids,originals,renderedBounds);if(!pack.ok)return pack;
  const coarse=b=>{const {cells,volumes,footprint,...box}=b;return box};
- const moving=pack.moving.map(coarse),fixed=pack.fixed.map(coarse),budget={used:0,limit:100000,pairs:0,pairLimit:200000};
+ const moving=pack.moving.map(coarse),fixed=pack.fixed.map(coarse),movingParts=pack.moving.flatMap(assemblySweepParts).map(coarse),fixedParts=pack.fixed.flatMap(assemblySweepParts).map(coarse),budget={used:0,limit:100000,pairs:0,pairLimit:200000};
  const pose=o=>({x:o.x,y:o.y,z:o.z,ry:N(o.ry)}),start=pose(pivot),finish=pose(target);
  const direct=[start,finish],requested=routeOptions.route;
  if(requested&&!assemblyValidateRoute(requested,start,finish))return fail('Percorso alternativo non più valido: ricalcolalo',{unverified:true});
- let route=requested||direct,result=assemblyRouteSweep(moving,fixed,route,budget),directHit=result.earliest,search=null;
+ let route=requested||direct,result=assemblyRouteSweep(movingParts,fixedParts,route,budget),directHit=result.earliest,search=null;
  if(result.unverified)return fail('Percorso troppo complesso: suddividi il movimento in tappe',{unverified:true});
  if(!requested&&routeOptions.findRoute&&directHit){
   const candidates=assemblyRouteCandidates(moving,fixed,start,finish,directHit.blockerId);let attempted=0,limited=false;
   for(const trial of candidates){
    if(!assemblyValidateRoute(trial,start,finish))continue;
-   attempted++;const check=assemblyRouteSweep(moving,fixed,trial,budget);
+   attempted++;const check=assemblyRouteSweep(movingParts,fixedParts,trial,budget);
    if(check.unverified){limited=true;break}
    if(!check.earliest){route=trial;result=check;break}
   }
@@ -1239,16 +1302,16 @@ function assemblyPathCollision(candidate,ids,pivotId,originals=model().objects,r
  const alternative=route.length>2,earliest=result.earliest,checked=result.checked;
  const motion=alternative?{pivot,move,angle,fraction:null,route}: {pivot,move,angle,fraction:earliest?.from??null};
  // Failed revalidation is not a valid preview of the old alternative.
- if(earliest&&requested)return fail('Percorso alternativo non più verificato: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,routeInvalid:true,checked,approximate:pack.approximate});
+ if(earliest&&requested)return fail('Percorso alternativo non più verificato: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,routeInvalid:true,checked,approximate:pack.approximate,detailed:pack.detailed});
  const preview=withPreview?{placementPreview:assemblyPreviewData(moving,fixed,earliest?[earliest]:directHit&&alternative?[directHit]:[],motion)}:{};
- if(earliest)return fail('Interferenza possibile lungo il percorso: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,approximate:pack.approximate,checked,routeSearch:search,...preview});
- return {ok:true,pathChecked:true,checked,approximate:pack.approximate,collisions:[],pairCount:0,routeSearch:search,...(alternative?{alternativeRoute:route.map(p=>({...p})),routeLength:assemblyRouteCost(route,0).length}:{}),...preview};
+ if(earliest)return fail('Interferenza possibile lungo il percorso: '+earliest.moving+' ↔ '+earliest.blocker,{pathChecked:true,pathBlocked:true,collisions:[earliest],pairCount:1,fraction:earliest.from,approximate:pack.approximate,detailed:pack.detailed,checked,routeSearch:search,...preview});
+ return {ok:true,pathChecked:true,checked,approximate:pack.approximate,detailed:pack.detailed,collisions:[],pairCount:0,routeSearch:search,...(alternative?{alternativeRoute:route.map(p=>({...p})),routeLength:assemblyRouteCost(route,0).length}:{}),...preview};
 }
 function assemblyPlacementCheck(candidate,ids,id,options={}){
  const originals=model().objects,provider=collisionRenderProvider(),target=assemblyPoseCollision(candidate,ids,originals,provider,!!(options.preview||options.visualize));
  if(!target.ok||!(options.checkPath||options.route||options.findRoute))return target;
  const path=assemblyPathCollision(candidate,ids,id,originals,provider,!!(options.preview||options.visualize),{route:options.route,findRoute:options.findRoute});
- return path.ok?{...target,pathChecked:true,pathPairs:path.checked,...(path.alternativeRoute?{alternativeRoute:path.alternativeRoute,routeLength:path.routeLength,routeSearch:path.routeSearch}:{}),approximate:[...new Set([...target.approximate,...path.approximate])],...(path.placementPreview?{placementPreview:path.placementPreview}:{})}:path;
+ return path.ok?{...target,pathChecked:true,pathPairs:path.checked,...(path.alternativeRoute?{alternativeRoute:path.alternativeRoute,routeLength:path.routeLength,routeSearch:path.routeSearch}:{}),approximate:[...new Set([...target.approximate,...path.approximate])],detailed:[...new Set([...(target.detailed||[]),...(path.detailed||[])])],...(path.placementPreview?{placementPreview:path.placementPreview}:{})}:path;
 }
 // A detached view of the envelopes used by the collision solver. Never edits the project.
 function assemblyMotionPose(a,pivot,move,angle,t){
@@ -1672,7 +1735,7 @@ function renderAssemblyEnvelopePreview(host,data){
  <canvas id="vsPlacementCanvas" width="760" height="360" role="img" aria-label="Ingombri tridimensionali del movimento e degli ostacoli"></canvas>
  ${path?`<div class="actions"><button type="button" class="btn" id="vsPlacementStart">Inizio</button>${blocked?'<button type="button" class="btn" id="vsPlacementLimit">Limite rilevato</button>':''}<button type="button" class="btn" id="vsPlacementEnd">Destinazione</button></div><p id="vsPlacementStatus" class="small" role="status"></p>`:''}
  <div class="vsPlacementLegend"><span><i style="background:#087fbe"></i> Elementi in movimento</span><span><i style="background:#64748b"></i> Esterni</span>${data.blockerIds.length?`<span><i style="background:#d32f42"></i> ${route?'Ostacolo sul diretto':'Ostacolo segnalato'}</span>`:''}${path?'<span><i style="border:1px dashed #087fbe"></i> Destinazione</span>':''}</div>
- <p class="small">${path?'Involucri usati nel controllo del percorso; il cursore non modifica il modello.':'Involucri nella posizione richiesta; non rappresenta una traiettoria verificata.'} ${data.omitted?'Visualizzati solo gli elementi esterni più vicini e gli ostacoli segnalati; '+data.omitted+' ingombri esterni non mostrati. ':''}Fori, scassi e contatti di dettaglio non sono rappresentati.</p></section>`);
+ <p class="small">${path?'Involucri usati nel controllo del percorso; il cursore non modifica il modello.':'Involucri nella posizione richiesta; non rappresenta una traiettoria verificata.'} ${data.omitted?'Visualizzati solo gli elementi esterni più vicini e gli ostacoli segnalati; '+data.omitted+' ingombri esterni non mostrati. ':''}La vista mostra gli involucri esterni: fori, scassi e sottovolumi eventualmente verificati non sono disegnati.</p></section>`);
  const canvas=$id('vsPlacementCanvas'),slider=$id('vsPlacementSlider'),view=$id('vsPlacementView'),ctx=canvas.getContext('2d');
  if(!ctx){canvas.replaceWith(document.createTextNode('Anteprima grafica non disponibile su questo dispositivo.'));return}
  const movingIds=new Set(data.movingIds),blockerIds=new Set(data.blockerIds),pose=(b,t)=>route?assemblyRoutePose(b,route,t):path?assemblyMotionPose(b,path.pivot,path.move,path.angle,t):b;
@@ -1735,6 +1798,7 @@ function openAssembly(id=U.selected){
    const box=$id('vsAssemblyCollision');if(!box)return;
    box.innerHTML=result.ok?`<p class="small" role="status">Nessuna interferenza rilevata nella posizione finale${result.alternativeRoute?' e nel percorso alternativo':result.pathChecked?' e nel percorso diretto':''} · ${result.checked||0} coppie nella posizione finale${result.pathChecked?' · '+result.pathPairs+' nel percorso':''}.${result.approximate?.length?' Alcuni ingombri sono indicativi.':''}</p>`:
     result.collisions?.length?`<p class="danger" role="status">${result.routeInvalid?'Percorso alternativo da ricalcolare.':result.pathBlocked?'Percorso potenzialmente bloccato dal '+Math.floor(result.fraction*100)+'% del movimento.':result.pairCount+' interferenze tra elementi.'} Posizione non applicata.</p><ul>${result.collisions.map(c=>`<li>${esc(c.moving)} ↔ ${esc(c.blocker)}</li>`).join('')}</ul><p class="small">Gli ingombri sono conservativi: controlla eventuali contatti voluti.</p>`:'';
+   if(result.detailed?.length)box.insertAdjacentHTML('beforeend',`<p class="small" id="vsAssemblyDetail">Controllo con sottovolumi conservativi su ${result.detailed.length} elementi. Le geometrie complesse non verificabili nel dettaglio mantengono l’ingombro pieno.</p>`);
    if(result.alternativeRoute){
     selectedRoute=result.alternativeRoute;
     box.insertAdjacentHTML('beforeend',`<section class="vsAssemblyPreview"><h4>Percorso alternativo verificato</h4><p class="small">${selectedRoute.length-1} tappe · ${Math.round(result.routeLength)} mm di traslazione del riferimento. Applica posizione per confermare dopo un nuovo controllo.</p><ol>${selectedRoute.map((p,i)=>`<li>${i===0?'Partenza':i===selectedRoute.length-1?'Destinazione':'Tappa '+i}: X ${mm(p.x)} · Y ${mm(p.y)} · Z ${mm(p.z)} mm · rotazione Y ${mm(p.ry)}°</li>`).join('')}</ol><button type="button" class="btn" id="vsAssemblyDirect">Torna al percorso diretto</button></section>`);
@@ -2442,16 +2506,16 @@ function openSharedFitting(id,panelId=null){
   if(!r.ok){$id('vsSharedError').textContent=r.error;return}closeModal();reopen();toast('Accessorio condiviso collegato')};
 
 }
-function technicalHoles(o,excludedId=null,pending=[]){
+function technicalHoles(o,excludedId=null,pending=[],objects=model().objects){
  const result=(o.holes||[]).map(h=>({...h}));
  if(o.kind!=='glass'&&o.kind!=='mirror')return result;
- for(const a of panelMounts(o.id,[...model().objects,...pending])){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
+ for(const a of panelMounts(o.id,[...objects,...pending])){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
   for(const h of a.technicalSpec.holes||[])result.push({type:'circle',x:cutCoordinate(a.localX+N(h.x)),y:cutCoordinate(a.localY+N(h.y)),r:N(h.r),technicalInstanceId:a.id});
  }
  return result;
 }
-function technicalCutouts(o,excludedId=null,pending=[]){const result=[];
- for(const a of panelMounts(o.id,[...model().objects,...pending])){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
+function technicalCutouts(o,excludedId=null,pending=[],objects=model().objects){const result=[];
+ for(const a of panelMounts(o.id,[...objects,...pending])){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
   for(const poly of a.technicalSpec.cutouts||[])result.push(poly.map(p=>[cutCoordinate(a.localX+N(p[0])),cutCoordinate(a.localY+N(p[1]))]));
  }return result;
 }
@@ -2496,9 +2560,9 @@ function insidePanel(owner,x,y,r=0){const poly=owner.shape||[[0,0],[owner.w,0],[
  const inside=(px,py)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>py)!==(b[1]>py)&&px<(b[0]-a[0])*(py-a[1])/(b[1]-a[1])+a[0])c=!c}return c};
  return [[x-r,y],[x+r,y],[x,y-r],[x,y+r],[x,y]].every(p=>inside(...p));
 }
-function technicalGlassShape(o,additional=[],excludedId=null,pending=[]){
+function technicalGlassShape(o,additional=[],excludedId=null,pending=[],objects=model().objects){
  const outer=o.shape?.length>=3?o.shape:[[0,0],[o.w,0],[o.w,o.h],[0,o.h]];
- const all=[...technicalCutouts(o,excludedId,pending),...additional];
+ const all=[...technicalCutouts(o,excludedId,pending,objects),...additional];
  if(!all.length)return {outline:outer,voids:[],edgeNotch:false,removedArea:0};
  if(!window.VSGlassCut?.difference)throw Error('Motore di sottrazione dei tagli non caricato');
  return window.VSGlassCut.difference(outer,all);
