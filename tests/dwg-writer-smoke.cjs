@@ -30,7 +30,17 @@ const server=http.createServer((req,res)=>{
   const sample=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1015','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES','0','LWPOLYLINE','100','AcDbEntity','8','LASTRA_1','100','AcDbPolyline','90','10','70','1',...points.flatMap(([x,y,b])=>['10',String(x),'20',String(y),'42',String(b)]),'0','ENDSEC','0','EOF'].join('\n');
   const actual=await exportDwg(sample);
   if(await actual.slice(0,6).text()!=='AC1015'||actual.size<100)throw Error('GS-304 regression failed');
-  return {size:blob.size,header:await blob.slice(0,6).text(),sampleSize:actual.size};
+  // Curved profile with extrema between vertices, and an offset, oblique native slot.
+  await import('/geometry-core.js');
+  const G=globalThis.VSGeometry,q=Math.tan(Math.PI/8);
+  const circle={points:Array.from({length:4},(_,i)=>{const a=(17+i*90)*Math.PI/180;return [1800.125+250*Math.cos(a),-20.875+250*Math.sin(a)]}),bulges:Array(4).fill(q)};
+  const slot=G.slotProfile({type:'slot',x:1800.125,y:-20.875,r:8.25,length:83.75,angle:37});
+  const entity=(profile,layer)=>['0','LWPOLYLINE','100','AcDbEntity','8',layer,'100','AcDbPolyline','90',String(profile.points.length),'70','1',...profile.points.flatMap(([x,y],i)=>['10',String(x),'20',String(y),'42',String(profile.bulges[i]||0)])];
+  const rotated=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1015','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES',...entity(circle,'LASTRA_3'),...entity(slot,'LASTRA_3_ASOLE'),'0','ENDSEC','0','EOF'].join('\n')+'\n';
+  // The writer re-reads its DWG and compares every layer, coordinate and bulge.
+  const verified=await exportDwg(rotated);
+  if(await verified.slice(0,6).text()!=='AC1015'||verified.size<100)throw Error('Rotated slot/arc DWG regression failed');
+  return {size:blob.size,header:await blob.slice(0,6).text(),sampleSize:actual.size,complexSize:verified.size};
  });
  assert.equal(result.header,'AC1015');assert.ok(result.size>100);
  console.log('DWG round-trip verified');

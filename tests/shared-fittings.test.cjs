@@ -349,7 +349,7 @@ test('workshop drawing preserves analytic arcs and labels the machining referenc
  assert.match(api.workshopPath(profile),/A [\d.]+ [\d.]+ 0 0 0 100 0/);
  assert.match(api.workshopProfileTable(profile,'Contorno'),/Arco R 70.711 · 90°/);
  const svg=api.workshopDrawing({w:100,h:200},null,[{x:50,y:100,r:5}],{profiles:{outline:profile,voids:[]}});
- assert.match(svg,/100 mm/);assert.match(svg,/200 mm/);assert.match(svg,/>F1</);assert.match(svg,/>P1</);
+ assert.match(svg,/100 mm/);assert.match(svg,/220\.711 mm/);assert.match(svg,/>F1</);assert.match(svg,/>P1</);
  assert.equal(JSON.stringify(profile),snapshot);
 });
 
@@ -868,4 +868,32 @@ test('internal fitting cut preserves native outer arcs for either sampled windin
   assert.match(f.downloaded.data,/\n42\n1\n/);assert.match(f.downloaded.data,/LASTRA_2_TAGLI/);
   assert.equal(JSON.stringify(f.m),snapshot);
  }
+});
+
+test('multi-panel DXF keeps exact 100 mm clearance between curved extents and preserves single-panel local origin',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const f=setup(objects=>objects.splice(2,1));
+ const q=Math.tan(Math.PI/8);
+ for(const [panel,cx] of [[f.a,100],[f.b,80]]){
+  const points=Array.from({length:4},(_,i)=>{const a=(17+i*90)*Math.PI/180;return [cx+100*Math.cos(a),100+100*Math.sin(a)]});
+  const bulges=Array(4).fill(q);
+  panel.w=199.8;panel.h=199.8;panel.cadProfile={points,bulges};panel.shape=G.tessellateProfile(points,bulges,.35);panel.holes=[{x:cx,y:100,r:5}];
+ }
+ const read=data=>{
+  const rows=data.split('\n'),entities=[];let current=null;
+  for(let i=0;i<rows.length-1;i+=2){const k=Number(rows[i]),v=rows[i+1];if(k===0){current={type:v,groups:[]};entities.push(current)}else if(current)current.groups.push([k,v]);}
+  const group=(e,k)=>e.groups.find(g=>g[0]===k)?.[1];
+  const get=layer=>entities.find(e=>group(e,8)===layer);
+  const poly=layer=>{const e=get(layer);assert.equal(e.type,'LWPOLYLINE');assert.equal(group(e,70),'1');const points=[],bulges=[];for(const [k,v] of e.groups){if(k===10)points.push([Number(v)]);if(k===20)points.at(-1).push(Number(v));if(k===42)bulges.push(Number(v));}return {points,bulges};};
+  const hole=layer=>{const e=get(layer);return [Number(group(e,10)),Number(group(e,20)),Number(group(e,40))]};
+  return {poly,hole};
+ };
+ const before=JSON.stringify(f.m);
+ assert.equal(f.api.panelDeliveryIssue(f.a,true),null);assert.equal(f.api.panelDeliveryIssue(f.b,true),null);
+ f.api.exportDXF();const both=read(f.downloaded.data),a=G.profileBounds(both.poly('LASTRA_1')),b=G.profileBounds(both.poly('LASTRA_2'));
+ assert.ok(Math.abs(b.minX-a.maxX-100)<1e-8);
+ assert.ok(Math.abs(both.hole('LASTRA_2_FORI')[0]-400)<1e-8);assert.deepEqual(both.hole('LASTRA_2_FORI').slice(1),[100,5]);
+ f.api.exportDXF('b');const single=read(f.downloaded.data);
+ assert.deepEqual(single.hole('LASTRA_2_FORI'),[80,100,5]);assert.deepEqual(single.poly('LASTRA_2'),f.b.cadProfile);
+ assert.equal(JSON.stringify(f.m),before);
 });

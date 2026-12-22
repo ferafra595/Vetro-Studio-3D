@@ -284,6 +284,18 @@ function pathEdges(points,bulges=[]){
  if(!Array.isArray(bulges)||bulges.length>points.length||bulges.some(b=>!finite(b)))throw Error('Archi del profilo non validi');
  return points.map((a,i)=>{const b=points[(i+1)%points.length];return {a,b,arc:arcGeometry(a,b,bulges[i]||0)}});
 }
+// Exact axis-aligned extents of the exported closed line/arc profile.
+function profileBounds(profile){
+ const points=profile?.points,bulges=profile?.bulges??[];
+ if(!Array.isArray(points)||points.length<3||points.length>1000||points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(finite)))throw Error('Profilo non valido per le quote');
+ let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+ const add=([x,y])=>{if(!finite(x)||!finite(y))throw Error('Estremi del profilo non validi');minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y)};
+ for(const e of pathEdges(points,bulges)){
+  add(e.a);
+  if(e.arc)for(const theta of [0,Math.PI/2,Math.PI,3*Math.PI/2])if(arcHas(e.arc,theta))add(arcPoint(e.arc,theta));
+ }
+ return {minX,minY,maxX,maxY,width:maxX-minX,height:maxY-minY};
+}
 function pointArcDistance(p,e){
  const a=e.arc,theta=Math.atan2(p[1]-a.center[1],p[0]-a.center[0]);
  return Math.min(dist(p,e.a),dist(p,e.b),arcHas(a,theta)?Math.abs(dist(p,a.center)-a.radius):Infinity);
@@ -394,5 +406,5 @@ function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profi
  for(let i=0;i<cutPolys.length;i++)for(let j=0;j<i;j++)record('cuts',polyDistance(cutPolys[i],cutPolys[j]),'Scasso '+(j+1)+' / '+(i+1),false,{cuts:[j,i]});
  return {profile,approximate:!!approximate,minima,issues,issueCount,affected:{holes:[...affected.holes],voids:[...affected.voids],cuts:[...affected.cuts],contour:affected.contour},failedKeys:[...failedKeys],checked:entries.filter(k=>profile?.limits[k]!=null&&minima[k]),unconfigured:entries.filter(k=>minima[k]&&profile?.limits[k]==null)};
 }
-return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,profileConsistency,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,slotProfile,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
+return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,profileConsistency,profileBounds,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,slotProfile,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });

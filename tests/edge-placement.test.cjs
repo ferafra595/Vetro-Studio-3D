@@ -176,3 +176,43 @@ test('internal cutouts must remain disjoint and strictly inside the exact manufa
  const report=G.productionCheck({outline:outer,voids:[box(20,20,10,10),box(25,25,10,10)]});
  assert.ok(report.issues.some(i=>i.key==='cuts'&&i.conflict));
 });
+
+test('analytic extents include cardinal extrema absent from sampled vertices',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const points=Array.from({length:4},(_,i)=>{const a=(17+i*90)*Math.PI/180;return [123+100*Math.cos(a),-27+100*Math.sin(a)]});
+ const q=Math.tan(Math.PI/8),bulges=Array(4).fill(q),profile={points,bulges};
+ const exact=G.profileBounds(profile),sampled=G.tessellateProfile(points,bulges,.35);
+ const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+' != '+b);
+ near(exact.minX,23);near(exact.maxX,223);near(exact.minY,-127);near(exact.maxY,73);near(exact.width,200);near(exact.height,200);
+ assert.ok(Math.max(...sampled.map(p=>p[0]))<exact.maxX-.001);
+ const reversed=G.profileBounds({points:[...points].reverse(),bulges:bulges.map(b=>-b)});
+ for(const k of Object.keys(exact))near(exact[k],reversed[k]);
+ // A major 270-degree arc must include the extrema of the long sweep only.
+ const major={points:[[0,0],[100,0],[50,20]],bulges:[2,0,0]},m=G.profileBounds(major);
+ near(m.minX,-12.5);near(m.maxX,112.5);near(m.minY,-100);near(m.maxY,20);
+ assert.throws(()=>G.profileBounds({points:[[0,0],[1,1],[Infinity,0]],bulges:[]}),/Profilo/);
+});
+
+test('CAD mirror and rotation transform the oblong axis, not its diameter or length',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),code=fs.readFileSync('public/cad2d.js','utf8');
+ const start=code.indexOf('function transformedSlotAngle('),end=code.indexOf('function fillet(',start);
+ const s={pts:[[0,0],[200,0],[200,200],[0,200]],bulges:[0,0,.2,0],holes:[{type:'slot',x:60,y:70,r:5,length:40,angle:37}]};
+ const ctx={s,Math,round:v=>Math.round(v*1000)/1000,record:()=>{},clearEdgeLocks:()=>{},bounds:()=>({minX:0,maxX:200,minY:0,maxY:200}),fit:()=>{}};
+ const transform=vm.runInNewContext(code.slice(start,end)+';transform',ctx);
+ transform(([x,y])=>[-x,y],true);assert.equal(s.holes[0].angle,143);assert.equal(s.holes[0].x,140);assert.equal(s.bulges[2],-.2);
+ transform(([x,y])=>[-x,y],true);assert.equal(s.holes[0].angle,37);assert.equal(s.holes[0].x,60);assert.equal(s.bulges[2],.2);
+ transform(([x,y])=>[x,-y],true);assert.equal(s.holes[0].angle,143);
+ transform(([x,y])=>[-y,x]);assert.equal(s.holes[0].angle,53);assert.equal(s.holes[0].r,5);assert.equal(s.holes[0].length,40);
+});
+
+test('CAD circular-chord resize does not accept a wrong target dimension',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry,fs=require('node:fs'),vm=require('node:vm');
+ const code=fs.readFileSync('public/cad2d.js','utf8'),start=code.indexOf('function resize(axis,v)'),end=code.indexOf('function selectFitting',start);
+ const s={pts:[[0,0],[100,0],[100,100],[0,100]],bulges:[0,1,0,0],holes:[],anchors:{}};
+ let history=0,status='';
+ const ctx={s,G:()=>G,Math,num:Number,round:v=>Math.round(v*1000)/1000,exactBounds:()=>G.profileBounds({points:s.pts,bulges:s.bulges}),render:()=>{},setStatus:v=>status=v,mutate:fn=>{history++;fn()}};
+ const api=vm.runInNewContext(code.slice(start,end)+';({resize,dimensions})',ctx);
+ assert.equal(api.dimensions().w,150);const saved=JSON.stringify(s);
+ api.resize('x',300);assert.equal(history,0);assert.equal(JSON.stringify(s),saved);assert.match(status,/non è ottenibile/);
+ s.bulges=[];api.resize('x',300);assert.equal(history,1);assert.equal(api.dimensions().w,300);
+});

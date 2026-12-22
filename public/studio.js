@@ -5259,7 +5259,7 @@ function productionReport(panel,shape=technicalGlassShape(panel),holes=technical
  const technicalRestored=restoredCount-(!shape.edgeNotch&&base?arcCount(base):0);
  const approximate=!!(shape.edgeNotch&&arcCount(base)||originalCount>technicalRestored||originalCount>cutCount);
  const report=window.VSGeometry.productionCheck(shape,holes,cuts,panel.productionProfile,approximate,profiles);
- return {...report,exactArcs:restoredCount,cutPolys:cuts,profiles,library:panel.productionProfile?.library||null};
+ return {...report,exactArcs:restoredCount,cutPolys:cuts,profiles,bounds:window.VSGeometry.profileBounds(profiles.outline),library:panel.productionProfile?.library||null};
 }
 function productionIssue(report){
  const issue=report.issues[0];if(!issue)return null;
@@ -5274,7 +5274,8 @@ function productionMarkup(report){
   return `<tr><td>${esc(labels[key])}<br><small>${esc(m.where)}</small></td><td>${m.value.toFixed(3)}</td><td>${limit??'—'}</td><td>${failed?'Non conforme':limit==null?'Non impostato':report.approximate?'Indicativo · entro limite':'Entro limite'}</td></tr>`;
  }).join('');
  const missing=report.unconfigured.length;
- return `<p class="small">${report.profile?(report.library?.name?'Profilo: '+esc(report.library.name)+' · ':'')+'Riferimento: '+esc(report.profile.reference):'Nessun profilo produzione impostato: solo controllo geometrico.'}${report.approximate?' · Alcuni archi non ricostruibili esattamente: verifica manuale obbligatoria.':report.exactArcs?' · Distanze analitiche sugli archi esportati.':''}</p>
+ const b=report.bounds,dimension=n=>Number(n.toFixed(3));
+ return `${b?'<p class="small">Ingombro del tracciato esportabile: '+dimension(b.width)+' × '+dimension(b.height)+' mm · X min '+dimension(b.minX)+' · Y min '+dimension(b.minY)+' mm</p>':''}<p class="small">${report.profile?(report.library?.name?'Profilo: '+esc(report.library.name)+' · ':'')+'Riferimento: '+esc(report.profile.reference):'Nessun profilo produzione impostato: solo controllo geometrico.'}${report.approximate?' · Alcuni archi non ricostruibili esattamente: verifica manuale obbligatoria.':report.exactArcs?' · Distanze analitiche sugli archi esportati.':''}</p>
  ${rows?`<div style="overflow:auto"><table style="width:100%;font-size:12px"><thead><tr><th>Controllo</th><th>Min. mm</th><th>Limite mm</th><th>Esito</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="small">Nessuna lavorazione da misurare.</p>'}
  ${missing&&report.profile?'<p class="small">Alcuni controlli non hanno un limite configurato.</p>':''}
  ${report.issues.length?`<p class="danger">${report.issueCount} conflitti o limiti non rispettati. Correggi le lavorazioni prima di esportare.</p><ul>${report.issues.slice(0,8).map(i=>`<li>${esc(i.where)} · ${esc(labels[i.key])}: ${i.conflict?'contatto/intersezione':i.value.toFixed(3)+' / '+i.limit+' mm'}</li>`).join('')}</ul>`:''}`;
@@ -5335,7 +5336,7 @@ function editProductionProfile(index){
 }
 function downloadProductionReport(){
  const review=deliveryReview;if(!review||review.signature!==projectSignature())return toast('Riapri il controllo della commessa');
- const sections=review.panels.map(({panel,metric,issue,index})=>`<section><h2>Lastra ${index+1} · ${esc(panel.name)}</h2><p>${N(panel.w)} × ${N(panel.h)} × ${N(panel.d)} mm</p>${issue?'<p class="danger">'+esc(issue)+'</p>':''}${productionMarkup(metric)}</section>`).join('');
+ const sections=review.panels.map(({panel,metric,issue,index})=>`<section><h2>Lastra ${index+1} · ${esc(panel.name)}</h2><p>Dimensioni nominali: ${N(panel.w)} × ${N(panel.h)} × ${N(panel.d)} mm</p>${issue?'<p class="danger">'+esc(issue)+'</p>':''}${productionMarkup(metric)}</section>`).join('');
  const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(deliveryRevision())} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi conservati nel profilo sono controllati analiticamente; quelli non ricostruibili sono approssimati. Gli scassi sporgenti sono controllati conservativamente.</p>${review.assemblyIssue?'<p class="danger">Assemblaggio: '+esc(review.assemblyIssue)+'</p>':''}${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
  download('controllo-lavorazioni-'+deliveryFilename()+'.html',html,'text/html;charset=utf-8');
 }
@@ -5346,7 +5347,7 @@ function reviewMarkup(review){
  const revision=deliveryRevision();
  const cards=panels.map(({panel,index,parts,issue,metric})=>`<section class="panel">
  <strong>Lastra ${index+1} · ${esc(panel.name)}</strong>
- <p>${panel.w} × ${panel.h} × ${panel.d} mm · ${technicalHoles(panel).length} forature/asole · ${parts.reduce((n,p)=>n+(p.technicalSpec.cutouts?.length||0),0)} scassi</p>
+ <p>Dimensioni nominali: ${panel.w} × ${panel.h} × ${panel.d} mm · ${technicalHoles(panel).length} forature/asole · ${parts.reduce((n,p)=>n+(p.technicalSpec.cutouts?.length||0),0)} scassi</p>
  ${issue?`<p class="danger">${esc(issue)}</p>`:''}
  ${parts.length?`<ul>${parts.map(part=>{
   const row=library?.find(o=>o.id===part.technicalId);
@@ -5357,7 +5358,7 @@ function reviewMarkup(review){
    <button class="btn" onclick="VS.reviewInspect(${index},${key})">Apri in 2D</button>
    ${library&&!row?'<span class="small">Scheda non disponibile</span>':row?.status==='draft'?'<span class="small">Scheda in bozza</span>':compare?`<button class="btn" onclick="VS.compareFitting(${key})">${newer?'Confronta revisione':'Confronta scheda'}</button>`:''}</li>`;
  }).join('')}</ul>`:''}
- <details ${metric?.issues.length?'open':''}><summary>Distanze e limiti di produzione</summary>${productionMarkup(metric)}</details>
+ <details ${metric?.issues.length||metric?.approximate?'open':''}><summary>Distanze e limiti di produzione</summary>${productionMarkup(metric)}</details>
  <button class="btn" onclick="VS.editProductionProfile(${index})" ${panel.curve?'disabled':''}>Configura limiti</button>
  <button class="btn" onclick="VS.reviewInspect(${index})" ${panel.curve?'disabled':''}>Controlla lastra in 2D</button>
  </section>`).join('');
@@ -5695,7 +5696,7 @@ exportDXF=function(panelId,format='dxf',approved=null){
  if(!panels.length)return toast('Nessuna lastra da esportare');
  if(panelId!==undefined&&!panels.some(o=>o.id===panelId))return toast('Seleziona una lastra da esportare');
  const rows=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1015','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','ENTITIES'];
- let offsetX=0;
+ let offsetX=0,nextX=null;
  const line=(a,b,layer)=>rows.push('0','LINE','8',layer,'10',String(a[0]+offsetX),'20',String(a[1]),'30','0','11',String(b[0]+offsetX),'21',String(b[1]),'31','0');
  const contour=(profile,layer)=>{
   const {points,bulges}=profile;
@@ -5713,9 +5714,11 @@ exportDXF=function(panelId,format='dxf',approved=null){
   try{derived=technicalGlassShape(o);holes=technicalHoles(o);report=productionReport(o,derived,holes)}catch(error){return toast('Esportazione DXF bloccata per '+o.name+': '+error.message)}
   const layer='LASTRA_'+(i+1),pts=derived.outline;
   if(!window.VSGeometry.validate(pts,technicalHoles(o),derived.voids).ok){toast('Esportazione DXF bloccata: geometria non valida '+o.name);return}
+  // Keep single-panel local coordinates; space a full drawing by actual arc extrema.
+  if(panelId===undefined&&nextX!==null)offsetX=nextX-Math.min(0,report.bounds.minX);
   contour(report.profiles.outline,layer);
   for(const h of holes){if(h.type==='slot'&&h.length>2*h.r){contour(window.VSGeometry.slotProfile(h),layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x+offsetX),'20',String(h.y),'30','0','40',String(h.r))}for(const profile of report.profiles.voids)contour(profile,layer+'_TAGLI');
-  if(panelId===undefined)offsetX+=Math.max(o.w,...pts.map(p=>p[0]))+100;
+  if(panelId===undefined)nextX=offsetX+Math.max(o.w,report.bounds.maxX)+100;
  }
  rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+(approved?'Revisione approvata '+approved.revision:deliveryRevision()));
  rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+(approved?safeFile(approved.title)+'-r'+approved.revision:deliveryFilename())+(panelId===undefined?'':'-lastra-'+(panels.findIndex(o=>o.id===panelId)+1));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
@@ -5739,7 +5742,9 @@ function workshopProfileTable(profile,label){
  return `<h3>${esc(label)}</h3><table><thead><tr><th>Tratto</th><th>X inizio</th><th>Y inizio</th><th>X fine</th><th>Y fine</th><th>Geometria</th><th>Lunghezza</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function workshopDrawing(panel,shape,holes,report){
- const G=window.VSGeometry,profiles=report.profiles,w=N(panel.w),height=N(panel.h),span=Math.max(1,w,height),pad=span*.13,font=span*.025;
+ const G=window.VSGeometry,profiles=report.profiles,b=G.profileBounds(profiles.outline),{minX,minY,maxX,maxY,width:w,height}=b,span=Math.max(1,w,height),pad=span*.13,font=span*.025;
+ const left=Math.min(0,minX),right=Math.max(0,maxX),bottom=Math.min(0,minY),top=Math.max(0,maxY);
+ const round=n=>Number(n.toFixed(3));
  const label=(x,y,t)=>`<text x="${x}" y="${y}" font-size="${font}" text-anchor="middle" fill="#173440" paint-order="stroke" stroke="#fff" stroke-width="${font*.13}">${esc(t)}</text>`;
  const line=(x1,y1,x2,y2)=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#526b76" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
  const dimension=(a,b)=>line(...a,...b);
@@ -5752,11 +5757,11 @@ function workshopDrawing(panel,shape,holes,report){
  }).join('');
  const showVertices=profiles.outline.points.length<=20;
  const vertices=showVertices?profiles.outline.points.map(([x,y],i)=>label(x,-y+font*1.1,'P'+(i+1))).join(''):'';
- return `<svg width="100%" height="310" viewBox="${-pad} ${-height-pad} ${w+2*pad} ${height+2*pad}" aria-label="Contorno quotato e lavorazioni numerate">
+ return `<svg width="100%" height="310" viewBox="${left-pad} ${-top-pad} ${right-left+2*pad} ${top-bottom+2*pad}" aria-label="Contorno quotato e lavorazioni numerate">
   <path d="${workshopPath(profiles.outline)}" fill="#edf6f7" stroke="#173440" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${inner}${drillMarks}${vertices}
-  ${dimension([0,pad*.42],[w,pad*.42])}${dimension([0,0],[0,pad*.6])}${dimension([w,0],[w,pad*.6])}
-  ${label(w/2,pad*.8,w+' mm')}${dimension([-pad*.45,0],[-pad*.45,-height])}${dimension([0,0],[-pad*.6,0])}${dimension([0,-height],[-pad*.6,-height])}
-  <g transform="translate(${-pad*.75} ${-height/2}) rotate(-90)">${label(0,0,height+' mm')}</g>${label(0,pad*.2,'0,0')}</svg>`;
+  ${dimension([minX,-minY+pad*.42],[maxX,-minY+pad*.42])}${dimension([minX,-minY],[minX,-minY+pad*.6])}${dimension([maxX,-minY],[maxX,-minY+pad*.6])}
+  ${label((minX+maxX)/2,-minY+pad*.8,round(w)+' mm')}${dimension([minX-pad*.45,-minY],[minX-pad*.45,-maxY])}${dimension([minX,-minY],[minX-pad*.6,-minY])}${dimension([minX,-maxY],[minX-pad*.6,-maxY])}
+  <g transform="translate(${minX-pad*.75} ${-(minY+maxY)/2}) rotate(-90)">${label(0,0,round(height)+' mm')}</g><circle cx="0" cy="0" r="${font*.15}" fill="#173440"/>${label(0,font*.9,'0,0')}</svg>`;
 }
 function exportWorkshopSheet(panelId,approved=null,printWindow=null){
  const assemblyIssue=projectAssemblyIssue();if(assemblyIssue)return toast('Scheda bloccata · '+assemblyIssue);
@@ -5778,13 +5783,13 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
   }).join('');
   const fittings=accessories.map(a=>`<li>${esc(a.technicalCode||'')} · ${esc(a.name)}${a.sharedMount?' · condivisa '+N(a.sharedMount.config?.angle)+'° · lato '+(a.secondary?'B':'A'):''} · X ${N(a.localX)}, Y ${N(a.localY)} mm · ${a.technicalSpec.cutouts?.length||0} scassi</li>`).join('');
   const cutRows=report.cutPolys.map((poly,j)=>{
-   const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]);
-   return `<tr><td>C${j+1}</td><td>${round(Math.min(...xs))}</td><td>${round(Math.min(...ys))}</td><td>${round(Math.max(...xs)-Math.min(...xs))} × ${round(Math.max(...ys)-Math.min(...ys))}</td></tr>`;
+   const b=window.VSGeometry.profileBounds(report.profiles.cuts[j]);
+   return `<tr><td>C${j+1}</td><td>${round(b.minX)}</td><td>${round(b.minY)}</td><td>${round(b.width)} × ${round(b.height)}</td></tr>`;
   }).join('');
   sections.push(`<section class="workshop-panel"><h2>Lastra ${i+1} · ${esc(panel.name)}</h2>
-   <div class="workshop-metrics"><span><small>Ingombro</small><strong>${N(panel.w)} × ${N(panel.h)} mm</strong></span><span><small>Spessore / materiale</small><strong>${N(panel.d)} mm · ${esc(cadGlassMaterials[cadMaterial(panel)].label)}</strong></span><span><small>Lavorazioni</small><strong>${holes.length} fori/asole · ${report.cutPolys.length} scassi</strong></span></div>
+   <div class="workshop-metrics"><span><small>Ingombro contorno esportato</small><strong>${round(report.bounds.width)} × ${round(report.bounds.height)} mm</strong></span><span><small>Spessore / materiale</small><strong>${N(panel.d)} mm · ${esc(cadGlassMaterials[cadMaterial(panel)].label)}</strong></span><span><small>Lavorazioni</small><strong>${holes.length} fori/asole · ${report.cutPolys.length} scassi</strong></span></div>
    ${workshopDrawing(panel,shape,holes,report)}
-   <p class="note">Vista frontale, origine in basso a sinistra. F = foro/asola, S = scasso interno, P = vertice del contorno. In disegni densi fare riferimento alle tabelle numeriche.</p>
+   <p class="note">Vista frontale, origine CAD indicata da 0,0; le quote seguono gli estremi del contorno finale. F = foro/asola, S = scasso interno, P = vertice del contorno. In disegni densi fare riferimento alle tabelle numeriche.</p>
    <h3>Forature e asole</h3>${holes.length?`<table><thead><tr><th>ID</th><th>X centro</th><th>Y centro</th><th>Ø / larghezza</th><th>Tipo</th><th>Origine</th></tr></thead><tbody>${holeRows}</tbody></table>`:'<p>Nessuna foratura.</p>'}
    ${cutRows?`<h3>Scassi richiesti dalla ferramenta</h3><p class="note">Ingombri indicativi delle maschere originali (possono sporgere dal vetro). Per la lavorazione vale il contorno finale sottostante.</p><table><thead><tr><th>ID</th><th>X min</th><th>Y min</th><th>Ingombro mm</th></tr></thead><tbody>${cutRows}</tbody></table>`:''}
    ${workshopProfileTable(report.profiles.outline,'Contorno finale · coordinate e archi')}

@@ -332,3 +332,25 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
 - Un taglio aperto sul bordo può richiedere ancora la ricostruzione
   degli archi dopo la sottrazione poligonale; il report mantiene
   l'avviso di approssimazione e la verifica manuale obbligatoria.
+
+### Collaudo quote analitiche e trasformazioni 2D
+- Le quote del contorno esportato vengono ricavate dagli estremi
+  effettivi delle linee e degli archi (inclusi i punti cardinali
+  interni all'arco), non solo dai vertici campionati della vista 3D.
+  La scheda e il rapporto distinguono l'ingombro del tracciato dalle
+  dimensioni nominali della lastra salvata. Non migrano le commesse.
+- Nel DXF di più lastre il posizionamento mantiene almeno 100 mm
+  fra gli ingombri orizzontali effettivi; l'export singolo mantiene
+  le coordinate locali e l'origine CAD. Le quote delle lavorazioni
+  non sono scalate.
+- Specchiature e rotazioni trasformano anche l'asse delle asole.
+  L'editor non accetta un ridimensionamento per asse che, mantenendo
+  archi circolari, non rispetti entrambe le dimensioni previste.
+  Il confronto numerico (0,002 mm) non è una tolleranza di officina.
+- I test verificano le quote ricostruite dalle entità DXF, la
+  conservazione di origine e distanza, le specchiature e i
+  ridimensionamenti. Il test DWG nel browser comprende un profilo
+  curvo con asola obliqua a coordinate non intere; il motore
+  rilegge i file e confronta coordinate, bulge e layer.
+- Il risultato non certifica la producibilità: i contorni con
+  archi non ricostruiti richiedono ancora verifica manuale.

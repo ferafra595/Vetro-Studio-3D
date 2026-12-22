@@ -12,6 +12,7 @@ function restore(v){const o=JSON.parse(v);s.pts=o.pts;s.holes=o.holes;s.anchors=
 function undo(){if(s.undo.length){s.redo.push(snapshot());restore(s.undo.pop())}}
 function redo(){if(s.redo.length){s.undo.push(snapshot());restore(s.redo.pop())}}
 function bounds(){let outline=sampled();let x=outline.map(p=>p[0]),y=outline.map(p=>p[1]);return {minX:Math.min(...x),minY:Math.min(...y),maxX:Math.max(...x),maxY:Math.max(...y)}}
+function exactBounds(){try{return G().profileBounds({points:s.pts,bulges:s.bulges})}catch{return bounds()}}
 function sampled(){try{return G().tessellateProfile(s.pts,s.bulges,s.derivedTechnicalOutline?.025:.35)}catch(e){return s.pts}}
 function constrainMovedPoint(index){const n=s.pts.length;for(const [key,axis] of Object.entries(s.constraints||{})){
  const i=+key,j=(i+1)%n;if(i!==index&&j!==index)continue;
@@ -199,7 +200,12 @@ function preset(t){const b=bounds(),w=Math.max(100,b.maxX-b.minX),h=Math.max(100
  if(t==='round'){const q=Math.tan(Math.PI/8);s.bulges=[0,q,0,q,0,q,0,q]}
  if(t==='circle'){const q=Math.tan(Math.PI/8);s.bulges=[q,q,q,q]}
  s.holes=[];s.selected=null;fit()}
-function transform(fn,mirror=false){record();clearEdgeLocks();if(mirror)s.bulges=s.bulges.map(b=>-b);let b=bounds(),pivot=[(b.minX+b.maxX)/2,(b.minY+b.maxY)/2];s.pts=s.pts.map(p=>{let v=fn([p[0]-pivot[0],p[1]-pivot[1]]);return [round(v[0]+pivot[0]),round(v[1]+pivot[1])]});s.holes=s.holes.map(h=>{let v=fn([h.x-pivot[0],h.y-pivot[1]]);return {...h,x:round(v[0]+pivot[0]),y:round(v[1]+pivot[1]),angle:h.type==='slot'?(h.angle+90)%180:h.angle}});fit()}
+// Transform the undirected axis of the oblong, rather than assuming a quarter turn.
+function transformedSlotAngle(angle,fn){
+ const a=(angle??0)*Math.PI/180,[x,y]=fn([Math.cos(a),Math.sin(a)]);
+ return round(((Math.atan2(y,x)*180/Math.PI%180)+180)%180)%180;
+}
+function transform(fn,mirror=false){record();clearEdgeLocks();if(mirror)s.bulges=s.bulges.map(b=>-b);let b=bounds(),pivot=[(b.minX+b.maxX)/2,(b.minY+b.maxY)/2];s.pts=s.pts.map(p=>{let v=fn([p[0]-pivot[0],p[1]-pivot[1]]);return [round(v[0]+pivot[0]),round(v[1]+pivot[1])]});s.holes=s.holes.map(h=>{let v=fn([h.x-pivot[0],h.y-pivot[1]]);return {...h,x:round(v[0]+pivot[0]),y:round(v[1]+pivot[1]),angle:h.type==='slot'?transformedSlotAngle(h.angle,fn):h.angle}});fit()}
 function fillet(i,r){
  const n=s.pts.length;if(n<3||!(r>0))return setStatus('Raggio non valido',true);
  if(Math.abs(s.bulges[(i+n-1)%n]||0)>1e-8||Math.abs(s.bulges[i]||0)>1e-8)return setStatus('Raccordo non applicabile a due lati già curvi',true);
@@ -266,13 +272,21 @@ function apply(){
 function mutate(fn){record();const before=s.pts.length;fn();if(before!==s.pts.length)clearEdgeLocks();requestAnimationFrame(()=>{if(s&&$('cadRoot'))render()})}
 function editPoint(i,j,v){let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.pts[i][j]=round(s.fittings.length?value:Math.max(0,value));constrainMovedPoint(i)})}
 function editHole(i,k,v){if(s.holes[i]?.patternId)return setStatus('Modifica o scollega la serie prima di cambiare la lavorazione.',true);if(s.holes[i]?.technicalInstanceId)return setStatus('Foro vincolato a un accessorio: sposta o modifica l’accessorio nel 3D.',true);let value=Number(v);if(!Number.isFinite(value))return;mutate(()=>{s.holes[i][k==='diameter'?'r':k]=round(k==='diameter'?value/2:value);if(k==='x'||k==='y'){delete s.anchors[i];delete s.holes[i].edgePlacement}})}
-function setHoleAnchor(i,edge){const b=bounds(),h=s.holes[i];mutate(()=>{if(edge==='none')delete s.anchors[i];else s.anchors[i]={edge,offset:round(edge==='left'?h.x-b.minX:edge==='right'?b.maxX-h.x:edge==='bottom'?h.y-b.minY:b.maxY-h.y)}})}
+function setHoleAnchor(i,edge){const b=exactBounds(),h=s.holes[i];mutate(()=>{if(edge==='none')delete s.anchors[i];else s.anchors[i]={edge,offset:round(edge==='left'?h.x-b.minX:edge==='right'?b.maxX-h.x:edge==='bottom'?h.y-b.minY:b.maxY-h.y)}})}
 function resize(axis,v){
- const val=num(v),b=bounds(),old=axis==='x'?b.maxX-b.minX:b.maxY-b.minY;
+ const val=num(v),b=exactBounds(),old=axis==='x'?b.maxX-b.minX:b.maxY-b.minY;
  if(val<=0||old<=0){setStatus('Inserisci una dimensione positiva',true);return}
  const idx=axis==='x'?0:1,min=axis==='x'?b.minX:b.minY,factor=val/old;
+ const points=s.pts.map(p=>p.map((c,j)=>j===idx?round(min+(c-min)*factor):c));
+ // Scaling the chords of a circular arc is not generally equivalent to scaling its envelope.
+ // Do not silently accept a dimension the resulting circular profile cannot meet.
+ if(s.bulges.some(v=>Math.abs(v)>1e-9)){
+  try{const next=G().profileBounds({points,bulges:s.bulges});
+   if(Math.abs(next.width-(axis==='x'?val:b.maxX-b.minX))>.002||Math.abs(next.height-(axis==='y'?val:b.maxY-b.minY))>.002){render();return setStatus('La quota richiesta non è ottenibile mantenendo gli archi circolari e l’altra dimensione: modifica i vertici o i raggi.',true)}
+  }catch(e){render();return setStatus(e.message,true)}
+ }
  mutate(()=>{
-  s.pts=s.pts.map(p=>p.map((c,j)=>j===idx?round(min+(c-min)*factor):c));
+  s.pts=points;
   s.holes=s.holes.map((h,i)=>{
    const an=s.anchors[i];let newH={...h,[axis]:round(min+(h[axis]-min)*factor)};
    if(an&&((axis==='x'&&['left','right'].includes(an.edge))||(axis==='y'&&['top','bottom'].includes(an.edge)))){
@@ -282,7 +296,7 @@ function resize(axis,v){
   });
  });
 }
-function dimensions(){const b=bounds();return {w:b.maxX-b.minX,h:b.maxY-b.minY}}
+function dimensions(){const b=exactBounds();return {w:b.maxX-b.minX,h:b.maxY-b.minY}}
 function selectFitting(id){
  s.fittingId=id||null;
  s.selected=null;
