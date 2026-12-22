@@ -377,3 +377,23 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
   rotazione a 90°, ostacolo con arco nella simulazione di apertura,
   foratura in conflitto nel modello candidato e copia rigida di
   un gruppo ruotato con cerniera a schede eterogenee e undo/redo.
+
+### Prestazioni della scena 3D (CAD 5.3)
+- Durante il trascinamento di una lastra, specchio o profilo indipendente
+  in progettazione libera, l'anteprima sposta la mesh esistente invece
+  di ricostruire la scena. I componenti collegati, vincolati, curvi e
+  le altre categorie mantengono il comportamento precedente. Al
+  rilascio si esegue il ricalcolo completo, con snap e salvataggio.
+  Se la mesh cambia durante il trascinamento si torna al ricalcolo.
+- L'annullamento del puntatore (pointercancel) riallinea scena e
+  interfaccia allo stato del modello, già modificato e annullabile
+  tramite la cronologia; l'anteprima degli accessori tecnici viene
+  invece scartata. Non applica lo snap.
+- Ogni ricostruzione indicizza temporaneamente i montaggi primari e
+  condivisi per lastra. I modelli candidati, i montaggi pendenti e
+  le modifiche successive non usano un indice obsoleto.
+- Test sintetico: 200 lastre e 400 accessori, confronto identico di
+  fori e scassi prima/dopo; misurazione del numero di letture dei
+  riferimenti di montaggio (non dei fotogrammi al secondo).
+  Un secondo test verifica 120 posizioni di trascinamento e il
+  fallback se mesh o vincoli non sono idonei.

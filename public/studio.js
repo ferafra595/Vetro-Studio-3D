@@ -2102,7 +2102,27 @@ function mountOnPanel(o,panelId){
  if(o.sharedMount?.panelId===panelId){const sheet=o.sharedMount.config?.sheet;return {...o,...o.sharedMount,attachTo:panelId,secondary:true,...(sheet?{technicalId:sheet.id,technicalCode:sheet.code,technicalUpdatedAt:sheet.updated_at}:{})}};
  return null;
 }
-function panelMounts(panelId,objects=model().objects){return objects.map(o=>mountOnPanel(o,panelId)).filter(o=>o?.kind==='accessory'&&o.technicalSpec)}
+// The index lives only during a synchronous scene rebuild. Candidate models,
+ // pending fittings and subsequent edits must always see their own current data.
+let panelMountSnapshot=null;
+function withPanelMountIndex(objects,fn){
+ const byPanel=new Map();
+ for(const o of objects){
+  const primary=o.attachTo,secondary=o.sharedMount?.panelId;
+  for(const id of new Set([primary,secondary])){
+   if(id==null)continue;
+   if(!byPanel.has(id))byPanel.set(id,[]);
+   byPanel.get(id).push(o);
+  }
+ }
+ const previous=panelMountSnapshot;
+ panelMountSnapshot={objects,byPanel};
+ try{return fn()}finally{panelMountSnapshot=previous}
+}
+function panelMounts(panelId,objects=model().objects){
+ const source=panelId!=null&&panelMountSnapshot?.objects===objects?(panelMountSnapshot.byPanel.get(panelId)||[]):objects;
+ return source.map(o=>mountOnPanel(o,panelId)).filter(o=>o?.kind==='accessory'&&o.technicalSpec);
+}
 function sharedPanelEligible(p){
  const rectangle=!p?.shape?.length||p.shape.length===4&&p.shape.every(([x,y])=>[0,p.w].some(v=>Math.abs(v-x)<.01)&&[0,p.h].some(v=>Math.abs(v-y)<.01));
  return rectangle&&p?.kind==='glass'&&!p.attachTo&&!p.curve&&!p.foldRoot&&!p.foldPartner&&!p.stairBinding&&!p.stairAuto&&!p.balustradeBinding&&!p.storefrontBinding&&!p.showerBinding&&!p.doorBinding&&!doorOpening(p)&&!N(p.rx)&&!N(p.rz);
@@ -2765,13 +2785,13 @@ function openSharedFitting(id,panelId=null){
 function technicalHoles(o,excludedId=null,pending=[],objects=model().objects){
  const result=(o.holes||[]).map(h=>({...h}));
  if(o.kind!=='glass'&&o.kind!=='mirror')return result;
- for(const a of panelMounts(o.id,[...objects,...pending])){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
+ for(const a of panelMounts(o.id,pending.length?[...objects,...pending]:objects)){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
   for(const h of a.technicalSpec.holes||[])result.push({type:'circle',x:cutCoordinate(a.localX+N(h.x)),y:cutCoordinate(a.localY+N(h.y)),r:N(h.r),technicalInstanceId:a.id});
  }
  return result;
 }
 function technicalCutouts(o,excludedId=null,pending=[],objects=model().objects){const result=[];
- for(const a of panelMounts(o.id,[...objects,...pending])){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
+ for(const a of panelMounts(o.id,pending.length?[...objects,...pending]:objects)){if(excludedId instanceof Set?excludedId.has(a.id):a.id===excludedId)continue;
   for(const poly of a.technicalSpec.cutouts||[])result.push(poly.map(p=>[cutCoordinate(a.localX+N(p[0])),cutCoordinate(a.localY+N(p[1]))]));
  }return result;
 }
@@ -4151,6 +4171,7 @@ function drawScene(){
  disposeModel(group);
  hingePlates.clear();
  const objects=model().objects;
+ return withPanelMountIndex(objects,()=>{
  pruneTechnicalGLB(new Set(objects.map(o=>o.technicalId||o.stairLibraryItem).filter(Boolean)));
  for(const o of objects){
   if(o.technicalSpec)linkedAccessoryPosition(o);
@@ -4177,6 +4198,7 @@ function drawScene(){
  }
  updateSlideLimits();updateSwingLimits();
  highlight();
+ });
 }
 function doorOpening(panel){
  if(panel.kind!=='glass')return null;
@@ -4218,6 +4240,20 @@ function toggleSharedGroup(){
  renderProps();
 }
 function requestStudioRender(){if(typeof V!=='undefined'&&V?.studio)V.frameScheduler?.invalidate()}
+// A rigid preview is safe only for independent objects in free design.
+function studioDragPreview(o,objects,category,mesh){
+ if(category!=='libero'||!o||!['glass','mirror','profile'].includes(o.kind)||!mesh?.position||typeof mesh.position.set!=='function')return null;
+ if(o.attachTo||o.sharedMount||o.technicalSpec||o.technicalId||o.stairLibraryItem||o.curve||o.trayRadius||o.foldRoot||o.foldPartner||o.stairBinding||o.stairAuto||o.balustradeBinding||o.storefrontBinding||o.showerBinding||o.doorBinding||o.stairGenerated||o.openingType&&o.openingType!=='fixed')return null;
+ if(objects.some(p=>p.attachTo===o.id||p.sharedMount?.panelId===o.id||p.foldRoot===o.id||p.foldPartner===o.id))return null;
+ const {x,y,z}=mesh.position;
+ return [x,y,z,o.x,o.y,o.z].every(Number.isFinite)?{mesh,origin:{x,y,z}}:null;
+}
+function applyStudioDragPreview(preview,o,start,currentMesh){
+ if(!preview||preview.mesh!==currentMesh||!o||!start)return false;
+ const position=['x','y','z'].map(axis=>preview.origin[axis]+o[axis]-start[axis]);
+ if(!position.every(Number.isFinite))return false;
+ currentMesh.position.set(...position);return true;
+}
 function toggleDoor(id){
  requestStudioRender();
  let panel=model().objects.find(o=>o.id===id);
@@ -5045,7 +5081,7 @@ function initStudio(){
  // Drag diretto: oggetto con clic, Alt+drag orbita; Shift+drag sposta sul piano XZ.
  const worldScale=()=>2*orbit.dist*Math.tan(camera.fov*Math.PI/360)/Math.max(250,canvas.clientHeight);
  function magnetic(moved){if(!U.snap)return;const threshold=65;let best={x:null,y:null,z:null};for(const q of model().objects){if(q.id===moved.id)continue;for(const axis of ['x','y','z']){const size=axis==='x'?'w':axis==='y'?'h':'d',a=moved[size]/2,b=q[size]/2;let options=[q[axis],q[axis]+a+b,q[axis]-a-b,q[axis]+b-a,q[axis]-b+a];for(const v of options){let d=Math.abs(moved[axis]-v);if(d<=threshold&&(!best[axis]||d<best[axis].d))best[axis]={v,d}}}}for(const axis of ['x','y','z'])if(best[axis])moved[axis]=mm(best[axis].v)}
- canvas.addEventListener('pointerdown',e=>{const id=pick(e),o=model().objects.find(x=>x.id===id);drag={x:e.clientX,y:e.clientY,az:orbit.az,el:orbit.el,id,mode:e.altKey||doorPreviews.size||isFixedEnvironment(o)||o?.curve||o?.trayRadius||o?.stairBinding||o?.stairAuto||o?.balustradeBinding||o?.storefrontBinding||o?.showerBinding||o?.doorBinding||o?.stairGenerated||sharedFittings(id).length||o?.sharedMount?'orbit':id?'move':'orbit',start:o?{x:o.x,y:o.y,z:o.z}:null,shift:e.shiftKey,moved:false,recorded:false};if(id){U.selected=id;renderProps();renderSidebar();highlight()}canvas.setPointerCapture(e.pointerId)});
+ canvas.addEventListener('pointerdown',e=>{const id=pick(e),o=model().objects.find(x=>x.id===id);drag={x:e.clientX,y:e.clientY,az:orbit.az,el:orbit.el,id,mode:e.altKey||doorPreviews.size||isFixedEnvironment(o)||o?.curve||o?.trayRadius||o?.stairBinding||o?.stairAuto||o?.balustradeBinding||o?.storefrontBinding||o?.showerBinding||o?.doorBinding||o?.stairGenerated||sharedFittings(id).length||o?.sharedMount?'orbit':id?'move':'orbit',start:o?{x:o.x,y:o.y,z:o.z}:null,shift:e.shiftKey,moved:false,recorded:false};if(drag.mode==='move')drag.fastPreview=studioDragPreview(o,model().objects,model().studio.category,renderMeshes.get(id));if(id){U.selected=id;renderProps();renderSidebar();highlight()}canvas.setPointerCapture(e.pointerId)});
  canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)<3&&!drag.moved)return;drag.moved=true;if(drag.mode==='move'&&drag.start){const o=model().objects.find(v=>v.id===drag.id);if(!o)return;if(!drag.recorded&&!o.technicalSpec){remember();drag.recorded=true}if(o.technicalSpec){
   const Three=T(),mesh=renderMeshes.get(o.id),selected=model().objects.find(v=>v.id===o.attachTo);
   if(!mesh||!selected)return;
@@ -5068,7 +5104,7 @@ function initStudio(){
   return;
  }
  const step=worldScale();const right=new Three.Vector3().setFromMatrixColumn(camera.matrixWorld,0),up=new Three.Vector3().setFromMatrixColumn(camera.matrixWorld,1);if(drag.shift){o.x=mm(drag.start.x+right.x*dx*step-up.x*dy*step);o.z=mm(drag.start.z+right.z*dx*step-up.z*dy*step)}else{o.x=mm(drag.start.x+(right.x*dx-up.x*dy)*step);o.y=mm(drag.start.y+(right.y*dx-up.y*dy)*step);o.z=mm(drag.start.z+(right.z*dx-up.z*dy)*step)}
- V.sceneRebuildPending=true;requestStudioRender();
+ if(!applyStudioDragPreview(drag.fastPreview,o,drag.start,renderMeshes.get(o.id)))V.sceneRebuildPending=true;requestStudioRender();
  }else{orbit.az=drag.az-dx*.006;orbit.el=Math.max(-1.4,Math.min(1.5,drag.el+dy*.005));positionCamera()}});
  canvas.addEventListener('pointerup',event=>{if(drag&&!drag.moved&&!event.altKey){
   const clicked=model().objects.find(o=>o.id===drag.id);
@@ -5087,7 +5123,7 @@ function initStudio(){
  }
  drag=null;
  });
- canvas.addEventListener('pointercancel',()=>{if(drag?.technicalPosition)drawScene();drag=null;});
+ canvas.addEventListener('pointercancel',()=>{if(drag?.technicalPosition)drawScene();else if(drag?.mode==='move'&&drag.moved&&drag.recorded)refresh(true);drag=null;});
 canvas.addEventListener('wheel',e=>{e.preventDefault();orbit.dist=Math.max(250,Math.min(70000,orbit.dist*(e.deltaY>0?1.1:.9)));positionCamera()},{passive:false});
  const active=()=>V?.studio&&V.renderer===renderer&&document.contains(canvas);
  const scheduler=createStudioFrameScheduler(fn=>requestAnimationFrame(fn),id=>cancelAnimationFrame(id),active,dt=>{

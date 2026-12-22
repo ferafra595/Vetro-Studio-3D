@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,sharedMountPlan,sharedMotionEnvelopes,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyReportSnapshot,assemblyReportHtml,assemblyReportCsv,assemblyReportRows,assemblyReportFilename,assemblyEnvelopeDistance,assemblyPairPenetrates,assemblySweepParts,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,sharedMountPlan,sharedMotionEnvelopes,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalCutouts,panelMounts,withPanelMountIndex,studioDragPreview,applyStudioDragPreview,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyReportSnapshot,assemblyReportHtml,assemblyReportCsv,assemblyReportRows,assemblyReportFilename,assemblyEnvelopeDistance,assemblyPairPenetrates,assemblySweepParts,assemblyClearanceSweep,assemblyGlassVolumes,assemblyCollisionEnvelopes,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,assemblyRoutePose,assemblyRouteSweep,assemblyRouteCandidates,assemblyValidateRoute,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -950,4 +950,60 @@ test('duplicate rotated shared group keeps relative datums and undo redo without
  assert.equal(api.panelDeliveryIssue(a,true),null);assert.equal(api.panelDeliveryIssue(b,true),null);
  assert.ok(api.sharedSwingPlan(b,copy.sharedMotion).ok);assert.equal(api.pricingModel().accessories,130);
  const after=JSON.stringify(f.m);assert.equal(f.U.undo.length,history+1);assert.ok(api.undo());assert.equal(JSON.stringify(f.m),snapshot);assert.ok(api.redo());assert.equal(JSON.stringify(f.m),after);
+});
+
+test('scene mount index preserves machining and avoids repeated full scans',()=>{
+ const {api}=setup(),panes=Array.from({length:200},(_,i)=>pane('p'+i,i*1000));
+ let reads=0;
+ const parts=panes.flatMap((p,i)=>[0,1].map(j=>({
+  ...hinge,id:'f'+i+'-'+j,localX:100+j*150,localY:200,
+  get attachTo(){reads++;return p.id},
+  ...(j===0?{sharedMount:{panelId:panes[(i+1)%panes.length].id,localX:700,localY:500}}:{})
+ })));
+ const objects=[...panes,...parts];
+ const scan=()=>JSON.stringify(panes.map(p=>[api.technicalHoles(p,null,[],objects),api.technicalCutouts(p,null,[],objects)]));
+ const baseline=scan(),baselineReads=reads;reads=0;
+ const indexed=api.withPanelMountIndex(objects,scan),indexedReads=reads;
+ assert.equal(indexed,baseline);
+ assert.ok(baselineReads>=160000);
+ assert.ok(indexedReads<4000, 'indexed '+indexedReads+' vs '+baselineReads);
+ console.log('Mount owner reads:',baselineReads,'->',indexedReads);
+});
+
+test('scene mount index isolates candidates, pending mounts and later edits',()=>{
+ const f=setup(),{api,m}=f;
+ assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ const pending={...hinge,id:'pending',attachTo:'b',localX:100,localY:50};
+ const candidate=[...m.objects.filter(o=>o.id!=='hinge'),pending];
+ const ids=(list)=>Array.from(list,o=>o.id);
+ assert.throws(()=>api.withPanelMountIndex(m.objects,()=>{
+  assert.deepEqual(ids(api.panelMounts('b')),['hinge']);
+  assert.deepEqual(ids(api.panelMounts('b',candidate)),['pending']);
+  assert.deepEqual(Array.from(api.technicalHoles(f.b,null,[pending]),h=>h.technicalInstanceId),['hinge','pending']);
+  assert.deepEqual(api.technicalCutouts(f.b,null,[pending]).length,2);
+  assert.throws(()=>api.withPanelMountIndex(candidate,()=>{throw Error('nested')}),/nested/);
+  assert.deepEqual(ids(api.panelMounts('b')),['hinge']);
+  throw Error('rebuild failed');
+ }),/rebuild failed/);
+ f.hinge.sharedMount=null;f.hinge.attachTo='b';m.objects.push({...pending,id:'new'});
+ assert.deepEqual(ids(api.panelMounts('b')),['hinge','new']);
+ assert.deepEqual(ids(api.panelMounts('a')),[]);
+});
+
+test('rigid independent panel drag updates only its existing mesh',()=>{
+ const {api}=setup(),o=pane('free',500),start={x:o.x,y:o.y,z:o.z};
+ let count=0;const mesh={position:{x:510,y:520,z:30,set(x,y,z){Object.assign(this,{x,y,z});count++}}};
+ const preview=api.studioDragPreview(o,[o],'libero',mesh);
+ for(let i=1;i<=120;i++){o.x=start.x+i;o.y=start.y-i/2;o.z=start.z+2*i;assert.ok(api.applyStudioDragPreview(preview,o,start,mesh))}
+ assert.equal(count,120);assert.deepEqual([mesh.position.x,mesh.position.y,mesh.position.z],[630,460,270]);
+ assert.equal(api.applyStudioDragPreview(preview,o,start,{position:mesh.position}),false);
+ assert.equal(api.applyStudioDragPreview(preview,{...o,x:NaN},start,mesh),false);
+ for(const alteration of [{attachTo:'parent'},{curve:{}},{sharedMount:{}},{doorBinding:{}},{openingType:'slide'},{foldRoot:'root'},{technicalId:'part'},{kind:'wall'}]){
+  assert.equal(api.studioDragPreview({...o,...alteration},[o],'libero',mesh),null);
+ }
+ for(const dependent of [{attachTo:o.id},{sharedMount:{panelId:o.id}},{foldPartner:o.id}]){
+  assert.equal(api.studioDragPreview(o,[o,dependent],'libero',mesh),null);
+ }
+ assert.equal(api.studioDragPreview(o,[o],'doccia',mesh),null);
+ assert.equal(api.studioDragPreview(o,[o],'libero',null),null);
 });
