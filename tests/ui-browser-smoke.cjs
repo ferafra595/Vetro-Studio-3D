@@ -175,6 +175,15 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.locator('#vsAssemblyForm [name=y]').fill('700');
  await page.locator('#vsAssemblyForm [name=z]').fill('100');
  await page.locator('#vsAssemblyForm [name=ry]').fill('37.5');
+ await page.evaluate(()=>S.current.model.objects.push({id:'placement-wall',kind:'wall',name:'Parete controllo',x:650.125,y:700,z:100,w:80,h:1500,d:80,ry:0}));
+ await page.locator('#vsAssemblyCheck').click();
+ assert.match(await page.locator('#vsAssemblyCollision').innerText(),/Parete controllo/);
+ await page.getByRole('button',{name:'Sposta intero gruppo',exact:true}).click();
+ assert.match(await page.locator('#vsAssemblyError').innerText(),/Interferenza/);
+ assert.equal(await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='a').ry),0);
+ await page.evaluate(()=>{S.current.model.objects=S.current.model.objects.filter(o=>o.id!=='placement-wall')});
+ await page.locator('#vsAssemblyCheck').click();
+ assert.match(await page.locator('#vsAssemblyCollision').innerText(),/Nessuna interferenza rilevata/);
  await page.getByRole('button',{name:'Sposta intero gruppo',exact:true}).click();
  await page.waitForFunction(()=>S.current.model.objects.find(o=>o.id==='a').ry===37.5);
  const moved=await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='b'));

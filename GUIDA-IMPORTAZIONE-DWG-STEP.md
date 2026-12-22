@@ -92,3 +92,22 @@ i collegamenti corrotti o i datum non coerenti impediscono l'applicazione.
 La modifica non equivale a una verifica delle interferenze con l'ambiente
 né a una certificazione strutturale. I modelli guidati e le lastre curve
 o pieghevoli continuano a usare i propri strumenti di configurazione.
+
+### Controllo interferenze in posizionamento libero
+
+Aprire Assembla lastra o Sposta gruppo collegato; impostare le coordinate e
+premere **Verifica interferenze**. Il controllo è non distruttivo e viene
+ripetuto automaticamente prima di applicare la posizione. Confronta gli
+elementi in movimento con gli oggetti esterni al gruppo, senza considerare
+come errori i contatti interni di montaggio già esistenti. Usa ingombri
+orientati, separazione verticale e, dove disponibili e in posa chiusa, gli
+ingombri dei componenti 3D originali. Per ferramenta indicativa, lastre
+non rettangolari o oggetti inclinati usa involucri conservativi. Un semplice
+contatto (tolleranza numerica 0,01 mm) non è compenetrazione.
+Se la posizione è incompatibile, elenca gli elementi interessati e non
+salva alcuna modifica; se una geometria complessa non è verificabile,
+richiede di rendere disponibile il modello 3D. Non è un controllo del
+percorso fisico durante il montaggio: verifica la posizione finale chiusa.
+Le modifiche dirette delle proprietà della singola lastra e i modelli guidati
+mantengono il comportamento precedente. Non sostituisce il collaudo
+dimensionale reale né la verifica strutturale.
