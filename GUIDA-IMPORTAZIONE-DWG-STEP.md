@@ -134,3 +134,21 @@ non è supportato, suddividere in tappe o usare consapevolmente il controllo
 della sola posizione finale. Disattivare l'opzione non disattiva il
 controllo finale. Il percorso simulato non è una procedura automatica
 di montaggio reale: la verifica tecnica e strutturale resta necessaria.
+
+### Anteprima tridimensionale degli ingombri
+Dopo **Verifica interferenze**, la finestra mostra gli involucri usati dal
+controllo, non una seconda simulazione indipendente. Sono disponibili
+assonometria, pianta XZ e prospetto XY. Con la verifica del percorso attiva,
+il cursore 0–100% e i pulsanti Inizio, Limite rilevato e Destinazione
+permettono di esplorare il movimento rigido. Il rosso identifica gli
+ostacoli segnalati; l'arancio evidenzia gli elementi in movimento coinvolti
+dal limite prudenziale. Il limite viene arrotondato per difetto allo 0,1%.
+I fotogrammi oltre il limite sono solo illustrativi: non autorizzano
+il movimento. Se la posizione finale non è valida, la vista mostra solo
+gli ingombri finali, poiché il percorso non è stato verificato.
+Nelle scene dense la vista può ridurre gli ingombri esterni rappresentati,
+senza ridurre quelli sottoposti al controllo, e conserva gli ostacoli
+segnalati. L'anteprima non rappresenta fori/scassi o geometria GLB di
+dettaglio, non altera dati, apertura ante o cronologia, e viene rimossa
+quando cambiano i parametri. Per applicare la posizione il CAD ripete
+i controlli previsti.

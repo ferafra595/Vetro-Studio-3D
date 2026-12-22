@@ -10,7 +10,7 @@ function setup(modify=()=>{}){
  const ctx=vm.createContext({m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),renderMeshes:new Map(),renderProps:()=>{},refresh:()=>{},doorOpening:p=>p.openingType==='swing'?{}:null,deliveryRevision:()=> 'Bozza',deliveryFilename:()=> 'shared',download:(name,data)=>{downloaded={name,data}},toast:()=>{}});
  ctx.window=ctx;vm.runInContext(fs.readFileSync('public/geometry-core.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/vendor/polygon-clipping/polygon-clipping.umd.min.js','utf8'),ctx);vm.runInContext(fs.readFileSync('public/technical-glass-boolean.js','utf8'),ctx);
  const source=range('function historySnapshot()','function push(')+range('const cutCoordinate=','function technicalPlacement(')+range('function orientTechnicalItem(','function orientHardware(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function pricingModel()','function initProject()')+range('function panelDeliveryIssue(','let deliveryReview;')+range('function toggleSharedGroup(','function toggleDoor(')+'let exportDXF;'+range('exportDXF=function','let dwgExportPending');
- const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyLinearSweep,assemblyRotationSweep,undo,redo,exportDXF})',ctx);
+ const api=vm.runInContext(source+';({toggleSharedGroup,sharedGroupPlans,sharedGroupLimit,sharedGroupSweep,sharedMotionPair,setSharedSwing,sharedSwingConfig,sharedSwingPlan,sharedSwingLimit,sharedSweep,duplicateSharedAssembly,linkSharedFitting,unlinkSharedFitting,moveSharedFitting,technicalHoles,technicalGlassShape,panelDeliveryIssue,projectAssemblyIssue,pricingModel,cadManagePanel,assemblyTransform,assemblyGroupMembers,assemblyGroupTransform,assemblyPoseCollision,assemblyPathCollision,assemblyLinearSweep,assemblyRotationSweep,assemblyMotionPose,assemblyPreviewData,assemblyPreviewCorners,undo,redo,exportDXF})',ctx);
  return {m,U,api,meshes:ctx.renderMeshes,previews:ctx.doorPreviews,get downloaded(){return downloaded},get a(){return m.objects.find(p=>p.id==='a')},get b(){return m.objects.find(p=>p.id==='b')},get hinge(){return m.objects.find(p=>p.id==='hinge')}};
 }
 test('one shared hinge, mirrored holes and notches, independent local coordinates and one cost',()=>{
@@ -545,4 +545,30 @@ test('path check refuses non-rigid moves and unsupported axes; final-only placem
  assert.equal(api.assemblyPathCollision([{...a,rx:30},b],ids,'a',[a,b]).unverified,true);
  assert.equal(api.assemblyPathCollision([{...a,ry:720},b],ids,'a',[a,b]).unverified,true);
  assert.ok(api.assemblyPoseCollision([{...a,rx:30},b],ids,[a,b]).ok);
+});
+
+test('preview returns detached solver envelopes and identical rigid motion at intermediate poses',()=>{
+ const f=setup(),{api,m,U}=f;assert.ok(api.linkSharedFitting('hinge','b',4,true).ok);
+ m.objects.push({id:'preview-wall',kind:'wall',name:'Ostacolo',x:500,y:600,z:500,w:800,h:1500,d:1,ry:0});
+ const before=JSON.stringify(m),count=U.undo.length;
+ const target={x:f.a.x,y:f.a.y,z:1000,rx:0,ry:0,rz:0};
+ const hit=api.assemblyGroupTransform('a',target,{preview:true,checkPath:true});
+ assert.equal(hit.pathBlocked,true);const view=hit.placementPreview;
+ assert.ok(view);assert.ok(view.blockerIds.includes('preview-wall'));assert.equal(view.motion.fraction,hit.fraction);
+ assert.equal(view.moving.length,3);assert.equal(view.fixed[0].id,'preview-wall');
+ const box=view.moving.find(b=>b.id==='a'),mid=api.assemblyMotionPose(box,view.motion.pivot,view.motion.move,view.motion.angle,.5);
+ assert.equal(mid.z,500);box.x=999999;assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,count);
+ const end=api.assemblyGroupTransform('a',target,{preview:true});
+ assert.ok(end.ok);assert.equal(end.placementPreview.motion,null);assert.equal(end.placementPreview.moving.find(b=>b.id==='a').z,1000);
+ assert.equal(JSON.stringify(m),before);
+});
+test('preview rotation uses the same Y pivot and oriented corners; retains reported obstacles when scene is dense',()=>{
+ const {api}=setup(),a={id:'a',x:100,y:500,z:0,w:40,h:60,d:10,ry:0},pivot={x:0,y:500,z:0};
+ const b=api.assemblyMotionPose(a,pivot,[20,10,40],Math.PI/2,1);
+ assert.ok(Math.abs(b.x-20)<1e-8);assert.equal(b.y,510);assert.equal(b.z,-60);assert.equal(b.ry,90);
+ const corners=api.assemblyPreviewCorners(b);assert.equal(corners.length,8);assert.ok(Math.abs(Math.max(...corners.map(p=>p[0]))-25)<1e-8);
+ const fixed=Array.from({length:300},(_,i)=>({...a,id:'f'+i,x:1000+i*100}));
+ const v=api.assemblyPreviewData([a],fixed,[{movingId:'a',blockerId:'f299'}],{pivot,move:[0,0,0],angle:Math.PI/2,fraction:0});
+ assert.equal(v.fixed.length,239);assert.ok(v.fixed.some(b=>b.id==='f299'));assert.equal(v.omitted,61);
+ assert.equal(v.motion.fraction,0);
 });
