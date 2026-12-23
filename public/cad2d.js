@@ -464,7 +464,7 @@ function productionOverlay(outline){
  if(!report){if(summary){summary.textContent=error||'Controllo non disponibile';summary.classList.add('cad-danger')}return ''}
  if(summary){
   const issue=report.issues[0],parts=[];
-  parts.push(report.issueCount?report.issueCount+' anomalie · '+issue.where+' · '+(issue.conflict?'contatto/intersezione':issue.value.toFixed(3)+' mm, minimo '+issue.limit+' mm'):'Nessuna anomalia nei controlli eseguiti.');
+  parts.push(report.issueCount?report.issueCount+' anomalie · '+issue.where+' · '+(issue.conflict?'contatto/intersezione':issue.value.toFixed(3)+' mm, '+(issue.direction==='max'?'massimo':'minimo')+' '+issue.limit+' mm'):'Nessuna anomalia nei controlli eseguiti.');
   if(report.unconfigured.length)parts.push('Limiti mancanti: '+report.unconfigured.length+'.');
   if(report.approximate)parts.push('Archi non ricostruiti: verifica manuale.');
   summary.textContent=parts.join(' ');summary.classList.toggle('cad-danger',!!report.issueCount);

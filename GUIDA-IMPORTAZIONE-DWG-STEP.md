@@ -414,3 +414,26 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
 - Il collaudo automatico coinvolge anche gli effettivi gestori degli
   eventi pointerdown/move/up/cancel con camera e mesh simulate.
   Non è una misura FPS e non sostituisce le prove con GPU reale.
+
+### CAD 6.0 — Fase 1: limiti macchina configurabili
+- Il profilo produzione ammette quattro limiti massimi opzionali:
+  larghezza X e altezza Y del contorno finale esportato, diametro
+  foro/larghezza asola e lunghezza totale dell'asola. I precedenti
+  sei limiti minimi restano invariati. Non esistono soglie CNC
+  predefinite; impostare quelle concordate con l'officina.
+- Le dimensioni X/Y sono misurate nel sistema locale del singolo
+  elaborato, includendo gli estremi analitici degli archi nativi.
+  Non ruotano automaticamente la lastra e non rappresentano l'ingombro
+  dell'intero layout multi-lastra. I limiti dei fori e delle asole
+  comprendono anche le lavorazioni derivanti da ferramenta tecnica.
+- Superare un massimo blocca DXF, DWG e scheda di lavorazione
+  attraverso il controllo già condiviso. L'editor rimane utilizzabile:
+  il livello di controllo 2D evidenzia contorno e lavorazioni non
+  conformi. Rapporti e schede distinguono minimo e massimo.
+- Versione del profilo invariata: i campi aggiuntivi assenti valgono
+  null. Libreria, documento di commessa e backend applicano la stessa
+  validazione; i profili storici non sono riscritti.
+- Questo controllo non è un postprocessor e non certifica la
+  compatibilità CNC: utensili, fissaggio, corse effettive, tolleranze
+  e processo devono essere verificati dall'officina. Se gli archi
+  non sono ricostruibili, il report resta indicativo.

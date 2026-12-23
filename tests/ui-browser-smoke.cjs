@@ -65,7 +65,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  });
  await page.evaluate(()=>{S.current={id:null,title:'Accessory regression',client_id:'',status:'bozza',revision:0,model:{...newModel('libero'),objects:[{id:'p-test',kind:'glass',name:'Lastra test',w:1000,h:1200,d:10,x:0,y:600,z:0,rx:0,ry:0,rz:0,shape:[[0,0],[1000,0],[1000,1200],[0,1200]],holes:[]}],studio:{category:'libero',template:null,settings:{},initialized:true}}};navigate('cad');VS.openCad('p-test')});
  await page.locator('#cadRoot').waitFor();
- const productionTemplate={id:'profile-1',name:'Officina test',material:'clear',thickness:10,profile:{version:1,reference:'Scheda tecnica test',limits:{diameter:8,edge:16}}};
+ const productionTemplate={id:'profile-1',name:'Officina test',material:'clear',thickness:10,profile:{version:1,reference:'Scheda tecnica test',limits:{diameter:8,edge:16,maxWidth:950,maxHeight:1200}}};
  await page.route('**/api/production-profiles**',route=>route.fulfill({json:{items:[productionTemplate,{...productionTemplate,id:'incompatible',thickness:8}]}}));
  await page.evaluate(()=>{window.VSCAD2D.close();return VS.reviewDelivery('workshop','p-test')});
  await page.getByRole('button',{name:'Configura limiti',exact:true}).click();
@@ -74,9 +74,12 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.locator('#vsProductionLibrary').selectOption('profile-1');
  assert.equal(await page.locator('#vsProductionForm [name=reference]').inputValue(),'Scheda tecnica test');
  assert.equal(await page.locator('#vsProductionForm [name=edge]').inputValue(),'16');
+ assert.equal(await page.locator('#vsProductionForm [name=maxWidth]').inputValue(),'950');
  await page.getByRole('button',{name:'Salva limiti',exact:true}).click();
  const savedProduction=await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='p-test').productionProfile);
- assert.equal(savedProduction.library.id,'profile-1');assert.equal(savedProduction.scope.thickness,10);assert.equal(savedProduction.limits.edge,16);
+ assert.equal(savedProduction.library.id,'profile-1');assert.equal(savedProduction.scope.thickness,10);assert.equal(savedProduction.limits.edge,16);assert.equal(savedProduction.limits.maxWidth,950);
+ await page.getByText('Ingombro X del contorno · Larghezza massima lastra (X): 1000.000 mm, massimo 950 mm',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Scarica scheda',exact:true}).isEnabled(),false);
  await page.getByRole('button',{name:'Configura limiti',exact:true}).click();
  await page.locator('#vsProductionClear').click();
  assert.equal(await page.evaluate(()=>S.current.model.objects.find(o=>o.id==='p-test').productionProfile),undefined);

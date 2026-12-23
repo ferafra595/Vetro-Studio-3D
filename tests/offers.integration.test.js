@@ -301,10 +301,10 @@ test('production approval, quality control, delivery scheduling and closure rema
 
 test('production profiles: validated immutable scopes, tenant isolation and archival',async()=>{
  const {db,call}=await fixture();try{
-  const path='/api/production-profiles',data={name:'Officina A 10 mm',material:'clear',thickness:10,profile:{version:1,reference:'Test interno',limits:{diameter:8,edge:16}}};
-  for(const bad of [{...data,thickness:'10'},{...data,name:' '},{...data,material:'fake'},{...data,profile:{...data.profile,limits:{edge:-1}}},{...data,profile:{...data.profile,limits:{}}}])assert.equal((await call(path,'POST',bad)).status,400);
+  const path='/api/production-profiles',data={name:'Officina A 10 mm',material:'clear',thickness:10,profile:{version:1,reference:'Test interno',limits:{diameter:8,edge:16,maxWidth:2600,maxHeight:2200,maxDiameter:40,maxSlotLength:100}}};
+  for(const bad of [{...data,thickness:'10'},{...data,name:' '},{...data,material:'fake'},{...data,profile:{...data.profile,limits:{edge:-1}}},{...data,profile:{...data.profile,limits:{}}},{...data,profile:{...data.profile,limits:{maxWidth:0}}},{...data,profile:{...data.profile,limits:{maxHeight:30001}}},{...data,profile:{...data.profile,limits:{diameter:50,maxDiameter:40}}}])assert.equal((await call(path,'POST',bad)).status,400);
   const a=await call(path,'POST',data);assert.equal(a.status,200,JSON.stringify(a.data));const id=a.data.id;
-  const list=await call(path);assert.equal(list.status,200);assert.equal(list.data.items.length,1);assert.equal(list.data.items[0].profile.limits.edge,16);
+  const list=await call(path);assert.equal(list.status,200);assert.equal(list.data.items.length,1);assert.deepEqual(list.data.items[0].profile.limits,{diameter:8,edge:16,holes:null,void:null,cutEdge:null,cuts:null,maxWidth:2600,maxHeight:2200,maxDiameter:40,maxSlotLength:100});
   assert.deepEqual((await call(path,'GET',undefined,'session-b')).data.items,[]);
   assert.equal((await call(path+'/'+id,'DELETE',undefined,'session-b')).status,404);
   assert.equal((await call(path+'/'+id,'PATCH',data)).status,404);

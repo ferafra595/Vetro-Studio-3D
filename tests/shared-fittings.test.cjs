@@ -1007,3 +1007,17 @@ test('rigid independent panel drag updates only its existing mesh',()=>{
  assert.equal(api.studioDragPreview(o,[o],'doccia',mesh),null);
  assert.equal(api.studioDragPreview(o,[o],'libero',null),null);
 });
+
+test('machine envelope and machining maxima block DXF export without altering the project',()=>{
+ const f=setup(),b=f.b;
+ b.holes=[{x:250,y:200,r:10},{x:750,y:400,r:8,type:'slot',length:50,angle:25}];
+ b.productionProfile={version:1,reference:'Macchina sintetica',limits:{maxWidth:999,maxHeight:1000,maxDiameter:20,maxSlotLength:50},scope:{thickness:10,material:'clear'}};
+ const original=JSON.stringify(f.m);
+ assert.equal(f.api.panelDeliveryIssue(b),null);assert.match(f.api.panelDeliveryIssue(b,true),/massimo 999 mm/);
+ f.api.exportDXF('b');assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),original);
+ b.productionProfile.limits.maxWidth=1000;b.productionProfile.limits.maxSlotLength=49;
+ assert.match(f.api.panelDeliveryIssue(b,true),/massimo 49 mm/);
+ f.api.exportDXF('b');assert.equal(f.downloaded,null);
+ b.productionProfile.limits.maxSlotLength=50;assert.equal(f.api.panelDeliveryIssue(b,true),null);
+ f.api.exportDXF('b');assert.match(f.downloaded.data,/CIRCLE/);assert.match(f.downloaded.data,/LWPOLYLINE/);
+});

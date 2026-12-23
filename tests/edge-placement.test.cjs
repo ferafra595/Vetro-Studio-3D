@@ -216,3 +216,29 @@ test('CAD circular-chord resize does not accept a wrong target dimension',async(
  api.resize('x',300);assert.equal(history,0);assert.equal(JSON.stringify(s),saved);assert.match(status,/non è ottenibile/);
  s.bulges=[];api.resize('x',300);assert.equal(history,1);assert.equal(api.dimensions().w,300);
 });
+
+test('machine limits compare local exact envelope and largest drill/slot, including equality',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const shape={outline:[[0,0],[300,0],[300,200],[0,200]],voids:[]};
+ const holes=[{x:60,y:60,r:5},{x:120,y:60,r:10},{x:200,y:120,r:8,type:'slot',length:50,angle:37}];
+ const profile={version:1,reference:'Fixture macchina',limits:{maxWidth:299,maxHeight:200,maxDiameter:19,maxSlotLength:49}};
+ const before=JSON.stringify([shape,holes,profile]),r=G.productionCheck(shape,holes,[],profile);
+ assert.deepEqual(r.failedKeys,['maxWidth','maxDiameter','maxSlotLength']);
+ assert.deepEqual([r.maxima.maxWidth.value,r.maxima.maxHeight.value,r.maxima.maxDiameter.value,r.maxima.maxSlotLength.value],[300,200,20,50]);
+ assert.equal(r.minima.diameter.value,10);assert.ok(r.affected.contour);assert.deepEqual(r.affected.holes,[1,2]);assert.ok(r.issues.every(i=>i.direction==='max'));
+ assert.equal(JSON.stringify([shape,holes,profile]),before);
+ const equal={...profile,limits:{maxWidth:300,maxHeight:200,maxDiameter:20,maxSlotLength:50}};
+ assert.equal(G.productionCheck(shape,holes,[],equal).issueCount,0);
+ assert.equal(G.productionCheck(shape,[],[],equal).maxima.maxSlotLength,undefined);
+ assert.ok(G.productionCheck(shape,[],[],{...profile,limits:{maxHeight:199}}).issues.some(i=>i.key==='maxHeight'));
+});
+
+test('machine envelope uses analytic arc extrema and remains backward compatible with legacy profiles',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const exact={points:[[0,0],[100,0],[50,20]],bulges:[2,0,0]},shape={outline:G.tessellateProfile(exact.points,exact.bulges,.35),voids:[]};
+ const b=G.profileBounds(exact);assert.ok(b.width>100);
+ const report=G.productionCheck(shape,[],[],{version:1,reference:'Macchina X',limits:{maxWidth:100}},false,{outline:exact});
+ assert.equal(report.maxima.maxWidth.value,b.width);assert.equal(report.issues[0].key,'maxWidth');assert.equal(report.issues[0].direction,'max');
+ const old=G.productionProfile({version:1,reference:'Legacy',limits:{edge:20}});assert.equal(old.limits.maxWidth,null);assert.equal(old.limits.edge,20);assert.equal(G.productionCheck(shape,[],[],old,false,{outline:exact}).issueCount,0);
+ for(const limits of [{maxHeight:0},{maxWidth:30001},{maxSlotLength:-1},{maxDiameter:'12'},{diameter:20,maxDiameter:19}])assert.throws(()=>G.productionProfile({version:1,reference:'Test',limits}),/Limite|Diametro/);
+});

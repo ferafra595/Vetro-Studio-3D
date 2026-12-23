@@ -6,7 +6,8 @@ export const productionProfileSchema=`CREATE TABLE IF NOT EXISTS vs_production_p
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, archived_at TEXT
 )`;
 const materials=new Set(['clear','extra','frosted','smoked','bronze','mirror']);
-const keys=['diameter','edge','holes','void','cutEdge','cuts'];
+const keys=['diameter','edge','holes','void','cutEdge','cuts','maxWidth','maxHeight','maxDiameter','maxSlotLength'];
+const upper=new Set(['maxWidth','maxHeight','maxDiameter','maxSlotLength']);
 export function validateProductionTemplate(raw){
  const text=(v,max,label)=>{if(typeof v!=='string'||!v.trim()||v.trim().length>max)throw Error(label);return v.trim()};
  const name=text(raw?.name,120,'Indica un nome valido per il profilo');
@@ -16,8 +17,9 @@ export function validateProductionTemplate(raw){
  if(p?.version!==1||!p.limits||typeof p.limits!=='object'||Array.isArray(p.limits))throw Error('Profilo produzione non valido');
  const reference=text(p.reference,240,'Indica il riferimento tecnico');
  const limits={};
- for(const k of keys){const v=p.limits[k];if(v==null){limits[k]=null;continue}if(!Number.isFinite(v)||v<0||v>10000)throw Error('Limite non valido: '+k);limits[k]=v}
+ for(const k of keys){const v=p.limits[k];if(v==null){limits[k]=null;continue}if(!Number.isFinite(v)||v<0||upper.has(k)&&v===0||v>(['maxWidth','maxHeight'].includes(k)?30000:10000))throw Error('Limite non valido: '+k);limits[k]=v}
  if(Object.values(limits).every(v=>v===null))throw Error('Imposta almeno un limite di produzione');
+ if(limits.diameter!=null&&limits.maxDiameter!=null&&limits.diameter>limits.maxDiameter)throw Error('Diametro minimo superiore al massimo');
  return {name,material,thickness,profile:{version:1,reference,limits}};
 }
 export async function productionProfilesAPI(req,env,u,{json,fail,uid,audit,parse}){

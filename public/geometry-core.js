@@ -243,7 +243,9 @@ function duplicateHoles(points,bulges,source,config){
 // Minimum distances between actual cutting envelopes. Circles and slots are
 // capsules (axis segment + radius), not sampled outlines. Polygonal cuts use
 // their boundary segments. The limits are workshop inputs, never standards.
-const productionFields=Object.freeze({diameter:'Diametro foro / larghezza asola',edge:'Foro/asola – contorno (anche scassi aperti)',holes:'Tra fori/asole',void:'Foro/asola – scasso interno',cutEdge:'Scasso interno – contorno',cuts:'Tra scassi distinti'});
+const productionFields=Object.freeze({diameter:'Diametro foro / larghezza asola',edge:'Foro/asola – contorno (anche scassi aperti)',holes:'Tra fori/asole',void:'Foro/asola – scasso interno',cutEdge:'Scasso interno – contorno',cuts:'Tra scassi distinti',maxWidth:'Larghezza massima lastra (X)',maxHeight:'Altezza massima lastra (Y)',maxDiameter:'Diametro foro / larghezza asola massimi',maxSlotLength:'Lunghezza massima asola'});
+const productionUpperLimit=k=>['maxWidth','maxHeight','maxDiameter','maxSlotLength'].includes(k);
+const productionLimitMax=k=>['maxWidth','maxHeight'].includes(k)?30000:10000;
 function productionProfile(raw){
  if(raw==null)return null;
  if(raw.version!==1||typeof raw.reference!=='string'||!raw.reference.trim()||raw.reference.length>240)throw Error('Profilo produzione: indica il riferimento della vetreria');
@@ -251,9 +253,10 @@ function productionProfile(raw){
  for(const k of Object.keys(productionFields)){
   const v=raw.limits?.[k];
   if(v===null||v===undefined){limits[k]=null;continue}
-  if(!finite(v)||v<0||v>10000)throw Error('Limite non valido: '+productionFields[k]);limits[k]=v;
+  if(!finite(v)||v<0||productionUpperLimit(k)&&v===0||v>productionLimitMax(k))throw Error('Limite non valido: '+productionFields[k]);limits[k]=v;
  }
  if(Object.values(limits).every(v=>v===null))throw Error('Imposta almeno un limite di produzione');
+ if(limits.diameter!=null&&limits.maxDiameter!=null&&limits.diameter>limits.maxDiameter)throw Error('Diametro minimo superiore al massimo');
  return {version:1,reference:raw.reference.trim(),limits};
 }
 function segmentDistance(a,b,c,d){
@@ -356,7 +359,7 @@ function insideExact(p,edges){
  return inside;
 }
 function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profiles={}){
- const profile=productionProfile(raw),minima={},issues=[],failedKeys=new Set(),entries=Object.keys(productionFields);
+ const profile=productionProfile(raw),minima={},maxima={},issues=[],failedKeys=new Set(),entries=Object.keys(productionFields);
  let work=0,issueCount=0;
  const affected={holes:new Set(),voids:new Set(),cuts:new Set(),contour:false};
  const budget=()=>{if(++work>2500000)throw Error('Controllo distanze: geometria troppo complessa per una verifica completa')};
@@ -365,9 +368,11 @@ function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profi
  const boundary=(poly,exact)=>{polygon(poly);return exact?pathEdges(polygon(exact.points),exact.bulges):pathEdges(poly)};
  const outline=boundary(shape.outline,profiles.outline),voids=shape.voids.map((p,i)=>boundary(p,profiles.voids?.[i])),cutPolys=cuts.map((p,i)=>boundary(p,profiles.cuts?.[i]));
  const record=(key,value,where,conflict=false,targets={})=>{
-  if(!minima[key]||value<minima[key].value)minima[key]={value,where,targets};
+  const upper=productionUpperLimit(key),stats=upper?maxima:minima;
+  if(!finite(value))throw Error('Misura di produzione non valida: '+productionFields[key]);
+  if(!stats[key]||(upper?value>stats[key].value:value<stats[key].value))stats[key]={value,where,targets};
   const limit=profile?.limits[key];
-  if(conflict||limit!=null&&value<limit-1e-7){issueCount++;failedKeys.add(key);for(const type of ['holes','voids','cuts'])for(const i of targets[type]||[])affected[type].add(i);affected.contour||=!!targets.contour;if(issues.length<100)issues.push({key,value,limit:conflict?null:limit,where,conflict,targets})}
+  if(conflict||limit!=null&&(upper?value>limit+1e-7:value<limit-1e-7)){issueCount++;failedKeys.add(key);for(const type of ['holes','voids','cuts'])for(const i of targets[type]||[])affected[type].add(i);affected.contour||=!!targets.contour;if(issues.length<100)issues.push({key,value,limit:conflict?null:limit,where,conflict,targets,direction:upper?'max':'min'})}
  };
  const axisDistance=(h,poly)=>{
   let min=Infinity;
@@ -380,10 +385,15 @@ function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profi
   for(let i=0;i<a.length;i++)for(let j=0;j<b.length;j++){budget();min=Math.min(min,edgeDistanceExact(a[i],b[j]));if(min===0)return 0}
   return min;
  };
+ const bounds=profileBounds(profiles.outline||{points:shape.outline});
+ record('maxWidth',bounds.width,'Ingombro X del contorno',false,{contour:true});
+ record('maxHeight',bounds.height,'Ingombro Y del contorno',false,{contour:true});
  const hs=holes.map(capsule);
  for(let i=0;i<hs.length;i++){
   const h=hs[i],name='Foro/asola '+(i+1),edge=axisDistance(h,outline),inside=insideExact(h.a,outline)&&insideExact(h.b,outline);
   record('diameter',2*h.r,name,false,{holes:[i]});
+  record('maxDiameter',2*h.r,name,false,{holes:[i]});
+  if(holes[i].type==='slot')record('maxSlotLength',holes[i].length,name,false,{holes:[i]});
   record('edge',edge,name,!inside||edge<=1e-7,{holes:[i],contour:true});
   for(let j=0;j<voids.length;j++){
    const p=voids[j],d=axisDistance(h,p);
@@ -404,7 +414,7 @@ function productionCheck(shape,holes=[],cuts=[],raw=null,approximate=false,profi
  }
  // Distinct original cut polygons: conservative if they extend outside glass.
  for(let i=0;i<cutPolys.length;i++)for(let j=0;j<i;j++)record('cuts',polyDistance(cutPolys[i],cutPolys[j]),'Scasso '+(j+1)+' / '+(i+1),false,{cuts:[j,i]});
- return {profile,approximate:!!approximate,minima,issues,issueCount,affected:{holes:[...affected.holes],voids:[...affected.voids],cuts:[...affected.cuts],contour:affected.contour},failedKeys:[...failedKeys],checked:entries.filter(k=>profile?.limits[k]!=null&&minima[k]),unconfigured:entries.filter(k=>minima[k]&&profile?.limits[k]==null)};
+ return {profile,approximate:!!approximate,minima,maxima,issues,issueCount,affected:{holes:[...affected.holes],voids:[...affected.voids],cuts:[...affected.cuts],contour:affected.contour},failedKeys:[...failedKeys],checked:entries.filter(k=>profile?.limits[k]!=null&&(minima[k]||maxima[k])),unconfigured:entries.filter(k=>(minima[k]||maxima[k])&&profile?.limits[k]==null)};
 }
-return Object.freeze({productionFields,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,profileConsistency,profileBounds,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,slotProfile,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
+return Object.freeze({productionFields,productionUpperLimit,productionLimitMax,productionProfile,productionCheck,duplicateHoles,edgeFrame,edgeDistance,edgeDimension,locateFromEdges,restoreContourArcs,arcGeometry,sampleArc,tessellateProfile,profileConsistency,profileBounds,bulgeFromRadius,signedArea,segmentsIntersect,pointInside,distanceToSegment,validate,normalize,snapPoint,slotOutline,slotProfile,projection,snapCandidates,segmentIntersectionPoint,alignEdge,chamfer});
 });
