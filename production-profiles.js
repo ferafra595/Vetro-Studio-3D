@@ -18,9 +18,17 @@ export function validateProductionTemplate(raw){
  const reference=text(p.reference,240,'Indica il riferimento tecnico');
  const limits={};
  for(const k of keys){const v=p.limits[k];if(v==null){limits[k]=null;continue}if(!Number.isFinite(v)||v<0||upper.has(k)&&v===0||v>(['maxWidth','maxHeight'].includes(k)?30000:10000))throw Error('Limite non valido: '+k);limits[k]=v}
- if(Object.values(limits).every(v=>v===null))throw Error('Imposta almeno un limite di produzione');
+ const tolerances={};
+ const rawTol=p.tolerances;
+ if(rawTol!=null&&(typeof rawTol!=='object'||Array.isArray(rawTol)))throw Error('Tolleranze produzione non valide');
+ for(const k of ['contour','position','diameter','slotLength']){
+  const v=rawTol?.[k];if(v==null){tolerances[k]=null;continue}
+  if(!Number.isFinite(v)||v<0||v>100)throw Error('Tolleranza non valida: '+k);tolerances[k]=v;
+ }
+ const hasTolerance=Object.values(tolerances).some(v=>v!==null);
+ if(Object.values(limits).every(v=>v===null)&&!hasTolerance)throw Error('Imposta almeno un limite o una tolleranza di produzione');
  if(limits.diameter!=null&&limits.maxDiameter!=null&&limits.diameter>limits.maxDiameter)throw Error('Diametro minimo superiore al massimo');
- return {name,material,thickness,profile:{version:1,reference,limits}};
+ return {name,material,thickness,profile:{version:1,reference,limits,...(hasTolerance?{tolerances}:{})}};
 }
 export async function productionProfilesAPI(req,env,u,{json,fail,uid,audit,parse}){
  if(u.role!=='tenant'||!u.tenant_id)return fail(403,'Accesso riservato alla vetreria');

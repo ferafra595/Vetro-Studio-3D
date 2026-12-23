@@ -1021,3 +1021,15 @@ test('machine envelope and machining maxima block DXF export without altering th
  b.productionProfile.limits.maxSlotLength=50;assert.equal(f.api.panelDeliveryIssue(b,true),null);
  f.api.exportDXF('b');assert.match(f.downloaded.data,/CIRCLE/);assert.match(f.downloaded.data,/LWPOLYLINE/);
 });
+
+test('tolerances block a nominally valid DXF but preserve original machining when reduced',()=>{
+ const f=setup(),b=f.b;
+ b.holes=[{x:21,y:500,r:5}];
+ b.productionProfile={version:1,reference:'Tolleranza prova',limits:{edge:16},tolerances:{contour:.2,position:.3,diameter:.2},scope:{thickness:10,material:'clear'}};
+ const original=JSON.stringify(f.m);
+ assert.equal(f.api.panelDeliveryIssue(b),null);
+ assert.match(f.api.panelDeliveryIssue(b,true),/15.400 mm, minimo 16 mm \(nominale 16.000 mm\)/);
+ f.api.exportDXF('b');assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),original);
+ b.productionProfile.limits.edge=15.4;assert.equal(f.api.panelDeliveryIssue(b,true),null);
+ f.api.exportDXF('b');assert.match(f.downloaded.data,/\n10\n21\n20\n500\n30\n0\n40\n5/);
+});

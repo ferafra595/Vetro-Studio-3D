@@ -437,3 +437,30 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
   compatibilità CNC: utensili, fissaggio, corse effettive, tolleranze
   e processo devono essere verificati dall'officina. Se gli archi
   non sono ricostruibili, il report resta indicativo.
+
+### CAD 6.0 — Fase 2: tolleranze dichiarate dall'officina
+- Il profilo può contenere quattro scostamenti bilaterali facoltativi
+  (in mm): contorno/scassi, posizione radiale del centro foro/asola,
+  diametro/larghezza e lunghezza totale dell'asola. Non ci sono
+  valori predefiniti. I campi vuoti non partecipano al calcolo;
+  non implicano una tolleranza fisicamente nulla. Un profilo può
+  contenere soltanto tolleranze.
+- Il controllo aggiunge o sottrae margini nella direzione
+  sfavorevole: ingombri X/Y + 2 volte lo scostamento del contorno;
+  diametri ± scostamento dichiarato; distanze ridotte delle
+  incertezze delle due lavorazioni interessate. Per il foro
+  circolare l'ingombro cresce di posizione + metà scostamento del
+  diametro; per l'asola il controllo conservativo usa posizione +
+  scostamento della larghezza + metà scostamento della lunghezza.
+  Variazioni angolari, deformazioni, spessore, attrezzaggio e
+  processo di lavorazione non sono simulati.
+- Un possibile contatto tra lavorazioni o con il contorno, anche
+  quando non esiste un limite minimo, blocca l'esportazione tecnica;
+  il layer produzione 2D mostra le anomalie. Le schede e il
+  controllo riportano quote nominali e misure critiche nel caso
+  sfavorevole. Il DXF/DWG contiene sempre la geometria nominale:
+  non viene compensato per l'utensile.
+- Profili storici privi di tolleranze mantengono lo stesso
+  comportamento. Il salvataggio in libreria conserva i valori
+  dichiarati e la commessa ne usa una copia. Non si tratta di una
+  verifica metrologica o di una certificazione di macchina.

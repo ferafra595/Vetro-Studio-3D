@@ -242,3 +242,46 @@ test('machine envelope uses analytic arc extrema and remains backward compatible
  const old=G.productionProfile({version:1,reference:'Legacy',limits:{edge:20}});assert.equal(old.limits.maxWidth,null);assert.equal(old.limits.edge,20);assert.equal(G.productionCheck(shape,[],[],old,false,{outline:exact}).issueCount,0);
  for(const limits of [{maxHeight:0},{maxWidth:30001},{maxSlotLength:-1},{maxDiameter:'12'},{diameter:20,maxDiameter:19}])assert.throws(()=>G.productionProfile({version:1,reference:'Test',limits}),/Limite|Diametro/);
 });
+
+test('bilateral workshop tolerances apply worst-case envelopes without changing nominal geometry',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const shape={outline:[[0,0],[300,0],[300,200],[0,200]],voids:[]};
+ const holes=[{x:30,y:50,r:5},{x:70,y:50,r:5,type:'slot',length:30,angle:0}];
+ const profile={version:1,reference:'Fixture tolleranze',limits:{edge:24,holes:19,maxWidth:300,maxHeight:201,diameter:9,maxDiameter:10,maxSlotLength:30},tolerances:{contour:.5,position:.5,diameter:1,slotLength:2}};
+ const before=JSON.stringify([shape,holes,profile]),r=G.productionCheck(shape,holes,[],profile);
+ assert.equal(r.maxima.maxWidth.value,301);assert.equal(r.maxima.maxWidth.nominal,300);
+ assert.equal(r.maxima.maxHeight.value,201);assert.equal(r.minima.diameter.value,9);assert.equal(r.maxima.maxDiameter.value,11);
+ assert.equal(r.maxima.maxSlotLength.value,32);
+ assert.equal(r.minima.edge.nominal,25);assert.equal(r.minima.edge.value,23.5);
+ assert.equal(r.minima.holes.nominal,20);assert.equal(r.minima.holes.value,16.5);
+ assert.deepEqual(new Set(r.failedKeys),new Set(['maxWidth','maxDiameter','maxSlotLength','edge','holes']));
+ assert.ok(r.affected.contour);assert.deepEqual(r.affected.holes,[0,1]);assert.equal(JSON.stringify([shape,holes,profile]),before);
+ const zero={...profile,tolerances:{contour:0,position:0,diameter:0,slotLength:0}};
+ const flat=G.productionCheck(shape,holes,[],zero);assert.equal(flat.issueCount,0);assert.equal(flat.minima.edge.value,25);
+ const legacy=G.productionCheck(shape,holes,[],{...profile,tolerances:undefined});
+ assert.deepEqual(legacy.minima,flat.minima);assert.deepEqual(legacy.maxima,flat.maxima);
+});
+
+test('tolerance-only profiles detect possible contacts and internal cut proximity without configured distances',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const outer=[[0,0],[100,0],[100,100],[0,100]];
+ const box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+ const raw={version:1,reference:'Scostamento bordo',limits:{},tolerances:{contour:1,position:.5,diameter:1,slotLength:0}};
+ const hole={x:7,y:40,r:5};
+ const r=G.productionCheck({outline:outer,voids:[]},[hole],[],raw);
+ assert.equal(r.minima.edge.nominal,2);assert.equal(r.minima.edge.value,0);assert.ok(r.issues.some(i=>i.key==='edge'&&i.toleranceConflict));
+ const voidA=box(30,30,10,10),voidB=box(41,30,10,10);
+ const cuts=G.productionCheck({outline:outer,voids:[voidA,voidB]},[],[],raw);
+ assert.ok(cuts.issues.some(i=>i.key==='cuts'&&i.toleranceConflict));assert.deepEqual(cuts.affected.voids,[0,1]);
+ assert.equal(G.productionCheck({outline:outer,voids:[]},[hole]).issueCount,0);
+ for(const tolerances of [{contour:-1},{diameter:101},{position:'1'},[],true])assert.throws(()=>G.productionProfile({...raw,tolerances}),/Tolleranz/);
+ assert.equal(G.productionProfile({...raw,tolerances:{contour:0}}).tolerances.position,null);
+});
+
+test('arc envelope includes contour uncertainty at analytic extrema',async()=>{
+ await import('../public/geometry-core.js');const G=globalThis.VSGeometry;
+ const exact={points:[[0,0],[100,0],[50,20]],bulges:[2,0,0]},shape={outline:G.tessellateProfile(exact.points,exact.bulges,.35),voids:[]};
+ const width=G.profileBounds(exact).width;
+ const r=G.productionCheck(shape,[],[],{version:1,reference:'Arco',limits:{maxWidth:width+.4},tolerances:{contour:.25}},false,{outline:exact});
+ assert.equal(r.maxima.maxWidth.nominal,width);assert.equal(r.maxima.maxWidth.value,width+.5);assert.equal(r.issues[0].key,'maxWidth');
+});
