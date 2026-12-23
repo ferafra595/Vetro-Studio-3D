@@ -112,3 +112,25 @@ test('production counters and cards refresh together after approval and operatio
  assert.match(nodes.bp_results.innerHTML,/100%/);
  assert.equal(runInContext('BP.items.length',ctx),1);
 });
+
+test('XML UI blocks incomplete fiscal data before irreversible archive confirmation and rechecks on submit',async()=>{
+ const doc={item:{snapshot:'{}',gross_cents:10980,net_cents:9000,vat_cents:1980}};
+ const check={ready:false,error:'Partita IVA emittente non valida',number:'1/2026',progressive:'QA001',client_id:'qa',archived:null};
+ let html='',confirmations=0,posts=0,downloads=0,notices=[];
+ const ctx=createContext({F:{returnTo:null},fRun:fn=>fn(),bApi:async(path,method)=>{
+  if(path.endsWith('/fiscal-check'))return check;
+  if(path.endsWith('/xml')&&method==='POST'){posts++;return {filename:'qa.xml',xml:'<xml/>'}}
+  return doc;
+ },esc:String,fNumber:()=> 'QA',bMoney:String,parsed:JSON.parse,bButton:(label,action)=>'<button onclick="'+action+'">'+label+'</button>',bField:()=>'',bLabel:()=>'',fAction:(fn,key)=>fn+"('"+key+"')",openModal:x=>{html=x},toast:x=>notices.push(x),confirm:()=>{confirmations++;return true},download:()=>{downloads++},fOpen:async()=>{},formVal:id=>({fe_number:'1/2026',fe_progressive:'QA001',fe_rate:'22'})[id]});
+ runInContext(readFileSync(new URL('../public/fatturapa.js',import.meta.url),'utf8'),ctx);
+ await runInContext("feOpen('qa')",ctx);
+ assert.match(html,/<button class="btn" disabled>Genera e scarica XML<\/button>/);
+ assert.match(html,/Ripeti controlli/);
+ assert.doesNotMatch(html,/Scarica XML già archiviato/);
+ await runInContext("feDownload('qa')",ctx);
+ assert.equal(confirmations,0);assert.equal(posts,0);assert.equal(notices.at(-1),check.error);
+ check.ready=true;check.error=null;
+ await runInContext("feOpen('qa')",ctx);assert.doesNotMatch(html,/disabled>Genera e scarica XML/);
+ await runInContext("feDownload('qa')",ctx);
+ assert.equal(confirmations,1);assert.equal(posts,1);assert.equal(downloads,1);
+});
