@@ -28,10 +28,20 @@ function productionPanels(model){
  const objects=Array.isArray(model?.objects)?model.objects:[],ids=new Set();
  return objects.filter(o=>['glass','mirror'].includes(o.kind)).map(o=>{
  const key=String(o.id||''),w=Number(o.w),h=Number(o.h),d=Number(o.d);if(!key||ids.has(key)||![w,h,d].every(n=>Number.isFinite(n)&&n>0))throw Error('Lastra con identificativo o dimensioni non validi');ids.add(key);
- const attached=objects.filter(a=>a.kind==='accessory'&&a.attachTo===o.id),holes=(o.quoteHoles||0)+(Array.isArray(o.holes)?o.holes.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a.technicalSpec?.holes)?a.technicalSpec.holes.length:0),0),cutouts=(o.quoteCuts||0)+(Array.isArray(o.cutouts)?o.cutouts.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a.technicalSpec?.cutouts)?a.technicalSpec.cutouts.length:0),0);
+ const attached=objects.filter(a=>a.kind==='accessory'&&(a.attachTo===o.id||a.sharedMount?.panelId===o.id)).map(a=>a.attachTo===o.id?a.technicalSpec:('technicalSpec' in a.sharedMount?a.sharedMount.technicalSpec:a.technicalSpec)),holes=(o.quoteHoles||0)+(Array.isArray(o.holes)?o.holes.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a?.holes)?a.holes.length:0),0),cutouts=(o.quoteCuts||0)+(Array.isArray(o.cutouts)?o.cutouts.length:0)+attached.reduce((n,a)=>n+(Array.isArray(a?.cutouts)?a.cutouts.length:0),0);
  const ops=['taglio','molatura',...(holes?['foratura']:[]),...(cutouts?['scassi']:[]),'controllo','imballaggio'];
  return {id:key,label:txt(o.name)||'Lastra',kind:o.kind,w,h,d,holes,cutouts,quote_only:!!o.quoteOnly,technical_pending:!!o.quoteOnly&&!!(holes||cutouts),shaped:!!o.curve||Array.isArray(o.shape)&&o.shape.length>=3,operations:ops};
  });
+}
+// A previously approved plan is immutable; require a new revision if machining changed.
+function productionPlanIssue(model,stored){
+ const warning='Piano tecnico non allineato: salva una nuova revisione e riapprova le lavorazioni';
+ try{
+  const expected=productionPanels(model);
+  if(!Array.isArray(stored)||!expected.length||stored.length!==expected.length||new Set(stored.map(p=>p?.id)).size!==expected.length)return warning;
+  for(const p of expected){const old=stored.find(v=>v?.id===p.id);if(!old||old.holes!==p.holes||old.cutouts!==p.cutouts||!Array.isArray(old.operations)||!old.operations.includes('controllo')||p.holes&&!old.operations.includes('foratura')||p.cutouts&&!old.operations.includes('scassi'))return warning+' · '+p.label;}
+  return null;
+ }catch{return warning}
 }
 schema.push("CREATE TABLE IF NOT EXISTS vs_production_assignments(tenant_id TEXT NOT NULL,operation_id TEXT NOT NULL,assignee_id TEXT NOT NULL,assignee_name TEXT NOT NULL,assigned_by TEXT NOT NULL,assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,operation_id))");
 let initialized=new WeakMap();
@@ -70,8 +80,8 @@ export async function business(req,env,u){
  const delivery=await rows("SELECT id,job_id,kind,starts_at,ends_at,status,notes FROM vs_agenda WHERE tenant_id=? AND kind IN ('consegna','montaggio') AND status!='annullato' ORDER BY starts_at",t);
  return response({operators,items:jobs.map(({model,quote_snapshot,...j})=>{let panels=[],issue='';const source=decode(quote_snapshot)?.model,materialOnly=source?.type==='glass_quote'&&Array.isArray(source.quoteData?.items)&&source.quoteData.items.length>0&&source.quoteData.items.every(o=>o.system==='materiale');try{panels=productionPanels(decode(model));if(!panels.length)issue=materialOnly?'Solo materiali: nessuna lavorazione del vetro':j.project_id?'Nessuna lastra tecnica disponibile':'Progetto tecnico non collegato'}catch(e){issue=e.message}
  const history=plans.filter(p=>p.job_id===j.id),plan=history.find(p=>p.revision===j.revision&&p.project_id===j.project_id),current=ops.filter(o=>o.job_id===j.id&&o.revision===j.revision);
- if(plan)panels=decode(plan.panels)||[];const done=current.filter(o=>o.status==='completata').length,total=current.length,blocked=current.filter(o=>o.status==='bloccata').length;
- return {...j,material_only:materialOnly,quote_source:decode(model)?.type==='glass_quote',delivery:delivery.filter(a=>a.job_id===j.id),panels,issue,approved:!!plan,approved_at:plan?.approved_at||null,obsolete:!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&total?Math.round(done/total*100):0};
+ const planIssue=plan?productionPlanIssue(decode(model),decode(plan.panels)):null;if(planIssue)issue=planIssue;else if(plan)panels=decode(plan.panels)||[];const done=current.filter(o=>o.status==='completata').length,total=current.length,blocked=current.filter(o=>o.status==='bloccata').length;
+ return {...j,material_only:materialOnly,quote_source:decode(model)?.type==='glass_quote',delivery:delivery.filter(a=>a.job_id===j.id),panels,issue,approved:!!plan&&!planIssue,approved_at:plan?.approved_at||null,obsolete:!!planIssue||!plan&&history.length>0,operations:current,old_operations:ops.filter(o=>o.job_id===j.id&&o.revision!==j.revision).length,done,total,blocked,progress:plan&&!planIssue&&total?Math.round(done/total*100):0};
  })});
  }
  const dispatch=path.match(/^production\/([\w-]+)\/dispatch$/);
@@ -85,6 +95,7 @@ export async function business(req,env,u){
  const plan=await query('SELECT panels FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=?',t,j.id,p.id,p.revision).first();
  if(!plan)return error('Approva prima la revisione tecnica',409);
  const panels=decode(plan.panels);if(!Array.isArray(panels)||!panels.length)return error('Scheda tecnica non valida',409);
+ const planIssue=productionPlanIssue(decode(p.model),panels);if(planIssue)return error(planIssue,409);
  // The guard is evaluated in the write itself; all planned operations and each quality check must exist and be complete.
  const guard="EXISTS(SELECT 1 FROM projects p JOIN vs_production_plans a ON a.tenant_id=p.tenant_id AND a.project_id=p.id AND a.revision=p.revision WHERE p.tenant_id=vs_jobs.tenant_id AND p.id=vs_jobs.project_id AND p.revision=? AND a.job_id=vs_jobs.id AND json_array_length(a.panels)>0 AND NOT EXISTS(SELECT 1 FROM json_each(a.panels) v JOIN json_each(json_extract(v.value,'$.operations')) k WHERE NOT EXISTS(SELECT 1 FROM vs_job_operations o WHERE o.tenant_id=a.tenant_id AND o.job_id=a.job_id AND o.revision=a.revision AND o.panel_id=json_extract(v.value,'$.id') AND o.operation=k.value AND o.status='completata')) AND NOT EXISTS(SELECT 1 FROM vs_job_operations o WHERE o.tenant_id=a.tenant_id AND o.job_id=a.job_id AND o.revision=a.revision AND o.status!='completata'))";
  if(action==='ready'){
@@ -142,17 +153,19 @@ export async function business(req,env,u){
  if(!plan)return error('Revisione tecnica non approvata',409);
  const rawModel=decode(p.model);let model;try{model=technicalQuoteModel(rawModel)}catch(e){return error(e.message,409)}if(!Array.isArray(model?.objects))return error('Modello tecnico non valido',409);
  const panels=decode(plan.panels);if(!Array.isArray(panels)||!panels.length)return error('Scheda tecnica non valida',409);
+ const planIssue=productionPlanIssue(decode(p.model),panels);if(planIssue)return error(planIssue,409);
  if(rawModel?.type==='glass_quote'&&panels.some(o=>o.technical_pending))return error('Fori o scassi senza coordinate: collega un progetto esecutivo prima di esportare CAD',409);
  const allowed=new Set(panels.map(o=>o.id));
- // Return only approved technical objects; never expose commercial pricing or project notes.
- const objects=model.objects.filter(o=>allowed.has(o.id)||o.kind==='accessory'&&allowed.has(o.attachTo));
+ // Include accessories linked to either approved side and indirect accessory descendants.
+ let added=true;while(added){added=false;for(const o of model.objects){if(o.kind==='accessory'&&!allowed.has(o.id)&&(allowed.has(o.attachTo)||allowed.has(o.sharedMount?.panelId))){allowed.add(o.id);added=true}}}
+ const objects=model.objects.filter(o=>allowed.has(o.id));
  return response({project:{id:p.id,title:p.title,revision,model:{objects}},job:{id:j.id,title:j.title,due_date:j.due_date},panels,approved_at:plan.approved_at});
  }
  const pm=path.match(/^production\/([\w-]+)\/approve$/);
  if(pm&&method==='POST'){
  const j=await job(pm[1]),p=j?.project_id&&await project(j.project_id);if(!j)return error('Commessa non trovata',404);if(!p)return error('Collega un progetto tecnico',409);
  if(!['confermata','progettazione','produzione'].includes(j.status)||x.revision!==p.revision||x.project_id!==p.id)return error('Commessa o revisione cambiata: aggiorna la scheda',409);
- const existing=await query('SELECT revision FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND revision=? AND project_id=?',t,j.id,p.revision,p.id).first();if(existing)return response({ok:true,already:true});
+ const existing=await query('SELECT revision,panels FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND revision=? AND project_id=?',t,j.id,p.revision,p.id).first();if(existing){const issue=productionPlanIssue(decode(p.model),decode(existing.panels));return issue?error(issue,409):response({ok:true,already:true})}
  let panels;try{panels=productionPanels(decode(p.model))}catch(e){return error(e.message)}if(!panels.length)return error('Nessuna lastra disponibile');
  // Proposed operations require explicit technical review; optional tempering is never inferred.
  if(!Array.isArray(x.panels)||x.panels.length!==panels.length||new Set(x.panels.map(v=>v?.id)).size!==panels.length)return error('Verifica tutte le lastre');

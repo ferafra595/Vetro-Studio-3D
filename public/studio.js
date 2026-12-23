@@ -5320,6 +5320,24 @@ function deliveryRevision(){
 function deliveryFilename(){
  return safeFile(S.current.title)+(deliveryRevision()==='Bozza'?'-bozza':'-r'+S.current.revision);
 }
+function productionTrace(approved=null){
+ const project=S.current||{},revisionLabel=approved?'Revisione approvata '+approved.revision:deliveryRevision();
+ return {projectId:approved?.projectId??project.id??null,jobId:approved?.jobId??null,approvedAt:approved?.approvedAt??null,revisionLabel,revision:approved?.revision??(revisionLabel==='Bozza'?null:project.revision??null)};
+}
+function productionTraceText(trace,panel=null){
+ return [trace.revisionLabel,trace.projectId&&'Progetto ID: '+trace.projectId,trace.jobId&&'Commessa ID: '+trace.jobId,trace.approvedAt&&'Approvato il: '+trace.approvedAt,panel&&'Lastra ID: '+panel.id].filter(Boolean).join(' · ');
+}
+function productionTraceFilename(approved=null,index=null){
+ const trace=productionTrace(approved),safe=v=>String(v).replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,48);
+ const base=approved?safeFile(approved.title).slice(0,50)+'-r'+approved.revision:deliveryFilename();
+ return base+(trace.projectId?'-p'+safe(trace.projectId):'')+(trace.jobId?'-j'+safe(trace.jobId):'')+(index===null?'':'-lastra-'+(index+1));
+}
+function productionTraceDxf(trace){
+ return Object.entries(trace).filter(([k,v])=>v!==null&&v!==undefined).flatMap(([k,v])=>['999','VetroStudio '+k+'='+JSON.stringify(v)]);
+}
+function productionFittingTrace(part){
+ return [part.technicalCode||part.name,'ID '+part.id,part.sharedMount?'lato '+(part.secondary?'B':'A'):null,part.technicalUpdatedAt?'scheda '+part.technicalUpdatedAt:null].filter(Boolean).join(' · ');
+}
 function panelDeliveryIssue(panel,production=false){
  if(panel.curve)return 'Lastra curva: mancano gli elaborati piani';
  try{
@@ -5460,9 +5478,9 @@ function editProductionProfile(index){
 }
 function downloadProductionReport(){
  const review=deliveryReview;if(!review||review.signature!==projectSignature())return toast('Riapri il controllo della commessa');
- const sections=review.panels.map(({panel,metric,issue,index})=>`<section><h2>Lastra ${index+1} · ${esc(panel.name)}</h2><p>Dimensioni nominali: ${N(panel.w)} × ${N(panel.h)} × ${N(panel.d)} mm</p>${issue?'<p class="danger">'+esc(issue)+'</p>':''}${productionMarkup(metric)}</section>`).join('');
- const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(deliveryRevision())} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi conservati nel profilo sono controllati analiticamente; quelli non ricostruibili sono approssimati. Gli scassi sporgenti sono controllati conservativamente.</p>${review.assemblyIssue?'<p class="danger">Assemblaggio: '+esc(review.assemblyIssue)+'</p>':''}${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
- download('controllo-lavorazioni-'+deliveryFilename()+'.html',html,'text/html;charset=utf-8');
+ const sections=review.panels.map(({panel,metric,issue,index})=>`<section><h2>Lastra ${index+1} · ${esc(panel.name)}</h2><p>${esc(productionTraceText(productionTrace(),panel))}</p><p>Dimensioni nominali: ${N(panel.w)} × ${N(panel.h)} × ${N(panel.d)} mm</p>${issue?'<p class="danger">'+esc(issue)+'</p>':''}${productionMarkup(metric)}</section>`).join('');
+ const html=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Rapporto controllo lavorazioni</title><style>body{font:14px system-ui;max-width:900px;margin:24px auto;padding:16px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:8px;text-align:left}.danger{color:#a32222}section{margin:24px 0;break-inside:avoid}@media print{button{display:none}}</style><h1>Controllo lavorazioni · ${esc(S.current.title)}</h1><p>${esc(productionTraceText(productionTrace()))} · Quote in mm. Limiti dichiarati dalla vetreria, non certificazione. Gli archi conservati nel profilo sono controllati analiticamente; quelli non ricostruibili sono approssimati. Gli scassi sporgenti sono controllati conservativamente.</p>${review.assemblyIssue?'<p class="danger">Assemblaggio: '+esc(review.assemblyIssue)+'</p>':''}${sections}<button onclick="window.print()">Stampa / salva PDF</button></html>`;
+ download('controllo-lavorazioni-'+productionTraceFilename()+'.html',html,'text/html;charset=utf-8');
 }
 function reviewMarkup(review){
  const {panels,format,panelId,library,error}=review;
@@ -5840,12 +5858,13 @@ exportDXF=function(panelId,format='dxf',approved=null){
   if(!window.VSGeometry.validate(pts,technicalHoles(o),derived.voids).ok){toast('Esportazione DXF bloccata: geometria non valida '+o.name);return}
   // Keep single-panel local coordinates; space a full drawing by actual arc extrema.
   if(panelId===undefined&&nextX!==null)offsetX=nextX-Math.min(0,report.bounds.minX);
+  rows.push('999','VetroStudio layer='+layer+' panel_id='+JSON.stringify(o.id));
   contour(report.profiles.outline,layer);
   for(const h of holes){if(h.type==='slot'&&h.length>2*h.r){contour(window.VSGeometry.slotProfile(h),layer+'_ASOLE')}else rows.push('0','CIRCLE','8',layer+'_FORI','10',String(h.x+offsetX),'20',String(h.y),'30','0','40',String(h.r))}for(const profile of report.profiles.voids)contour(profile,layer+'_TAGLI');
   if(panelId===undefined)nextX=offsetX+Math.max(o.w,report.bounds.maxX)+100;
  }
- rows.splice(rows.indexOf('ENTITIES')+1,0,'999','VetroStudio · '+(approved?'Revisione approvata '+approved.revision:deliveryRevision()));
- rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+(approved?safeFile(approved.title)+'-r'+approved.revision:deliveryFilename())+(panelId===undefined?'':'-lastra-'+(panels.findIndex(o=>o.id===panelId)+1));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
+ rows.splice(rows.indexOf('ENTITIES')+1,0,...productionTraceDxf(productionTrace(approved)));
+ rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+productionTraceFilename(approved,panelId===undefined?null:panels.findIndex(o=>o.id===panelId));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
 let dwgExportPending=false;
 async function convertWorkshopDwg(filename,data){if(S.me?.capabilities?.enterprise===false)return toast('DWG riservato al piano Enterprise');if(dwgExportPending)return toast('Conversione DWG già in corso');dwgExportPending=true;toast('Conversione DWG locale in corso…');try{const {exportDwg}=await import('/dwg-export.js');const blob=await exportDwg(data);const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download=filename+'.dwg';document.body.append(link);link.click();link.remove()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}toast('DWG generato: verifica nel CAD prima della lavorazione')}catch(e){toast(e.message)}finally{dwgExportPending=false}}
 // The printable sheet uses the same exact exported profiles as the distance check.
@@ -5891,6 +5910,7 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
  const assemblyIssue=projectAssemblyIssue();if(assemblyIssue)return toast('Scheda bloccata · '+assemblyIssue);
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind));
  if(!panels.length)return toast('Nessuna lastra da esportare');
+ if(panelId!==undefined&&!panels.some(o=>o.id===panelId))return toast('Seleziona una lastra da esportare');
  const sections=[];
  for(const [i,panel] of panels.entries()){
   if(panelId!==undefined&&panel.id!==panelId)continue;
@@ -5903,14 +5923,15 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
   const round=n=>Number(n.toFixed(3)),report=productionReport(panel,shape,holes);
   const holeRows=holes.map((h,n)=>{
    const part=accessories.find(a=>a.id===h.technicalInstanceId);
-   return `<tr><td>F${n+1}</td><td>${round(h.x)}</td><td>${round(h.y)}</td><td>${round(h.r*2)}</td><td>${h.type==='slot'?'Asola · '+round(h.length)+' mm · '+round(h.angle||0)+'°':'Foro'}</td><td>${part?esc(part.technicalCode||part.name):'Manuale / modello'}</td></tr>`;
+   return `<tr><td>F${n+1}</td><td>${round(h.x)}</td><td>${round(h.y)}</td><td>${round(h.r*2)}</td><td>${h.type==='slot'?'Asola · '+round(h.length)+' mm · '+round(h.angle||0)+'°':'Foro'}</td><td>${part?esc(productionFittingTrace(part)):'Manuale / modello'}</td></tr>`;
   }).join('');
-  const fittings=accessories.map(a=>`<li>${esc(a.technicalCode||'')} · ${esc(a.name)}${a.sharedMount?' · condivisa '+N(a.sharedMount.config?.angle)+'° · lato '+(a.secondary?'B':'A'):''} · X ${N(a.localX)}, Y ${N(a.localY)} mm · ${a.technicalSpec.cutouts?.length||0} scassi</li>`).join('');
+  const fittings=accessories.map(a=>`<li>${esc(productionFittingTrace(a))} · ${esc(a.name)}${a.sharedMount?' · condivisa '+N(a.sharedMount.config?.angle)+'° · lato '+(a.secondary?'B':'A'):''} · X ${N(a.localX)}, Y ${N(a.localY)} mm · ${a.technicalSpec.cutouts?.length||0} scassi</li>`).join('');
   const cutRows=report.cutPolys.map((poly,j)=>{
    const b=window.VSGeometry.profileBounds(report.profiles.cuts[j]);
    return `<tr><td>C${j+1}</td><td>${round(b.minX)}</td><td>${round(b.minY)}</td><td>${round(b.width)} × ${round(b.height)}</td></tr>`;
   }).join('');
   sections.push(`<section class="workshop-panel"><h2>Lastra ${i+1} · ${esc(panel.name)}</h2>
+   <p class="note">${esc(productionTraceText(productionTrace(approved),panel))}</p>
    <div class="workshop-metrics"><span><small>Ingombro contorno esportato</small><strong>${round(report.bounds.width)} × ${round(report.bounds.height)} mm</strong></span><span><small>Spessore / materiale</small><strong>${N(panel.d)} mm · ${esc(cadGlassMaterials[cadMaterial(panel)].label)}</strong></span><span><small>Lavorazioni</small><strong>${holes.length} fori/asole · ${report.cutPolys.length} scassi</strong></span></div>
    ${workshopDrawing(panel,shape,holes,report)}
    <p class="note">Vista frontale, origine CAD indicata da 0,0; le quote seguono gli estremi del contorno finale. F = foro/asola, S = scasso interno, P = vertice del contorno. In disegni densi fare riferimento alle tabelle numeriche.</p>
@@ -5923,9 +5944,9 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
  const title=esc(approved?.title||S.current.title);
  const page=`<!doctype html><html lang="it"><meta charset="utf-8"><title>Scheda lavorazioni · ${title}</title>
  <style>body{font:13px system-ui;color:#132835;max-width:900px;margin:25px auto;padding:0 16px}section{border-top:2px solid #176c73;margin-top:22px}h2{font-size:20px}h3{font-size:14px;margin-top:20px;break-after:avoid}table{border-collapse:collapse;width:100%;font-size:11px}thead{display:table-header-group}td,th{border:1px solid #ccd4d8;padding:6px;text-align:left}th{background:#edf5f6}svg{display:block}tr,svg,.workshop-metrics{break-inside:avoid}.workshop-metrics{display:flex;flex-wrap:wrap;gap:12px;padding:12px;background:#edf5f6}.workshop-metrics span{flex:1;min-width:120px}.workshop-metrics small,.workshop-metrics strong{display:block}.note{font-size:11px;color:#526b76}.print-action{padding:10px 15px;margin:10px 0}@media print{@page{size:A4;margin:12mm}body{margin:0;padding:0;max-width:none}.workshop-panel+.workshop-panel{break-before:page}.print-action{display:none}}</style>
- <h1>Scheda lavorazioni · ${title}</h1><p>${esc(approved?'Revisione approvata '+approved.revision:deliveryRevision())}</p>${approved?'<p>Commessa: '+esc(approved.jobTitle)+'</p>':''}<p>Quote in millimetri. Il disegno è indicativo, non in scala di stampa; verifica i file DWG/DXF e le istruzioni della vetreria prima di lavorare. Gli archi non ricostruibili sono segnalati nel controllo.</p>
+ <h1>Scheda lavorazioni · ${title}</h1><p>${esc(productionTraceText(productionTrace(approved)))}</p>${approved?'<p>Commessa: '+esc(approved.jobTitle)+'</p>':''}<p>Quote in millimetri. Il disegno è indicativo, non in scala di stampa; verifica i file DWG/DXF e le istruzioni della vetreria prima di lavorare. Gli archi non ricostruibili sono segnalati nel controllo.</p>
  ${sections.join('')}</html>`;
- if(printWindow){printWindow.document.open();printWindow.document.write(page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>'));printWindow.document.close();return true}download('scheda-lavorazioni-'+deliveryFilename()+(panelId===undefined?'':'-lastra-'+(panels.findIndex(p=>p.id===panelId)+1))+'.html',page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>'),'text/html;charset=utf-8');
+ if(printWindow){printWindow.document.open();printWindow.document.write(page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>'));printWindow.document.close();return true}download('scheda-lavorazioni-'+productionTraceFilename(approved,panelId===undefined?null:panels.findIndex(p=>p.id===panelId))+'.html',page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>'),'text/html;charset=utf-8');
 }
 exportCSV=function(){const p=pricingModel(),rows=[['Voce','Valore'],['Superficie vetro m²',p.area.toFixed(2)],['Materiali €',p.material.toFixed(2)],['Accessori €',p.accessories.toFixed(2)],['Imponibile €',p.net.toFixed(2)],['IVA €',p.tax.toFixed(2)],['Totale €',p.total.toFixed(2)]];download('distinta-'+safeFile(S.current.title)+'.csv','\uFEFF'+rows.map(r=>r.map(v=>String(v)).join(';')).join('\r\n'),'text/csv')};
 const style=document.createElement('style');style.textContent=`
@@ -5946,7 +5967,7 @@ window.VS.productionExport=function(payload,panelId,format,printWindow=null){
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind)&&(panelId===undefined||o.id===panelId));
  if(!panels.length)throw Error('Lastra non disponibile');
  for(const panel of panels){const issue=panelDeliveryIssue(panel,true);if(issue)throw Error(panel.name+': '+issue)}
- const approved={revision:p.revision,title:p.title,jobTitle:payload.job.title};
+ const approved={revision:p.revision,title:p.title,jobTitle:payload.job.title,projectId:p.id,jobId:payload.job.id,approvedAt:payload.approved_at};
  if(format==='pdf')return exportWorkshopSheet(panelId,approved,printWindow);
  return exportDXF(panelId,format,approved);
  }finally{S.current=previous}

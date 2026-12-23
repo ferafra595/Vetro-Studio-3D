@@ -464,3 +464,10 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
   comportamento. Il salvataggio in libreria conserva i valori
   dichiarati e la commessa ne usa una copia. Non si tratta di una
   verifica metrologica o di una certificazione di macchina.
+
+### CAD 6 – Tracciabilità della produzione
+
+- DXF e scheda lavorazioni riportano identificativi di progetto, revisione, commessa approvata e lastra. I file scaricati condividono il riferimento nel nome; la scheda stampabile lo ripete per ciascuna lastra. Il DXF associa l'ID stabile della lastra al layer LASTRA_n tramite commenti 999. La conservazione dei commenti in DWG dipende dal convertitore: verificare il riferimento nel nome file.
+- Per la ferramenta condivisa la produzione considera le lavorazioni specifiche di ciascun lato; la scheda identifica la ferramenta e la revisione della scheda tecnica quando disponibile.
+- I piani approvati in precedenza con forature/scassi mancanti non vengono modificati automaticamente: salvare una nuova revisione e approvarne le lavorazioni. I piani incoerenti non consentono export tecnico o avanzamento tramite il flusso di consegna.
+- La tracciabilità non costituisce archivio immutabile dei file consegnati, firma digitale o certificazione per macchine CNC.

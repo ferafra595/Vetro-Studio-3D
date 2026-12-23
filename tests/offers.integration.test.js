@@ -314,3 +314,27 @@ test('production profiles: validated immutable scopes, tenant isolation and arch
   assert.equal(JSON.parse((await db.prepare('SELECT profile FROM vs_production_profiles WHERE id=?').bind(id).first()).profile).limits.edge,16);
  }finally{db.sqlite.close()}
 });
+
+test('shared fittings require both sides in production and invalidate incomplete legacy plans',async()=>{
+ const {db,call,publish,pub}=await fixture();try{
+  const objects=['a','b'].map(id=>({id,kind:'glass',name:id,w:1000,h:1200,d:10}));
+  objects.push({id:'hinge',kind:'accessory',attachTo:'a',technicalSpec:{holes:[{}],cutouts:[]},sharedMount:{panelId:'b',technicalSpec:{holes:[{},{}],cutouts:[[]]}}},{id:'child',kind:'accessory',attachTo:'hinge'});
+  await db.prepare("UPDATE projects SET model=?,quote=? WHERE id='qa'").bind(JSON.stringify({type:'doccia',objects}),JSON.stringify({net:500,tax:110,total:610})).run();
+  const offer=await publish();assert.equal(offer.status,200,JSON.stringify(offer.data));assert.equal((await pub(offer.data.token,'accept',{name:'Cliente A',confirm:true})).status,200);
+  const production=()=>call('/api/business/production');
+  const row=(await production()).data.items.find(j=>j.project_id==='qa');assert.ok(row);
+  const a=row.panels.find(p=>p.id==='a'),b=row.panels.find(p=>p.id==='b');
+  assert.equal(a.holes,1);assert.equal(a.cutouts,0);assert.equal(b.holes,2);assert.equal(b.cutouts,1);assert.ok(b.operations.includes('foratura'));assert.ok(b.operations.includes('scassi'));
+  const path='/api/business/production/'+row.id,approve=panels=>call(path+'/approve','POST',{revision:row.revision,project_id:row.project_id,panels});
+  assert.equal((await approve(row.panels.map(p=>({...p,operations:p.operations.filter(o=>o!=='scassi')})))).status,400);
+  assert.equal((await approve(row.panels)).status,200);
+  const technical=path+'/technical?revision='+row.revision;
+  const payload=await call(technical);assert.equal(payload.status,200,JSON.stringify(payload.data));assert.equal(payload.data.project.id,'qa');assert.equal(payload.data.job.id,row.id);assert.ok(payload.data.approved_at);assert.ok(payload.data.project.model.objects.some(o=>o.id==='child'));
+  assert.equal((await call(technical,'GET',undefined,'session-b')).status,404);
+  const legacy=row.panels.map(p=>p.id==='b'?{...p,holes:0,cutouts:0,operations:p.operations.filter(o=>!['foratura','scassi'].includes(o))}:p);
+  await db.prepare('UPDATE vs_production_plans SET panels=? WHERE job_id=?').bind(JSON.stringify(legacy),row.id).run();
+  const invalid=(await production()).data.items.find(j=>j.id===row.id);assert.equal(invalid.approved,false);assert.equal(invalid.obsolete,true);assert.match(invalid.issue,/nuova revisione/);
+  assert.equal((await call(technical)).status,409);assert.equal((await approve(row.panels)).status,409);
+  assert.equal((await call(path+'/dispatch','POST',{action:'ready',revision:row.revision})).status,409);
+ }finally{db.sqlite.close()}
+});
