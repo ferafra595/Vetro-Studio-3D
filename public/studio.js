@@ -5864,7 +5864,7 @@ exportDXF=function(panelId,format='dxf',approved=null){
   if(panelId===undefined)nextX=offsetX+Math.max(o.w,report.bounds.maxX)+100;
  }
  rows.splice(rows.indexOf('ENTITIES')+1,0,...productionTraceDxf(productionTrace(approved)));
- rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+productionTraceFilename(approved,panelId===undefined?null:panels.findIndex(o=>o.id===panelId));const data=rows.join('\n');if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
+ rows.push('0','ENDSEC','0','EOF');const filename='vetri-'+productionTraceFilename(approved,panelId===undefined?null:panels.findIndex(o=>o.id===panelId));const data=rows.join('\n');if(approved?.capture)return {filename:filename+'.dxf',data,type:'application/dxf'};if(format==='dwg')return convertWorkshopDwg(filename,data);download(filename+'.dxf',data,'application/dxf')};
 let dwgExportPending=false;
 async function convertWorkshopDwg(filename,data){if(S.me?.capabilities?.enterprise===false)return toast('DWG riservato al piano Enterprise');if(dwgExportPending)return toast('Conversione DWG già in corso');dwgExportPending=true;toast('Conversione DWG locale in corso…');try{const {exportDwg}=await import('/dwg-export.js');const blob=await exportDwg(data);const url=URL.createObjectURL(blob);try{const link=document.createElement('a');link.href=url;link.download=filename+'.dwg';document.body.append(link);link.click();link.remove()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}toast('DWG generato: verifica nel CAD prima della lavorazione')}catch(e){toast(e.message)}finally{dwgExportPending=false}}
 // The printable sheet uses the same exact exported profiles as the distance check.
@@ -5946,7 +5946,9 @@ function exportWorkshopSheet(panelId,approved=null,printWindow=null){
  <style>body{font:13px system-ui;color:#132835;max-width:900px;margin:25px auto;padding:0 16px}section{border-top:2px solid #176c73;margin-top:22px}h2{font-size:20px}h3{font-size:14px;margin-top:20px;break-after:avoid}table{border-collapse:collapse;width:100%;font-size:11px}thead{display:table-header-group}td,th{border:1px solid #ccd4d8;padding:6px;text-align:left}th{background:#edf5f6}svg{display:block}tr,svg,.workshop-metrics{break-inside:avoid}.workshop-metrics{display:flex;flex-wrap:wrap;gap:12px;padding:12px;background:#edf5f6}.workshop-metrics span{flex:1;min-width:120px}.workshop-metrics small,.workshop-metrics strong{display:block}.note{font-size:11px;color:#526b76}.print-action{padding:10px 15px;margin:10px 0}@media print{@page{size:A4;margin:12mm}body{margin:0;padding:0;max-width:none}.workshop-panel+.workshop-panel{break-before:page}.print-action{display:none}}</style>
  <h1>Scheda lavorazioni · ${title}</h1><p>${esc(productionTraceText(productionTrace(approved)))}</p>${approved?'<p>Commessa: '+esc(approved.jobTitle)+'</p>':''}<p>Quote in millimetri. Il disegno è indicativo, non in scala di stampa; verifica i file DWG/DXF e le istruzioni della vetreria prima di lavorare. Gli archi non ricostruibili sono segnalati nel controllo.</p>
  ${sections.join('')}</html>`;
- if(printWindow){printWindow.document.open();printWindow.document.write(page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>'));printWindow.document.close();return true}download('scheda-lavorazioni-'+productionTraceFilename(approved,panelId===undefined?null:panels.findIndex(p=>p.id===panelId))+'.html',page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>'),'text/html;charset=utf-8');
+ const printable=page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>');
+ if(approved?.capture)return {filename:'scheda-lavorazioni-'+productionTraceFilename(approved,panelId===undefined?null:panels.findIndex(p=>p.id===panelId))+'.html',data:printable,type:'text/html;charset=utf-8'};
+ if(printWindow){printWindow.document.open();printWindow.document.write(printable);printWindow.document.close();return true}download('scheda-lavorazioni-'+productionTraceFilename(approved,panelId===undefined?null:panels.findIndex(p=>p.id===panelId))+'.html',page.replace('</html>','<button onclick="window.print()" class="print-action">Stampa / salva PDF</button></html>'),'text/html;charset=utf-8');
 }
 exportCSV=function(){const p=pricingModel(),rows=[['Voce','Valore'],['Superficie vetro m²',p.area.toFixed(2)],['Materiali €',p.material.toFixed(2)],['Accessori €',p.accessories.toFixed(2)],['Imponibile €',p.net.toFixed(2)],['IVA €',p.tax.toFixed(2)],['Totale €',p.total.toFixed(2)]];download('distinta-'+safeFile(S.current.title)+'.csv','\uFEFF'+rows.map(r=>r.map(v=>String(v)).join(';')).join('\r\n'),'text/csv')};
 const style=document.createElement('style');style.textContent=`
@@ -5959,7 +5961,7 @@ document.head.append(style);
 document.addEventListener('keydown',e=>{if($id('cadRoot')||(!document.body.classList.contains('vsActive')&&S.view!=='cad'))return;if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}else if(e.key==='Delete'&&U.selected&&document.body.classList.contains('vsActive')){e.preventDefault();remove()}});const oldNavigate=navigate;navigate=function(v){if(v!=='designer'){document.body.classList.remove('vsActive');disposeStudio();}else document.body.classList.add('vsActive');return oldNavigate(v)};
 
 // Read-only export context: reuse the existing geometry engine synchronously, then restore editor state.
-window.VS.productionExport=function(payload,panelId,format,printWindow=null){
+window.VS.productionExport=function(payload,panelId,format,printWindow=null,capture=false){
  const p=payload?.project;if(!p||!Number.isInteger(p.revision)||!Array.isArray(p.model?.objects)||!['pdf','dxf','dwg'].includes(format))throw Error('Revisione tecnica non valida');
  const previous=S.current;
  try{
@@ -5967,9 +5969,11 @@ window.VS.productionExport=function(payload,panelId,format,printWindow=null){
  const panels=model().objects.filter(o=>['glass','mirror'].includes(o.kind)&&(panelId===undefined||o.id===panelId));
  if(!panels.length)throw Error('Lastra non disponibile');
  for(const panel of panels){const issue=panelDeliveryIssue(panel,true);if(issue)throw Error(panel.name+': '+issue)}
- const approved={revision:p.revision,title:p.title,jobTitle:payload.job.title,projectId:p.id,jobId:payload.job.id,approvedAt:payload.approved_at};
+ const approved={revision:p.revision,title:p.title,jobTitle:payload.job.title,projectId:p.id,jobId:payload.job.id,approvedAt:payload.approved_at,capture};
  if(format==='pdf')return exportWorkshopSheet(panelId,approved,printWindow);
- return exportDXF(panelId,format,approved);
+ const result=exportDXF(panelId,format,approved);
+ if(capture&&format==='dwg'&&result)return import('/dwg-export.js').then(async ({exportDwg})=>({filename:result.filename.replace(/\.dxf$/,'.dwg'),data:await exportDwg(result.data),type:'application/acad'}));
+ return result;
  }finally{S.current=previous}
 };
 

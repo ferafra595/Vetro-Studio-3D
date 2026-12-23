@@ -36,7 +36,7 @@ async function fixture(){
  const call=async(path,method='GET',body,token='session-a')=>{const headers={'content-type':'application/json'};if(token)headers.cookie='vs_session='+token;const res=await worker.fetch(new Request('https://vetrostudio.test'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),env);return {status:res.status,data:await res.json()}};
  const publish=(extras={},token='session-a')=>call('/api/business/offers','POST',{quote_id:'qa',expires_on:today(30),deposit:300,terms:'Acconto prima della produzione; saldo alla consegna.',...extras},token);
  const pub=(token,action,extra={})=>call('/api/public/offer','POST',{token,action,...extra},null);
- return {db,call,publish,pub};
+ return {db,call,publish,pub,env};
 }
 test('offer lifecycle: hashed link, sanitized snapshot, tenant isolation, acceptance creates one job and wins CRM deal',async()=>{
  const {db,call,publish,pub}=await fixture();
@@ -336,5 +336,51 @@ test('shared fittings require both sides in production and invalidate incomplete
   const invalid=(await production()).data.items.find(j=>j.id===row.id);assert.equal(invalid.approved,false);assert.equal(invalid.obsolete,true);assert.match(invalid.issue,/nuova revisione/);
   assert.equal((await call(technical)).status,409);assert.equal((await approve(row.panels)).status,409);
   assert.equal((await call(path+'/dispatch','POST',{action:'ready',revision:row.revision})).status,409);
+ }finally{db.sqlite.close()}
+});
+
+test('production archive stores exact immutable files, isolates tenants and labels obsolete revisions',async()=>{
+ const {db,call,env}=await fixture(),stored=new Map();
+ const raw=(path,method='GET',body,token='session-a')=>worker.fetch(new Request('https://vetrostudio.test'+path,{method,headers:{cookie:'vs_session='+token,'content-type':'application/octet-stream'},body}),env);
+ try{
+  const result=await call('/api/business/jobs','POST',{quote_id:'qa'});assert.equal(result.status,200);
+  const job=result.data.id,path='/api/business/production/'+job,archive=path+'/archive';
+  const row=(await call('/api/business/production')).data.items.find(j=>j.id===job);
+  const url=archive+'?revision='+row.revision+'&project=qa&format=dxf&panel='+row.panels[0].id;
+  const bytes='0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF';
+  assert.equal((await raw(url,'POST',bytes)).status,503);
+  env.TECH_FILES={put:async(k,v)=>stored.set(k,Uint8Array.from(v)),delete:async k=>stored.delete(k),get:async k=>stored.has(k)?{arrayBuffer:async()=>stored.get(k).buffer}:null};
+  assert.equal((await raw(url,'POST',bytes)).status,409);
+  assert.equal((await call(path+'/approve','POST',{revision:row.revision,project_id:'qa',panels:row.panels})).status,200);
+  assert.equal((await raw(url,'POST','not a DXF')).status,400);
+  assert.equal((await raw(url.replace('panel='+row.panels[0].id,'panel=missing'),'POST',bytes)).status,409);
+  assert.equal((await raw(url,'POST',bytes,'session-b')).status,404);
+  const first=await raw(url,'POST',bytes);assert.equal(first.status,201,await first.clone().text());const f=await first.json();
+  assert.match(f.sha256,/^[a-f0-9]{64}$/);assert.equal(f.sha256,await hash(bytes));assert.equal(f.size_bytes,bytes.length);
+  const second=await raw(url,'POST',bytes+'\n');assert.equal(second.status,201);const s=await second.json();assert.notEqual(s.id,f.id);assert.equal(stored.size,2);
+  const html=url.replace('format=dxf','format=html');const printable='<!doctype html><html><h1>Scheda</h1></html>';const h=await raw(html,'POST',printable);assert.equal(h.status,201);const hf=await h.json();assert.match(hf.filename,/\.html$/);
+  const dwg=url.replace('format=dxf','format=dwg');assert.equal((await raw(dwg,'POST','not DWG')).status,400);const w=await raw(dwg,'POST',new Uint8Array([65,67,49,48,50,55,0,255]));assert.equal(w.status,201);
+  const list=await call(archive);assert.equal(list.data.items.length,4);assert.ok(list.data.items.every(r=>!r.obsolete));assert.equal(list.data.items.find(r=>r.id===f.id).panel_id,row.panels[0].id);
+  assert.equal((await call(archive,'GET',undefined,'session-b')).status,404);assert.equal((await raw(archive+'/'+f.id,'GET',undefined,'session-b')).status,404);
+  const download=await raw(archive+'/'+f.id);assert.equal(download.status,200);assert.equal(await download.text(),bytes);assert.match(download.headers.get('content-disposition'),/^attachment;/);assert.equal(download.headers.get('x-content-type-options'),'nosniff');
+  const htmlDownload=await raw(archive+'/'+hf.id);assert.equal(htmlDownload.headers.get('content-type'),'application/octet-stream');assert.equal(await htmlDownload.text(),printable);
+  await db.prepare("UPDATE projects SET revision=revision+1 WHERE id='qa'").run();
+  assert.equal((await raw(url,'POST',bytes)).status,409);
+  assert.ok((await call(archive)).data.items.every(r=>r.obsolete));
+  const historical=await raw(archive+'/'+f.id);assert.match(historical.headers.get('content-disposition'),/SUPERATA-/);assert.equal(await historical.text(),bytes);
+  stored.set('production-exports/ta/'+f.id,new Uint8Array([1,2,3]));assert.equal((await raw(archive+'/'+f.id)).status,409);
+  assert.equal((await raw(archive+'/'+f.id,'DELETE')).status,405);
+  const backup=await call('/api/export');assert.equal(backup.data.data.vs_production_exports.length,4);
+ }finally{db.sqlite.close()}
+});
+test('archive upload cleans up storage if revision changes during write',async()=>{
+ const {db,call,env}=await fixture();const stored=new Map();
+ try{
+  const j=(await call('/api/business/jobs','POST',{quote_id:'qa'})).data.id,path='/api/business/production/'+j;
+  const row=(await call('/api/business/production')).data.items.find(r=>r.id===j);
+  assert.equal((await call(path+'/approve','POST',{revision:row.revision,project_id:'qa',panels:row.panels})).status,200);
+  env.TECH_FILES={put:async(k,v)=>{stored.set(k,v);await db.prepare("UPDATE projects SET revision=revision+1 WHERE id='qa'").run()},delete:async k=>stored.delete(k)};
+  const r=await worker.fetch(new Request('https://vetrostudio.test'+path+'/archive?format=html&project=qa&revision='+row.revision,{method:'POST',headers:{cookie:'vs_session=session-a'},body:'<!doctype html><html></html>'}),env);
+  assert.equal(r.status,409);assert.equal(stored.size,0);assert.equal((await call(path+'/archive')).data.items.length,0);
  }finally{db.sqlite.close()}
 });

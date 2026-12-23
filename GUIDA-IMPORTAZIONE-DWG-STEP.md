@@ -471,3 +471,13 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
 - Per la ferramenta condivisa la produzione considera le lavorazioni specifiche di ciascun lato; la scheda identifica la ferramenta e la revisione della scheda tecnica quando disponibile.
 - I piani approvati in precedenza con forature/scassi mancanti non vengono modificati automaticamente: salvare una nuova revisione e approvarne le lavorazioni. I piani incoerenti non consentono export tecnico o avanzamento tramite il flusso di consegna.
 - La tracciabilità non costituisce archivio immutabile dei file consegnati, firma digitale o certificazione per macchine CNC.
+
+### CAD 6 – Archivio tecnico per commessa
+
+Da Produzione → Scheda produzione → Archivio tecnico si possono recuperare i documenti generati dopo l'introduzione dell'archivio, inclusi quelli di revisioni precedenti.
+
+- Le esportazioni dalla produzione salvano il DXF, il DWG convertito oppure la scheda HTML stampabile prima di consegnare il file. Il PDF ottenuto tramite la stampa del browser non viene archiviato come binario PDF; resta recuperabile l'HTML originale.
+- Ogni generazione crea una nuova voce: ID progetto, commessa, revisione, eventuale lastra, formato, nome, dimensione in byte, SHA-256, utente e data. Il file originale in R2 non viene sovrascritto; D1 conserva l'indice. Limite 12 MB per documento.
+- Le revisioni superate o annullate sono riconoscibili nello storico e nel nome del download (prefisso SUPERATA-); non utilizzarle per nuove lavorazioni. Se cambia la revisione mentre il file viene salvato, il tentativo viene annullato.
+- È necessario il binding R2 TECH_FILES già previsto da wrangler.toml. Se non è disponibile, l'esportazione da Produzione non viene consegnata come archiviata. Le esportazioni di bozza dal CAD non entrano nell'archivio.
+- Il backup JSON comprende i metadati, non i binari R2. Il recupero dei binari avviene dall'archivio autorizzato per commessa. Non sono presenti firma digitale, conservazione a norma, backup automatico dei binari o verifica server-side della geometria CAD: SHA-256 verifica l'integrità dei byte salvati, non la correttezza tecnica.

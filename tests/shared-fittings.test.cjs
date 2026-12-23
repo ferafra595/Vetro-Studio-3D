@@ -1049,3 +1049,12 @@ test('approved DXF and workshop sheet share project, job, revision and panel ide
  const last=f.downloaded;f.api.exportWorkshopSheet('missing',approved);assert.equal(f.downloaded,last);
  assert.equal(JSON.stringify(f.m),before);
 });
+
+test('archive mode captures files without triggering local download or modifying project',()=>{
+ const f=setup();assert.ok(f.api.linkSharedFitting('hinge','b',4,true).ok);
+ const approved={projectId:'project-1',jobId:'job-2',revision:7,title:'Test',jobTitle:'Commessa',capture:true};
+ const before=JSON.stringify(f.m);
+ const dxf=f.api.exportDXF('b','dxf',approved),html=f.api.exportWorkshopSheet('b',approved);
+ assert.match(dxf.filename,/lastra-2\.dxf$/);assert.match(dxf.data,/CIRCLE/);assert.match(html.filename,/lastra-2\.html$/);assert.match(html.data,/Commessa ID: job-2/);
+ assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),before);
+});

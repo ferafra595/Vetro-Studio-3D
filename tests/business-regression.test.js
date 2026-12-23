@@ -73,3 +73,10 @@ test('production profile permissions and plan restrictions',()=>{
  assert.equal(planAllows(planPolicy('professional'),path,'POST'),false);
  assert.equal(planAllows(planPolicy('enterprise'),path,'POST'),true);
 });
+
+test('production archive permissions preserve tenant and staff boundaries',()=>{
+ const path='/api/business/production/job-1/archive';
+ for(const role of ['titolare','commerciale','tecnico','produzione']){assert.equal(allowed(role,path,'GET'),true);assert.equal(allowed(role,path,'POST'),true);assert.equal(allowed(role,path+'/file-1','GET'),true)}
+ for(const role of ['magazzino','amministrazione']){assert.equal(allowed(role,path,'GET'),false);assert.equal(allowed(role,path,'POST'),false);assert.equal(allowed(role,path+'/file-1','GET'),false)}
+ assert.equal(allowed('produzione',path+'/file-1','DELETE'),false);
+});
