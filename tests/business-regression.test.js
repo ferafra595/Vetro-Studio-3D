@@ -134,3 +134,33 @@ test('XML UI blocks incomplete fiscal data before irreversible archive confirmat
  await runInContext("feDownload('qa')",ctx);
  assert.equal(confirmations,1);assert.equal(posts,1);assert.equal(downloads,1);
 });
+
+test('warehouse quick movements refresh all global KPIs and filtered rows from server stock',async()=>{
+ const nodes={iv_stats:{innerHTML:''},iStockTable:{innerHTML:''},iv_result_count:{textContent:''},iq_feedback:{textContent:''}};
+ let qa={id:'qa',sku:'QA',name:'QA TEST',kind:'lastra',on_hand:5,reserved:0,unit_cost_cents:3000,min_qty:2};
+ const other={id:'other',sku:'OTHER',name:'Other',kind:'ferramenta',on_hand:2,reserved:1,unit_cost_cents:2000,min_qty:0};
+ let posts=0,confirmations=0,qty=2,notices=[];
+ const ctx=createContext({$:id=>nodes[id],stat:(label,n)=>label+':'+n+';',bMoney:String,esc:String,location:{hash:''},crypto:{randomUUID:()=> 'req'},formVal:id=>id==='iq_qty'?String(qty):'QA simulated move',confirm:()=>{confirmations++;return true},toast:x=>notices.push(x),openModal:()=>{},bField:()=>'',bButton:()=>'',bApi:async(path,method,payload)=>{
+  if(path==='stock')return {items:[qa,other]};
+  if(path==='stock/article/qa')return {item:qa};
+  if(method==='POST'){posts++;if(payload.quantity>qa.on_hand-qa.reserved)throw Error('Quantità insufficiente');qa={...qa,on_hand:qa.on_hand-payload.quantity};return {}}
+  return {item:qa};
+ }});
+ runInContext(readFileSync(new URL('../public/inventory.js',import.meta.url),'utf8'),ctx);
+ const html=await runInContext('iStock()',ctx);
+ assert.match(html,/id="iv_stats">Articoli registrati:2;Valore a costo standard:19000;Articoli esauriti:0;Pezzi riservati:1;/);
+ runInContext("IV.search='QA';iStockRefreshTable()",ctx);
+ await runInContext("iQuickOpen('qa','scarico')",ctx);
+ await runInContext('iQuickSave()',ctx);
+ assert.equal(qa.on_hand,3);assert.equal(posts,1);
+ assert.match(nodes.iv_stats.innerHTML,/Articoli registrati:2;Valore a costo standard:13000;Articoli esauriti:0;Pezzi riservati:1;/);
+ assert.match(nodes.iStockTable.innerHTML,/data-label="Giacenza">3</);
+ assert.doesNotMatch(nodes.iStockTable.innerHTML,/OTHER/);
+ assert.equal(nodes.iv_result_count.textContent,'1 di 2 articoli');
+ qty=4;await runInContext('iQuickSave()',ctx);
+ assert.equal(qa.on_hand,3);assert.equal(confirmations,2);assert.equal(notices.at(-1),'Quantità insufficiente');
+ assert.match(nodes.iv_stats.innerHTML,/Valore a costo standard:13000;/);
+ qty=3;await runInContext('iQuickSave()',ctx);
+ assert.equal(qa.on_hand,0);
+ assert.match(nodes.iv_stats.innerHTML,/Valore a costo standard:4000;Articoli esauriti:1;Pezzi riservati:1;/);
+});
