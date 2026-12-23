@@ -1056,5 +1056,8 @@ test('archive mode captures files without triggering local download or modifying
  const before=JSON.stringify(f.m);
  const dxf=f.api.exportDXF('b','dxf',approved),html=f.api.exportWorkshopSheet('b',approved);
  assert.match(dxf.filename,/lastra-2\.dxf$/);assert.match(dxf.data,/CIRCLE/);assert.match(html.filename,/lastra-2\.html$/);assert.match(html.data,/Commessa ID: job-2/);
+ const marker=html.data.match(/<!--VetroStudio trace=([^<>]*?)-->/);assert.ok(marker);
+ assert.deepEqual(JSON.parse(decodeURIComponent(marker[1])),{projectId:'project-1',jobId:'job-2',revision:7,panels:[{id:'b',layer:'LASTRA_2'}]});
+
  assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),before);
 });

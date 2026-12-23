@@ -27,6 +27,43 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  await page.locator('.iv-more-actions summary').click();assert.equal(await page.locator('.iv-more-actions').getAttribute('open'),'');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'horizontal page overflow at '+viewport.width);
  assert.deepEqual(errors,[]);console.log('PASS management UI '+viewport.width+'px');
+ // Production archive and package flow with actual browser file generation.
+ const panel={id:'qa-pane',label:'Lastra preflight',kind:'glass',w:1000,h:1200,d:10,holes:1,cutouts:0,operations:['taglio','foratura','controllo']};
+ const prodJob={id:'qa-job',title:'Commessa preflight',client_name:'Test',project_id:'qa-project',project_title:'Progetto preflight',revision:7,status:'produzione',due_date:today,approved:true,panels:[panel],operations:panel.operations.map((operation,i)=>({id:'qa-op-'+i,panel_id:panel.id,panel_label:panel.label,operation,status:'da_fare'})),done:0,total:3,blocked:0,progress:0,delivery:[]};
+ const payload={project:{id:'qa-project',title:'Progetto preflight',revision:7,model:{objects:[{id:panel.id,kind:'glass',name:panel.label,w:1000,h:1200,d:10,x:0,y:600,z:0,rx:0,ry:0,rz:0,shape:[[0,0],[1000,0],[1000,1200],[0,1200]],holes:[{x:200,y:300,r:8}]}]}},job:{id:prodJob.id,title:prodJob.title},panels:[panel],approved_at:today};
+ const archived=[],{zipFiles}=await import('../production-package.js');let scopedArchive=false,packageCalled=false;
+ await page.route('**/api/business/production**',async route=>{
+  const req=route.request(),u=new URL(req.url());
+  if(u.pathname==='/api/business/production')return route.fulfill({json:{items:[prodJob],operators:[]}});
+  if(u.pathname.endsWith('/technical'))return route.fulfill({json:payload});
+  if(u.pathname.endsWith('/archive')&&req.method()==='POST'){
+   const format=u.searchParams.get('format'),body=req.postDataBuffer(),text=body.toString();
+   assert.equal(u.searchParams.get('revision'),'7');assert.equal(u.searchParams.get('project'),'qa-project');assert.ok(body.length>100);
+   if(format==='html'){const marker=text.match(/<!--VetroStudio trace=([^<>]*?)-->/);assert.ok(marker);assert.deepEqual(JSON.parse(decodeURIComponent(marker[1])),{projectId:'qa-project',jobId:'qa-job',revision:7,panels:[{id:'qa-pane',layer:'LASTRA_1'}]})}
+   else{assert.equal(format,'dxf');assert.match(text,/VetroStudio revision=7/);assert.match(text,/VetroStudio layer=LASTRA_1 panel_id="qa-pane"/);assert.match(text,/CIRCLE/)}
+   const record={id:'qa-file-'+archived.length,filename:'preflight.'+format,format,revision:7,panel_id:null,panel_label:null,size_bytes:body.length,sha256:require('node:crypto').createHash('sha256').update(body).digest('hex'),created_at:today,obsolete:false,body};archived.push(record);
+   const {body:ignored,...result}=record;return route.fulfill({status:201,json:result});
+  }
+  if(u.pathname.endsWith('/package')){
+   const body=req.postDataJSON();assert.equal(body.revision,7);assert.equal(body.project_id,'qa-project');assert.deepEqual(body.ids,archived.map(r=>r.id));assert.equal(archived.length,2);packageCalled=true;
+   return route.fulfill({contentType:'application/zip',headers:{'content-disposition':'attachment; filename="preflight.zip"'},body:Buffer.from(zipFiles(archived.map(r=>({name:r.filename,data:r.body}))))});
+  }
+  if(u.pathname.endsWith('/archive')){
+   if(u.searchParams.has('panel')){assert.equal(u.searchParams.get('panel'),'qa-pane');assert.equal(u.searchParams.get('revision'),'7');scopedArchive=true}
+   return route.fulfill({json:{available:true,items:archived.map(({body,...r})=>r),next:null}});
+  }
+  return route.fulfill({status:404,json:{error:'Unexpected route'}});
+ });
+ await page.evaluate(()=>navigate('production'));await page.getByRole('button',{name:'Scheda produzione',exact:true}).click();
+ await page.getByRole('button',{name:'Pacchetto produzione ZIP',exact:true}).click();
+ const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Genera ZIP DXF',exact:true}).click();
+ const downloaded=await downloadPromise;assert.equal(downloaded.suggestedFilename(),'preflight.zip');assert.ok(packageCalled);assert.equal(archived.length,2);
+ await page.evaluate(()=>{modalReturn=null;closeModal();history.replaceState(null,'','/#lastra=qa-job:7:0');navigate('production')});
+ await page.getByRole('button',{name:'Documenti della lastra',exact:true}).click();await page.getByRole('heading',{name:'Archivio tecnico',exact:true}).waitFor();assert.ok(scopedArchive);
+ await page.getByRole('button',{name:'Torna alla lastra',exact:true}).click();await page.locator('#modal').waitFor({state:'hidden'});
+ await page.evaluate(()=>{history.replaceState(null,'','/#lastra=qa-job:6:0');navigate('production')});await page.getByText('Etichetta non disponibile',{exact:true}).waitFor();
+ await page.evaluate(()=>{history.replaceState(null,'','/');navigate('production')});
+ assert.deepEqual(errors,[]);console.log('PASS production ZIP and QR '+viewport.width+'px');
  // Real CAD DOM, synthetic storage, no remote Three.js dependency for the 2D workflow.
  let saved=null;
  await page.route('**/api/projects**',async route=>{

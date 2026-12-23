@@ -21,6 +21,33 @@ function archiveFileValid(format,bytes){
  if(format==='dxf')return /^0\r?\nSECTION\r?\n2\r?\nHEADER\r?\n/.test(head)&&/0\r?\nEOF\s*$/.test(new TextDecoder().decode(bytes.slice(-64)));
  return false;
 }
+// Verify trace references in the bytes, not just the caller's URL. DWG conversion
+// may discard DXF comments; binary DWG is still checked by magic and SHA-256.
+function archiveTraceValid(format,bytes,projectId,jobId,revision,panels,panelId){
+ if(format==='dwg')return true;
+ const expected=panels.map((p,i)=>({id:p.id,layer:'LASTRA_'+(i+1)})).filter(p=>panelId===null||p.id===panelId);
+ const same=(refs)=>Array.isArray(refs)&&refs.length===expected.length&&refs.every((r,i)=>r?.id===expected[i].id&&r.layer===expected[i].layer);
+ const text=new TextDecoder().decode(bytes);
+ try{
+  if(format==='html'){
+   const matches=[...text.matchAll(/<!--VetroStudio trace=([^<>]*?)-->/g)];
+   if(matches.length!==1)return false;
+   const trace=JSON.parse(decodeURIComponent(matches[0][1]));return trace.projectId===projectId&&trace.jobId===jobId&&trace.revision===revision&&same(trace.panels);
+  }
+  if(format==='dxf'){
+   const lines=text.split(/\r?\n/),meta={},refs=[];
+   for(let i=0;i+1<lines.length;i+=2){
+    if(lines[i].trim()!=='999')continue;
+    const value=lines[i+1],m=value.match(/^VetroStudio (projectId|jobId|revision)=(.*)$/);
+    if(m){if(Object.hasOwn(meta,m[1]))return false;meta[m[1]]=JSON.parse(m[2]);continue}
+    const panel=value.match(/^VetroStudio layer=(LASTRA_\d+) panel_id=(.*)$/);
+    if(panel)refs.push({layer:panel[1],id:JSON.parse(panel[2])});
+   }
+   return meta.projectId===projectId&&meta.jobId===jobId&&meta.revision===revision&&same(refs);
+  }
+ }catch{return false}
+ return false;
+}
 const productionOps=['taglio','molatura','foratura','scassi','tempra','controllo','imballaggio'];
 function technicalQuoteModel(model){
  if(model?.type!=='glass_quote')return model;
@@ -99,6 +126,7 @@ export async function business(req,env,u){
   for(const record of records){
    const object=await env.TECH_FILES.get(archiveKey(t,record.id));if(!object)return error('File archiviato non disponibile: '+record.filename,404);
    const bytes=await object.arrayBuffer();if(bytes.byteLength!==record.size_bytes||await archiveHash(bytes)!==record.sha256)return error('Integrità del documento non verificata: '+record.filename,409);
+   if(!backup&&(!archiveFileValid(record.format,new Uint8Array(bytes))||!archiveTraceValid(record.format,bytes,p.id,j.id,p.revision,payload.panels,null)))return error('Riferimenti del documento non verificabili: rigenera il pacchetto',409);
    const filename=backup?'documenti/'+record.id+'-'+record.filename:'documenti/'+record.filename;
    entries.push({name:filename,data:bytes});manifest.push({id:record.id,project_id:record.project_id,revision:record.revision,panel_id:record.panel_id,format:record.format,filename,size_bytes:record.size_bytes,sha256:record.sha256,created_at:record.created_at,created_by:record.created_by});
   }
@@ -153,6 +181,7 @@ export async function business(req,env,u){
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>archiveLimit){await reader.cancel();return error('File oltre 12 MB',413)}chunks.push(value)}
   const data=new Uint8Array(size);let offset=0;for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.byteLength}
   if(!size||!archiveFileValid(format,data))return error('File tecnico non riconosciuto');
+  if(!archiveTraceValid(format,data,p.id,j.id,revision,panels,panelId))return error('Riferimenti del documento non corrispondenti: rigenera il file dalla revisione approvata',409);
   const hash=await archiveHash(data),key=id(),safe=v=>String(v).replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,48);
   const filename=(format==='html'?'scheda-lavorazioni-':'vetri-')+safe(p.title)+'-r'+revision+'-p'+safe(p.id)+'-j'+safe(j.id)+(index<0?'':'-lastra-'+(index+1))+'.'+format;
   const storageKey=archiveKey(t,key);

@@ -16,7 +16,7 @@ jobs:
         run: |
           git ls-files -z -- '*.js' '*.cjs' ':!public/vendor/**' | xargs -0 -r -n 1 node --check
       - name: Test regressione gestionale
-        run: node --test tests/business-regression.test.js tests/offers.integration.test.js
+        run: node --test tests/business-regression.test.js tests/offers.integration.test.js tests/production-package.test.js
       - name: Test vincoli database SQLite
         if: ${{ !cancelled() }}
         run: python3 tests/ledger_regression.py

@@ -489,3 +489,10 @@ Da Produzione → Scheda produzione → Archivio tecnico si possono recuperare i
 - La distinta lastre contiene i link delle etichette (accesso autenticato). Scansionando le etichette QR già stampabili si può aprire l'archivio filtrato per lastra e revisione, inclusi i documenti dell'intera commessa. Le etichette superate non danno accesso al filtro operativo.
 - Il titolare può selezionare i documenti dall'archivio tecnico e scaricarne una copia ZIP storica, anche per revisioni superate. Il manifest mantiene gli ID univoci e le impronte; questa è una copia manuale, non un backup automatico né un ripristino.
 - Limite di 24 MB per ogni ZIP, 50 documenti selezionabili per backup; per archivi più grandi suddividere la selezione. Il pacchetto completo non è salvato come secondo oggetto R2: vengono conservati gli originali.
+
+### Pre-rilascio – controllo di provenienza elaborati
+
+- I nuovi DXF e HTML di produzione devono dichiarare progetto, commessa, revisione e le lastre effettivamente incluse; il server verifica i riferimenti al piano approvato prima dell'archiviazione e del nuovo ZIP. Il solo SHA-256 non garantisce che il documento appartenga alla revisione indicata.
+- I vecchi elaborati restano scaricabili come storico e nel backup manuale. Un nuovo pacchetto può richiedere la rigenerazione dei file se non contengono i riferimenti strutturati. Il DWG non conserva necessariamente i commenti del DXF: verifica ancora firma del formato e integrità, non prova delle coordinate o della provenienza. Il controllo non equivale a firma digitale o certificazione CNC.
+- Il collaudo browser desktop/mobile include generazione reale DXF e HTML, archivio simulato, scaricamento ZIP, apertura e chiusura del filtro QR e blocco del QR superato.
+- Prima della produzione reale: usare una commessa di prova dedicata sull'istanza Cloudflare, verificare R2 e D1 reali, scaricare gli elaborati, aprirli in un CAD indipendente, confrontare quote, sagome e lavorazioni con la scheda del fornitore e verificare la stampa QR. Non effettuare lavorazioni CNC fino alla validazione dell'officina.
