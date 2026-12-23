@@ -523,6 +523,8 @@ test('reserved sheet cut and remnant reuse conserve value, reject invalid/replay
  assert.equal((await quick(sheet)).on_hand,1);assert.equal((await quick(sheet)).reserved,0);
  const [r1,r2]=result.ids;assert.equal((await quick(r1)).on_hand,1);assert.equal((await quick(r2)).on_hand,1);
  const article=(await call(api+'stock/article/'+sheet)).data;
+ assert.equal(article.reservations.length,0);assert.equal((await call(api+'stock/reservations')).data.items.length,0);
+ assert.equal((await call(api+'stock/article/'+r1)).data.reservations.length,0);
  assert.equal(article.cuts.length,1);assert.equal(article.cuts[0].remnants[0].sku,'CUT-R1');assert.equal(article.cuts[0].cost_cents,6500);
  const stock=(await call(api+'stock')).data.items;
  assert.equal(stock.find(s=>s.id===r1).unit_cost_cents,2000);assert.equal(stock.find(s=>s.id===r2).unit_cost_cents,1500);
@@ -533,6 +535,7 @@ test('reserved sheet cut and remnant reuse conserve value, reject invalid/replay
  assert.equal((await move(r1,'consumo',1,'reuse-consume',job)).status,200);
  assert.equal((await move(r1,'consumo',1,'reuse-consume',job)).status,200);
  assert.equal((await quick(r1)).on_hand,0);assert.equal((await quick(r2)).on_hand,1);
+ assert.equal((await call(api+'stock/reservations')).data.items.length,0);assert.equal((await call(api+'stock/article/'+r1)).data.reservations.length,0);
  const detail=(await call(api+'jobs/'+job)).data;assert.equal(detail.costs.length,2);assert.equal(detail.costs.reduce((n,c)=>n+c.amount_cents,0),8500);
  const stats=(await call(api+'analytics?from='+today(-2)+'&to='+today(2))).data;
  assert.equal(stats.direct,8500);assert.equal(stats.jobs.find(j=>j.id===job).margin,detail.item.net_cents-8500);
