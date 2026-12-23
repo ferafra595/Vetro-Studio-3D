@@ -17,6 +17,7 @@ END`,
  UPDATE vs_purchase_orders SET status='ricevuto' WHERE tenant_id=NEW.tenant_id AND id=NEW.order_id AND NOT EXISTS(SELECT 1 FROM vs_purchase_lines l WHERE l.tenant_id=NEW.tenant_id AND l.order_id=NEW.order_id AND l.qty>COALESCE((SELECT SUM(r.qty) FROM vs_purchase_receipts r WHERE r.tenant_id=l.tenant_id AND r.line_id=l.id),0));
 END`);
 const purchaseReceived=(line='l')=>`COALESCE((SELECT SUM(pr.qty) FROM vs_purchase_receipts pr WHERE pr.tenant_id=${line}.tenant_id AND pr.line_id=${line}.id),0)`;
+schema.push("CREATE TABLE IF NOT EXISTS vs_stock_cuts(id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,stock_id TEXT NOT NULL,job_id TEXT NOT NULL,request_json TEXT NOT NULL,result_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)","CREATE INDEX IF NOT EXISTS vs_stock_cuts_stock_idx ON vs_stock_cuts(tenant_id,stock_id)");
 const ready=new WeakMap();
 export async function inventoryReady(db){if(!ready.has(db))ready.set(db,db.batch(schema.map(s=>db.prepare(s))).catch(e=>{ready.delete(db);throw e}));await ready.get(db)}
 // All quantities originate exclusively from stock movements. Existing prices and movements are preserved.
@@ -184,7 +185,8 @@ export async function inventory(db,t,path,method,x){
  const reservations=await rows("SELECT m.job_id,j.title job_title,j.status,SUM(CASE m.kind WHEN 'riserva' THEN m.qty WHEN 'rilascio' THEN -m.qty WHEN 'consumo' THEN -m.qty ELSE 0 END) qty FROM vs_stock_moves m JOIN vs_jobs j ON j.tenant_id=m.tenant_id AND j.id=m.job_id WHERE m.tenant_id=? AND m.stock_id=? GROUP BY m.job_id HAVING qty>0",t,s.id);
  const orders=await rows("SELECT p.id,p.reference,p.status,p.due_date,f.name supplier_name,l.qty,l.unit_cost_cents,CASE WHEN p.status='ricevuto' THEN l.qty ELSE COALESCE((SELECT SUM(pr.qty) FROM vs_purchase_receipts pr WHERE pr.tenant_id=l.tenant_id AND pr.line_id=l.id),0) END received_qty FROM vs_purchase_lines l JOIN vs_purchase_orders p ON p.tenant_id=l.tenant_id AND p.id=l.order_id JOIN vs_suppliers f ON f.tenant_id=p.tenant_id AND f.id=p.supplier_id WHERE l.tenant_id=? AND l.stock_id=? ORDER BY p.created_at DESC LIMIT 200",t,s.id);
  const requests=await rows("SELECT r.id,r.description,r.qty,r.status,r.order_on,j.title job_title FROM vs_material_requests r JOIN vs_jobs j ON j.tenant_id=r.tenant_id AND j.id=r.job_id WHERE r.tenant_id=? AND r.stock_id=? AND j.status!='annullata' ORDER BY r.order_on DESC LIMIT 200",t,s.id);
- const supplier=await q('SELECT l.*,f.name supplier_name,f.active FROM vs_stock_suppliers l JOIN vs_suppliers f ON f.tenant_id=l.tenant_id AND f.id=l.supplier_id WHERE l.tenant_id=? AND l.stock_id=?',t,s.id).first();return res({item,moves,reservations,orders,requests,supplier});
+ const supplier=await q('SELECT l.*,f.name supplier_name,f.active FROM vs_stock_suppliers l JOIN vs_suppliers f ON f.tenant_id=l.tenant_id AND f.id=l.supplier_id WHERE l.tenant_id=? AND l.stock_id=?',t,s.id).first();const cuts=(await rows("SELECT v.*,j.title job_title FROM vs_stock_cuts v JOIN vs_jobs j ON j.tenant_id=v.tenant_id AND j.id=v.job_id WHERE v.tenant_id=? AND v.stock_id=? ORDER BY v.created_at DESC,v.id DESC LIMIT 200",t,s.id)).map(c=>{const r=JSON.parse(c.result_json),p=JSON.parse(c.request_json);return {id:c.id,job_id:c.job_id,job_title:c.job_title,created_at:c.created_at,recovery_cents:r.recovery_cents,cost_cents:r.cost_cents,remnants:p.remnants.map((v,i)=>({id:r.ids[i],sku:v.sku,w:v.w,h:v.h,x:v.x,y:v.y}))}});
+ return res({item,moves,reservations,orders,requests,supplier,cuts});
  }
  if(method==='PATCH'){
  const link=await q('SELECT technical_id FROM vs_technical_stock_links WHERE tenant_id=? AND stock_id=?',t,s.id).first();
@@ -291,13 +293,20 @@ export async function inventory(db,t,path,method,x){
   await db.batch(statements);return res({ok:true,id:key})
  }
  if(path==='stock/remnants'&&method==='POST'){
+ if(typeof x.stock_id!=='string'||typeof x.job_id!=='string'||!x.stock_id||!x.job_id)return bad('Lastra e commessa obbligatorie');
  const s=await stock(x.stock_id),key=text(x.request_id,80),jid=x.job_id,j=await job(jid);
  if(!s||!['lastra','rimanenza'].includes(s.kind)||!key||!/^[\w-]+$/.test(key)||!j)return bad('Lastra o commessa non valida');
  const legacy=!Array.isArray(x.remnants),remnants=legacy?[{sku:x.sku,width_mm:x.width_mm,height_mm:x.height_mm,location:x.location,name:x.name}]:x.remnants;
- if(!remnants.length||remnants.length>8)return bad('Da una a otto rimanenze per taglio');
+ if(!remnants.length||remnants.length>8||remnants.some(r=>!r||typeof r!=='object'||Array.isArray(r)))return bad('Da una a otto rimanenze valide per taglio');
  if(!legacy&&x.confirmed!==true)return bad('Conferma le misure e la riutilizzabilità dei residui');
+ // The request fingerprint uses submitted values rather than mutable article defaults.
+ const signature=JSON.stringify({stock_id:s.id,job_id:jid,legacy,unit_cost:legacy||x.unit_cost===undefined?null:x.unit_cost,remnants:remnants.map(r=>({sku:text(r.sku,60),w:r.width_mm,h:r.height_mm,x:legacy?null:r.x_mm,y:legacy?null:r.y_mm,location:text(r.location),name:text(r.name)}))});
+ const replay=async()=>{const cut=await get('vs_stock_cuts',key);return cut?(cut.request_json===signature?res({...JSON.parse(cut.result_json),already:true}):bad('Identificativo già utilizzato per un taglio differente',409)):null};
+ const saved=await replay();if(saved)return saved;
  const existing=await get('vs_stock_moves',key);
- if(existing)return existing.stock_id===s.id&&existing.job_id===jid&&existing.kind==='consumo'&&existing.notes.startsWith('Taglio con rimanenza')?res({ok:true,already:true}):bad('Identificativo già utilizzato',409);
+ // Old cuts had no durable payload; never execute them again.
+ if(existing)return existing.stock_id===s.id&&existing.job_id===jid&&existing.kind==='consumo'&&existing.notes.startsWith('Taglio con rimanenza')?res({ok:true,already:true,legacy:true}):bad('Identificativo già utilizzato',409);
+ if(['completata','annullata'].includes(j.status))return bad('Commessa chiusa',409);
  const clean=remnants.map(r=>({sku:text(r.sku,60),w:r.width_mm,h:r.height_mm,location:text(r.location)||s.location,name:text(r.name)||'Rimanenza '+s.name,x:r.x_mm,y:r.y_mm}));
  if(new Set(clean.map(r=>r.sku.toLowerCase())).size!==clean.length||clean.some(r=>!r.sku||![r.w,r.h].every(v=>dim(v)&&v>0)))return bad('Codici e misure dei residui non validi');
  if(legacy){const r=clean[0];if(!((r.w<=s.width_mm&&r.h<=s.height_mm)||(r.h<=s.width_mm&&r.w<=s.height_mm)))return bad('Rimanenza non compatibile')}
@@ -316,7 +325,10 @@ export async function inventory(db,t,path,method,x){
  stm.push(q("INSERT INTO vs_stock(id,tenant_id,sku,name,kind,material,width_mm,height_mm,thickness_mm,location,unit_cost_cents,parent_id) VALUES(?,?,?,?,'rimanenza',?,?,?,?,?,?,?)",nid,t,r.sku,r.name,s.material,r.w,r.h,s.thickness_mm,r.location,value,s.id),q("INSERT INTO vs_stock_moves(id,tenant_id,stock_id,job_id,kind,qty,unit_cost_cents,notes) VALUES(?,?,?,?,'carico',1,?,?)",id(),t,nid,jid,value,'Rimanenza da taglio '+s.sku+(legacy?'':' · X '+r.x+' Y '+r.y)));
  }
  if(used>0)stm.push(q("INSERT INTO vs_job_costs(id,tenant_id,job_id,kind,description,amount_cents,incurred_on) VALUES(?,?,?,'materiali',?,?,date('now'))",id(),t,jid,'Taglio '+s.name+' al netto delle rimanenze',used));
- await db.batch(stm);return res({ok:true,id:created[0],ids:created,recovery_cents:recovery,cost_cents:used});
+ const result={ok:true,id:created[0],ids:created,recovery_cents:recovery,cost_cents:used};
+ stm.push(q('INSERT INTO vs_stock_cuts(id,tenant_id,stock_id,job_id,request_json,result_json) VALUES(?,?,?,?,?,?)',key,t,s.id,jid,signature,JSON.stringify(result)));
+ try{await db.batch(stm)}catch(e){const previous=await replay();if(previous)return previous;throw e}
+ return res(result);
  }
  if(path==='purchases'&&method==='GET')return res({items:await rows('SELECT p.*,s.name supplier_name,j.title job_title,COALESCE((SELECT SUM(l.qty) FROM vs_purchase_lines l WHERE l.tenant_id=p.tenant_id AND l.order_id=p.id),0) ordered_qty,CASE WHEN p.status=\'ricevuto\' THEN COALESCE((SELECT SUM(l.qty) FROM vs_purchase_lines l WHERE l.tenant_id=p.tenant_id AND l.order_id=p.id),0) ELSE COALESCE((SELECT SUM(r.qty) FROM vs_purchase_receipts r WHERE r.tenant_id=p.tenant_id AND r.order_id=p.id),0) END received_qty,COALESCE((SELECT SUM(l.qty*l.unit_cost_cents) FROM vs_purchase_lines l WHERE l.tenant_id=p.tenant_id AND l.order_id=p.id),0) total_cents FROM vs_purchase_orders p JOIN vs_suppliers s ON s.id=p.supplier_id AND s.tenant_id=p.tenant_id LEFT JOIN vs_jobs j ON j.id=p.job_id AND j.tenant_id=p.tenant_id WHERE p.tenant_id=? ORDER BY p.created_at DESC',t)});
  if(path==='purchases'&&method==='POST'){const s=await get('vs_suppliers',x.supplier_id);if(!s||!s.active||!text(x.reference)||!date(x.due_date)||x.job_id&&!await job(x.job_id))return bad('Dati ordine non validi');const key=id();await q('INSERT INTO vs_purchase_orders(id,tenant_id,supplier_id,job_id,reference,due_date) VALUES(?,?,?,?,?,?)',key,t,s.id,x.job_id||null,text(x.reference),x.due_date||null).run();return res({id:key})}

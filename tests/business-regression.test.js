@@ -183,3 +183,25 @@ test('purchase reception UI displays progress and only submits explicitly chosen
  await runInContext('iReceive(true)',ctx);assert.equal(posts.length,2);assert.equal(posts[1].lines[0].qty,2);
  assert.notEqual(posts[0].request_id,posts[1].request_id);assert.match(html,/ricevuto · 6 \/ 6/);assert.doesNotMatch(html,/Registra ricezione parziale/);
 });
+
+test('cut form limits eligible jobs and refuses invalid geometry or blank cost before server write',async()=>{
+ const nodes={ic_confirm:{checked:true},ic_preview:{innerHTML:'',textContent:''},ic_submit:{disabled:true}};
+ const stock={id:'s',sku:'P',name:'QA',width_mm:1000,height_mm:2000,thickness_mm:8,unit_cost_cents:10000};
+ const reservations=[{job_id:'j',job_title:'Active',qty:1,status:'produzione'},{job_id:'old',job_title:'Closed',qty:2,status:'completata'},{job_id:'empty',job_title:'Empty',qty:0,status:'produzione'}];
+ let fields={ic_job:'j',ic_cost:'100',ic_sku_0:'R1',ic_location_0:'QA',ic_w_0:'400',ic_h_0:'1000',ic_x_0:'0',ic_y_0:'0'},posts=[],messages=[];
+ const ctx=createContext({$:id=>nodes[id],esc:String,bMoney:String,formVal:k=>fields[k]??'',crypto:{randomUUID:()=> 'req'},toast:m=>messages.push(m),bApi:async(path,method,payload)=>{
+ if(method==='POST'){posts.push(payload);return {ok:true}}
+ if(path==='stock')return {items:[stock]};
+ return {item:stock,reservations};
+ }});
+ runInContext(readFileSync(new URL('../public/inventory.js',import.meta.url),'utf8')+'\nfunction iCutRender(){}\nfunction iArticleRender(){}',ctx);
+ await runInContext("iArticleRemnant('s')",ctx);
+ assert.equal(runInContext('IC.jobs.length',ctx),1);assert.equal(runInContext('IC.job',ctx),'j');
+ runInContext('iCutPreview()',ctx);assert.equal(nodes.ic_submit.disabled,false);
+ assert.match(nodes.ic_preview.innerHTML,/Valore recuperato: <b>2000<\/b> · Costo commessa: <b>8000/);
+ fields.ic_cost='';runInContext('iCutPreview()',ctx);assert.equal(nodes.ic_submit.disabled,true);
+ await runInContext('iSaveRemnant()',ctx);assert.equal(posts.length,0);
+ fields.ic_cost='100';fields.ic_x_0='';await runInContext('iSaveRemnant()',ctx);assert.equal(posts.length,0);
+ fields.ic_x_0='0';fields.ic_job='old';await runInContext('iSaveRemnant()',ctx);assert.equal(posts.length,0);
+ fields.ic_job='j';await runInContext('iSaveRemnant()',ctx);assert.equal(posts.length,1);assert.equal(posts[0].remnants[0].width_mm,400);
+});
