@@ -397,3 +397,20 @@ misura delle prestazioni grafiche o un collaudo di commesse reali.
   riferimenti di montaggio (non dei fotogrammi al secondo).
   Un secondo test verifica 120 posizioni di trascinamento e il
   fallback se mesh o vincoli non sono idonei.
+
+### Collaudo operativo CAD 5.3 — trascinamento degli assemblaggi
+- Una lastra libera con collegamenti diretti o indiretti viene
+  trascinata come gruppo rigido: si aggiornano soltanto le mesh di
+  anteprima, senza alterare dati, fori, scassi o cronologia.
+- Al rilascio lo snap esclude gli elementi del proprio assemblaggio
+  e la posizione viene applicata dalla stessa transazione usata
+  dalle proprietà numeriche e dal comando Assembla. Un solo
+  annullamento ripristina tutto il gruppo; un trascinamento
+  interrotto scarta l'anteprima.
+- I collegamenti ciclici, i riferimenti mancanti e gli assemblaggi
+  vincolati non possono essere traslati separatamente. Per i gruppi
+  con ferramenta condivisa resta il comando dedicato; per modelli
+  guidati si usano le impostazioni del modello.
+- Il collaudo automatico coinvolge anche gli effettivi gestori degli
+  eventi pointerdown/move/up/cancel con camera e mesh simulate.
+  Non è una misura FPS e non sostituisce le prove con GPU reale.

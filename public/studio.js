@@ -4254,6 +4254,41 @@ function applyStudioDragPreview(preview,o,start,currentMesh){
  if(!position.every(Number.isFinite))return false;
  currentMesh.position.set(...position);return true;
 }
+// The free panel drag must use the same atomic positioning transaction as
+// the numeric and 2D editors. Its preview never mutates the saved assembly.
+function prepareLinkedPanelDrag(o,objects,category,meshes){
+ if(!o||!['glass','mirror'].includes(o.kind))return null;
+ if(!o.attachTo&&!objects.some(p=>p.attachTo===o.id||p.sharedMount?.panelId===o.id))return null;
+ const fail=error=>({error});
+ if(category!=='libero'||o.attachTo)return fail('Usa Assembla sul pannello di riferimento per spostare gli elementi collegati');
+ const integrity=projectAssemblyIssue(objects);if(integrity)return fail(integrity);
+ const tree=attachmentTree(objects,o.id);if(tree.error)return fail(tree.error);
+ const members=[o,...tree.descendants];
+ if(members.some(p=>!assemblyValidPose(p)||p.sharedMount||p.stairBinding||p.stairAuto||p.balustradeBinding||p.storefrontBinding||p.showerBinding||p.doorBinding||p.curve||p.foldRoot||p.foldPartner||p.openingType==='fold'||p.openingType==='curve')||objects.some(p=>p.sharedMount&&tree.ids.has(p.sharedMount.panelId)))return fail('Assemblaggio vincolato o non valido: usa il comando Assembla');
+ const start={x:o.x,y:o.y,z:o.z,rx:N(o.rx),ry:N(o.ry),rz:N(o.rz)};
+ const entries=members.map(part=>{
+  const mesh=meshes.get(part.id),position=mesh?.position;
+  return {id:part.id,mesh,origin:position&&{x:position.x,y:position.y,z:position.z}};
+ });
+ return {id:o.id,start,ids:tree.ids,entries,objects,members};
+}
+function previewLinkedPanelDrag(plan,position,meshes){
+ if(!plan||plan.error||!assemblyValidPose({...plan.start,...position},true))return false;
+ const delta=['x','y','z'].map(k=>position[k]-plan.start[k]);
+ if(!delta.every(Number.isFinite)||plan.entries.some(e=>!e.origin||e.mesh!==meshes.get(e.id)||typeof e.mesh?.position?.set!=='function'||![e.origin.x,e.origin.y,e.origin.z].every(Number.isFinite)))return false;
+ for(const {mesh,origin} of plan.entries)mesh.position.set(origin.x+delta[0],origin.y+delta[1],origin.z+delta[2]);
+ return true;
+}
+function commitLinkedPanelDrag(plan,position,objects,snap){
+ if(!plan||plan.error)return {ok:false,error:plan?.error||'Assemblaggio non disponibile'};
+ const panel=objects.find(o=>o.id===plan.id);
+ if(!panel||objects!==plan.objects||plan.members.some(part=>!objects.includes(part)))return {ok:false,error:'Assemblaggio cambiato durante il trascinamento'};
+ if(!assemblyValidPose({...plan.start,...position},true))return {ok:false,error:'Posizione non valida'};
+ // Snapping is calculated on a candidate only, excluding its own hardware.
+ const target={...panel,...position};
+ snap(target,plan.ids);
+ return assemblyTransform(plan.id,{...plan.start,x:target.x,y:target.y,z:target.z});
+}
 function toggleDoor(id){
  requestStudioRender();
  let panel=model().objects.find(o=>o.id===id);
@@ -5080,9 +5115,18 @@ function initStudio(){
 
  // Drag diretto: oggetto con clic, Alt+drag orbita; Shift+drag sposta sul piano XZ.
  const worldScale=()=>2*orbit.dist*Math.tan(camera.fov*Math.PI/360)/Math.max(250,canvas.clientHeight);
- function magnetic(moved){if(!U.snap)return;const threshold=65;let best={x:null,y:null,z:null};for(const q of model().objects){if(q.id===moved.id)continue;for(const axis of ['x','y','z']){const size=axis==='x'?'w':axis==='y'?'h':'d',a=moved[size]/2,b=q[size]/2;let options=[q[axis],q[axis]+a+b,q[axis]-a-b,q[axis]+b-a,q[axis]-b+a];for(const v of options){let d=Math.abs(moved[axis]-v);if(d<=threshold&&(!best[axis]||d<best[axis].d))best[axis]={v,d}}}}for(const axis of ['x','y','z'])if(best[axis])moved[axis]=mm(best[axis].v)}
- canvas.addEventListener('pointerdown',e=>{const id=pick(e),o=model().objects.find(x=>x.id===id);drag={x:e.clientX,y:e.clientY,az:orbit.az,el:orbit.el,id,mode:e.altKey||doorPreviews.size||isFixedEnvironment(o)||o?.curve||o?.trayRadius||o?.stairBinding||o?.stairAuto||o?.balustradeBinding||o?.storefrontBinding||o?.showerBinding||o?.doorBinding||o?.stairGenerated||sharedFittings(id).length||o?.sharedMount?'orbit':id?'move':'orbit',start:o?{x:o.x,y:o.y,z:o.z}:null,shift:e.shiftKey,moved:false,recorded:false};if(drag.mode==='move')drag.fastPreview=studioDragPreview(o,model().objects,model().studio.category,renderMeshes.get(id));if(id){U.selected=id;renderProps();renderSidebar();highlight()}canvas.setPointerCapture(e.pointerId)});
- canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)<3&&!drag.moved)return;drag.moved=true;if(drag.mode==='move'&&drag.start){const o=model().objects.find(v=>v.id===drag.id);if(!o)return;if(!drag.recorded&&!o.technicalSpec){remember();drag.recorded=true}if(o.technicalSpec){
+ function magnetic(moved,excluded=null){if(!U.snap)return;const threshold=65;let best={x:null,y:null,z:null};for(const q of model().objects){if(q.id===moved.id||excluded?.has(q.id))continue;for(const axis of ['x','y','z']){const size=axis==='x'?'w':axis==='y'?'h':'d',a=moved[size]/2,b=q[size]/2;let options=[q[axis],q[axis]+a+b,q[axis]-a-b,q[axis]+b-a,q[axis]-b+a];for(const v of options){let d=Math.abs(moved[axis]-v);if(d<=threshold&&(!best[axis]||d<best[axis].d))best[axis]={v,d}}}}for(const axis of ['x','y','z'])if(best[axis])moved[axis]=mm(best[axis].v)}
+ canvas.addEventListener('pointerdown',e=>{const id=pick(e),o=model().objects.find(x=>x.id===id);drag={x:e.clientX,y:e.clientY,az:orbit.az,el:orbit.el,id,mode:e.altKey||doorPreviews.size||isFixedEnvironment(o)||o?.curve||o?.trayRadius||o?.stairBinding||o?.stairAuto||o?.balustradeBinding||o?.storefrontBinding||o?.showerBinding||o?.doorBinding||o?.stairGenerated||sharedFittings(id).length||o?.sharedMount?'orbit':id?'move':'orbit',start:o?{x:o.x,y:o.y,z:o.z}:null,shift:e.shiftKey,moved:false,recorded:false};if(drag.mode==='move'){drag.linkedPreview=prepareLinkedPanelDrag(o,model().objects,model().studio.category,renderMeshes);if(!drag.linkedPreview)drag.fastPreview=studioDragPreview(o,model().objects,model().studio.category,renderMeshes.get(id))}if(id){U.selected=id;renderProps();renderSidebar();highlight()}canvas.setPointerCapture(e.pointerId)});
+ canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)<3&&!drag.moved)return;drag.moved=true;if(drag.mode==='move'&&drag.start){const o=model().objects.find(v=>v.id===drag.id);if(!o)return;
+ if(drag.linkedPreview){
+  if(drag.linkedPreview.error){if(!drag.warned){drag.warned=true;toast(drag.linkedPreview.error)}return}
+  const step=worldScale(),right=new Three.Vector3().setFromMatrixColumn(camera.matrixWorld,0),up=new Three.Vector3().setFromMatrixColumn(camera.matrixWorld,1);
+  const position={x:mm(drag.start.x+(right.x*dx-up.x*dy)*step),y:drag.shift?drag.start.y:mm(drag.start.y+(right.y*dx-up.y*dy)*step),z:mm(drag.start.z+(right.z*dx-up.z*dy)*step)};
+  drag.linkedPosition=position;
+  if(!previewLinkedPanelDrag(drag.linkedPreview,position,renderMeshes))V.sceneRebuildPending=true;
+  requestStudioRender();return;
+ }
+ if(!drag.recorded&&!o.technicalSpec){remember();drag.recorded=true}if(o.technicalSpec){
   const Three=T(),mesh=renderMeshes.get(o.id),selected=model().objects.find(v=>v.id===o.attachTo);
   if(!mesh||!selected)return;
   const panelMesh=renderMeshes.get(selected.id);
@@ -5113,6 +5157,14 @@ function initStudio(){
  }
  if(drag?.mode==='move'&&drag.moved){
   const o=model().objects.find(v=>v.id===drag.id);
+  if(drag.linkedPreview){
+   if(drag.linkedPosition&&!drag.linkedPreview.error){
+    const result=commitLinkedPanelDrag(drag.linkedPreview,drag.linkedPosition,model().objects,magnetic);
+    if(!result.ok)toast(result.error);
+    if(!result.ok||result.unchanged)drawScene();
+   }
+   drag=null;return;
+  }
   if(o?.technicalSpec){
    if(drag.technicalPosition){
     const error=moveTechnicalAccessory(o,drag.technicalPosition);
@@ -5123,7 +5175,7 @@ function initStudio(){
  }
  drag=null;
  });
- canvas.addEventListener('pointercancel',()=>{if(drag?.technicalPosition)drawScene();else if(drag?.mode==='move'&&drag.moved&&drag.recorded)refresh(true);drag=null;});
+ canvas.addEventListener('pointercancel',()=>{if(drag?.technicalPosition||drag?.linkedPosition)drawScene();else if(drag?.mode==='move'&&drag.moved&&drag.recorded)refresh(true);drag=null;});
 canvas.addEventListener('wheel',e=>{e.preventDefault();orbit.dist=Math.max(250,Math.min(70000,orbit.dist*(e.deltaY>0?1.1:.9)));positionCamera()},{passive:false});
  const active=()=>V?.studio&&V.renderer===renderer&&document.contains(canvas);
  const scheduler=createStudioFrameScheduler(fn=>requestAnimationFrame(fn),id=>cancelAnimationFrame(id),active,dt=>{

@@ -6,8 +6,8 @@ function fixture(objects){
  const m={objects:structuredClone(objects),studio:{category:'libero',settings:{}}},U={selected:'p',undo:[],redo:[]},S={current:{model:m},view:'designer'};
  let seq=0,refreshes=0;
  const env={m,U,S,structuredClone,Math,JSON,model:()=>m,glassPanels:()=>m.objects.filter(o=>o.kind==='glass'||o.kind==='mirror'),uid:()=>`copy-${++seq}`,mm:n=>Math.round(n*10)/10,N:(v,d=0)=>Number.isFinite(+v)?+v:d,T:()=>null,catalog:{},$id:()=>null,doorPreviews:new Map(),refresh:()=>refreshes++};
- const api=vm.runInNewContext(range('function historySnapshot()','function push(')+range('function sharedFittings(','function sharedPanelEligible(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('function panelVector(','function moveTechnicalAccessory(')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function projectAssemblyIssue(','function productionReport(')+';({assemblyTransform,cadManagePanel,undo,redo,remember,attachmentTree})',env);
- return {m,U,api,get refreshes(){return refreshes}};
+ const api=vm.runInNewContext(range('function historySnapshot()','function push(')+range('function sharedFittings(','function sharedPanelEligible(')+range('function assemblyTransform(','// Assign manufacturing panels')+range('function panelVector(','function moveTechnicalAccessory(')+range('const cadGlassMaterials=','window.VSCADBridge=')+range('function projectAssemblyIssue(','function productionReport(')+range('function prepareLinkedPanelDrag(','function toggleDoor(')+';({assemblyTransform,cadManagePanel,undo,redo,remember,attachmentTree,prepareLinkedPanelDrag,previewLinkedPanelDrag,commitLinkedPanelDrag})',env);
+ return {m,U,api,env,get refreshes(){return refreshes}};
 }
 const panel={id:'p',kind:'glass',name:'Lastra',x:500,y:500,z:0,w:1000,h:1000,d:10,rx:0,ry:0,rz:0,holes:[{x:100,y:100,r:5,patternId:'series'}]};
 const fitting={id:'f',kind:'accessory',name:'Accessorio',attachTo:'p',x:100,y:200,z:5,w:20,h:20,d:10,localX:100,localY:200,technicalSpec:{holes:[{x:0,y:0,r:4}]}};
@@ -95,4 +95,73 @@ test('delete removes indirect secondary mounts and nested fittings, preserves ot
  assert.deepEqual(Array.from(f.m.objects,o=>o.id),['other']);
  assert.equal(f.U.undo.length,1);assert.ok(f.api.undo());assert.equal(JSON.stringify(f.m),before);
  assert.ok(f.api.redo());assert.deepEqual(Array.from(f.m.objects,o=>o.id),['other']);
+});
+
+function dragMeshes(objects){
+ return new Map(objects.map(o=>[o.id,{position:{x:o.x,y:o.y,z:o.z,set(x,y,z){Object.assign(this,{x,y,z})}}}]));
+}
+test('linked 3D drag previews all descendants without model writes, then commits a snapped rigid translation in one undo',()=>{
+ const f=fixture([child,fitting,panel]),{m,U,api}=f,root=m.objects.find(o=>o.id==='p'),before=JSON.stringify(m);
+ const meshes=dragMeshes(m.objects),plan=api.prepareLinkedPanelDrag(root,m.objects,'libero',meshes);
+ assert.ok(plan&&!plan.error);assert.deepEqual(Array.from(plan.ids),['p','f','c']);
+ assert.ok(api.previewLinkedPanelDrag(plan,pose,meshes));
+ assert.deepEqual([meshes.get('c').position.x,meshes.get('c').position.y,meshes.get('c').position.z],[210,505,48]);
+ assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,0);assert.equal(f.refreshes,0);
+ const result=api.commitLinkedPanelDrag(plan,pose,m.objects,(target,excluded)=>{
+  assert.deepEqual(Array.from(excluded),['p','f','c']);target.x+=5;
+ });
+ assert.ok(result.ok);assert.equal(U.undo.length,1);assert.equal(f.refreshes,1);
+ const by=id=>m.objects.find(o=>o.id===id);
+ assert.deepEqual([by('p').x,by('f').x,by('c').x],[605,205,215]);
+ assert.deepEqual(by('p').holes,panel.holes);assert.deepEqual(by('f').technicalSpec,fitting.technicalSpec);
+ const after=JSON.stringify(m);assert.ok(api.undo());assert.equal(JSON.stringify(m),before);
+ assert.ok(api.redo());assert.equal(JSON.stringify(m),after);
+});
+test('linked drag cancellation, obsolete meshes and invalid final position never change geometry or history',()=>{
+ const f=fixture([panel,fitting,child]),{m,U,api}=f,before=JSON.stringify(m),meshes=dragMeshes(m.objects);
+ const plan=api.prepareLinkedPanelDrag(m.objects[0],m.objects,'libero',meshes);
+ assert.ok(api.previewLinkedPanelDrag(plan,pose,meshes));
+ // Cancellation discards the preview; the model is still the authoritative closed position.
+ assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,0);
+ const old=meshes.get('p').position.x;meshes.set('c',dragMeshes([child]).get('c'));
+ assert.equal(api.previewLinkedPanelDrag(plan,{...pose,x:700},meshes),false);assert.equal(meshes.get('p').position.x,old);
+ assert.equal(api.commitLinkedPanelDrag(plan,{...pose,x:Infinity},m.objects,()=>{}).ok,false);
+ assert.equal(api.commitLinkedPanelDrag(plan,pose,[...m.objects],()=>{}).ok,false);
+ assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,0);
+});
+test('linked drag refuses constrained and cyclic branches and independently moving a child pane',()=>{
+ for(const objects of [
+  [panel,{...fitting,stairBinding:{}},child],
+  [panel,{...fitting,sharedMount:{panelId:'b'}},{...panel,id:'b'}],
+  [panel,fitting,{...child,id:'p'}],
+  [{...panel,attachTo:'b'},{...panel,id:'b',attachTo:'p'}],
+  [{...panel,attachTo:'b'},{...panel,id:'b'}]
+ ]){
+  const {m,U,api}=fixture(objects),before=JSON.stringify(m),plan=api.prepareLinkedPanelDrag(m.objects[0],m.objects,'libero',dragMeshes(m.objects));
+  assert.ok(plan.error);assert.equal(api.commitLinkedPanelDrag(plan,pose,m.objects,()=>{}).ok,false);
+  assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,0);
+ }
+});
+
+test('actual Studio pointer handlers use linked preview, commit, undo and cancel',()=>{
+ const f=fixture([child,panel,fitting]),{m,U,api,env}=f;
+ let redraws=0,invalidations=0;
+ const handlers={},meshMap=dragMeshes(m.objects),before=JSON.stringify(m);
+ const canvas={clientHeight:1000,addEventListener:(name,fn)=>handlers[name]=fn,setPointerCapture:()=>{}};
+ Object.assign(env,{canvas,drag:null,pick:()=> 'p',orbit:{dist:1000,az:0,el:0},camera:{fov:2*Math.atan(.5)*180/Math.PI,matrixWorld:{}},Three:{Vector3:class{setFromMatrixColumn(_matrix,index){Object.assign(this,index===0?{x:1,y:0,z:0}:{x:0,y:1,z:0});return this}}},renderMeshes:meshMap,
+  V:{},isFixedEnvironment:()=>false,renderProps:()=>{},renderSidebar:()=>{},highlight:()=>{},requestStudioRender:()=>invalidations++,drawScene:()=>redraws++,toast:message=>assert.fail(message)});
+ U.snap=false;
+ vm.runInContext(range('// Drag diretto:',"canvas.addEventListener('wheel'"),env);
+ const event=(x,y)=>({clientX:x,clientY:y,pointerId:1});
+ handlers.pointerdown(event(100,100));handlers.pointermove(event(200,150));
+ assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,0);
+ assert.equal(meshMap.get('c').position.x,210);assert.equal(meshMap.get('c').position.y,155);
+ handlers.pointercancel();assert.equal(redraws,1);assert.equal(JSON.stringify(m),before);assert.equal(U.undo.length,0);
+ // A rebuild recreates meshes at the model coordinates.
+ env.renderMeshes=dragMeshes(m.objects);
+ handlers.pointerdown(event(100,100));handlers.pointermove(event(200,150));handlers.pointerup(event(200,150));
+ assert.equal(U.undo.length,1);assert.equal(f.refreshes,1);assert.ok(invalidations>=2);
+ const by=id=>m.objects.find(o=>o.id===id);
+ assert.deepEqual([by('p').x,by('p').y,by('f').x,by('f').y,by('c').x,by('c').y],[600,450,200,150,210,155]);
+ assert.ok(api.undo());assert.equal(JSON.stringify(m),before);
 });
