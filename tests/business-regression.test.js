@@ -164,3 +164,22 @@ test('warehouse quick movements refresh all global KPIs and filtered rows from s
  assert.equal(qa.on_hand,0);
  assert.match(nodes.iv_stats.innerHTML,/Valore a costo standard:4000;Articoli esauriti:1;Pezzi riservati:1;/);
 });
+
+test('purchase reception UI displays progress and only submits explicitly chosen residual quantities',async()=>{
+ const order={id:'qa',reference:'QA purchase',status:'ordinato'};
+ const lines=[{id:'a',stock_name:'Lastra A',qty:5,received_qty:2,unit_cost_cents:3000},{id:'b',stock_name:'Lastra B',qty:1,received_qty:1,unit_cost_cents:3000}];
+ let html='',value='0',posts=[],confirms=0,notices=[],ref=0;
+ const ctx=createContext({crypto:{randomUUID:()=> 'req-'+(++ref)},esc:String,bMoney:String,bTable:(head,rows)=>head.join('|')+'\n'+rows.map(row=>row.join('|')).join('\n'),bButton:(l,a)=>'<button onclick="'+a+'">'+l+'</button>',openModal:x=>{html=x},toast:x=>notices.push(x),fmtDate:String,formVal:()=>value,navigate:()=>{},confirm:()=>{confirms++;return true},bApi:async(path,method,payload)=>{
+  if(method==='POST'){posts.push(payload);for(const l of payload.lines)lines.find(v=>v.id===l.line_id).received_qty+=l.qty;if(lines.every(l=>l.qty===l.received_qty))order.status='ricevuto';return {}}
+  return {item:order,lines,receipts:[]}
+ }});
+ runInContext(readFileSync(new URL('../public/inventory.js',import.meta.url),'utf8'),ctx);
+ await runInContext("iPurchase('qa')",ctx);
+ assert.match(html,/Ricezione parziale · 3 \/ 6 pezzi ricevuti/);assert.match(html,/max="3"/);assert.doesNotMatch(html,/Annulla ordine/);
+ await runInContext('iReceive(false)',ctx);assert.equal(posts.length,0);assert.equal(confirms,0);
+ value='4';await runInContext('iReceive(false)',ctx);assert.equal(posts.length,0);
+ value='1';await runInContext('iReceive(false)',ctx);assert.equal(posts.length,1);assert.equal(posts[0].lines.length,1);assert.equal(posts[0].lines[0].qty,1);assert.equal(posts[0].lines[0].line_id,'a');
+ assert.match(html,/4 \/ 6 pezzi ricevuti/);
+ await runInContext('iReceive(true)',ctx);assert.equal(posts.length,2);assert.equal(posts[1].lines[0].qty,2);
+ assert.notEqual(posts[0].request_id,posts[1].request_id);assert.match(html,/ricevuto · 6 \/ 6/);assert.doesNotMatch(html,/Registra ricezione parziale/);
+});

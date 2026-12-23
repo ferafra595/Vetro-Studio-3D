@@ -436,3 +436,57 @@ test('production ZIP and historical backup preserve bytes, reject mixed revision
   assert.equal((await backupRequest([d.id])).status,409);
  }finally{db.sqlite.close()}
 });
+
+test('partial purchase deliveries: exact balances, atomic batches, replay, outstanding reorder and tenant isolation',async()=>{const {db,call}=await fixture();try{
+ const api='/api/business/';
+ const makeStock=async(sku,min_qty)=>{const r=await call(api+'stock','POST',{sku,name:sku,kind:'ferramenta',unit_cost:10,min_qty});assert.equal(r.status,200);return r.data.id};
+ const a=await makeStock('PART-A',10),b=await makeStock('PART-B',0);
+ const f=(await call(api+'suppliers','POST',{name:'Partial supplier'})).data.id;
+ assert.equal((await call(api+'stock/supplier/'+a,'PATCH',{supplier_id:f,unit_cost:10})).status,200);
+ const order=(await call(api+'purchases','POST',{supplier_id:f,reference:'Partial test'})).data.id,path=api+'purchases/'+order;
+ for(const [stock_id,qty] of [[a,6],[b,3]])assert.equal((await call(path+'/lines','POST',{stock_id,qty,unit_cost:10})).status,200);
+ const draft=(await call(path)).data.lines;const la=draft.find(l=>l.stock_id===a).id,lb=draft.find(l=>l.stock_id===b).id;
+ const receive=(request_id,lines,token)=>call(path+'/receive','POST',{request_id,lines},token);
+ const stock=async id=>(await call(api+'stock/quick/'+id)).data.item.on_hand;
+ const reorder=async()=>(await call(api+'stock/reorder')).data.items.find(s=>s.id===a);
+ assert.equal((await receive('draft',[{line_id:la,qty:1}])).status,409);
+ assert.equal((await call(path,'PATCH',{status:'ordinato'})).status,200);
+ assert.equal((await reorder()).incoming,6);assert.equal((await reorder()).suggested,4);
+ const first=[{line_id:la,qty:2},{line_id:lb,qty:1}];
+ assert.equal((await receive('delivery-1',first,'session-b')).status,404);
+ assert.equal((await receive('invalid',[{line_id:la,qty:1},{line_id:lb,qty:4}])).status,409);
+ assert.equal(await stock(a),0);assert.equal(await stock(b),0);
+ assert.equal((await receive('delivery-1',first)).status,200);
+ assert.equal((await receive('delivery-1',[...first].reverse())).data.already,true);
+ assert.equal((await receive('delivery-1',[{line_id:la,qty:1}])).status,409);
+ assert.equal(await stock(a),2);assert.equal(await stock(b),1);
+ let detail=(await call(path)).data;
+ assert.equal(detail.item.status,'ordinato');assert.equal(detail.lines.find(l=>l.id===la).received_qty,2);assert.equal(detail.receipts.length,2);
+ const list=(await call(api+'purchases')).data.items.find(p=>p.id===order);assert.equal(list.ordered_qty,9);assert.equal(list.received_qty,3);
+ assert.equal((await reorder()).incoming,4);assert.equal((await reorder()).suggested,4);
+ const reorderOrder=await call(api+'stock/reorder','POST',{stock_id:a,qty:4,request_id:'reorder-partial'});assert.equal(reorderOrder.status,200,JSON.stringify(reorderOrder.data));
+ assert.equal((await reorder()).draft,4);assert.equal((await reorder()).suggested,0);
+ assert.equal((await call(path,'PATCH',{status:'annullato'})).status,409);
+ assert.equal((await receive('duplicated-line',[{line_id:la,qty:1},{line_id:la,qty:1}])).status,400);
+ assert.equal((await receive('zero',[{line_id:la,qty:0}])).status,400);
+ // Try an overlapping concurrent pair. One transaction must roll back completely.
+ const concurrent=await Promise.all([receive('delivery-2',[{line_id:la,qty:3},{line_id:lb,qty:1}]),receive('delivery-3',[{line_id:la,qty:3},{line_id:lb,qty:1}])]);
+ assert.equal(concurrent.filter(x=>x.status===200).length,1,JSON.stringify(concurrent));assert.equal(concurrent.filter(x=>x.status===409).length,1);
+ assert.equal(await stock(a),5);assert.equal(await stock(b),2);
+ assert.equal((await call(path+'/receive','POST',{})).status,200);
+ assert.equal((await call(path+'/receive','POST',{})).data.already,true);
+ detail=(await call(path)).data;assert.equal(detail.item.status,'ricevuto');assert.equal(detail.lines.find(l=>l.id===la).received_qty,6);assert.equal(detail.receipts.length,6);
+ assert.equal(await stock(a),6);assert.equal(await stock(b),3);
+ assert.equal((await receive('delivery-1',first)).data.already,true);
+ assert.equal((await receive('extra',[{line_id:lb,qty:1}])).status,409);
+ const exportData=(await call('/api/export')).data.data;assert.equal(exportData.vs_purchase_receipts.length,6);
+ for(const r of exportData.vs_purchase_receipts){const m=exportData.vs_stock_moves.find(m=>m.id===r.id);assert.equal(m.qty,r.qty);assert.equal(m.kind,'carico')}
+ assert.equal((await call('/api/export','GET',undefined,'session-b')).data.data.vs_purchase_receipts.length,0);
+ // Pre-upgrade orders already closed have no receipt rows; retain their original quantities.
+ const legacy=(await call(api+'purchases','POST',{supplier_id:f,reference:'Legacy receipt'})).data.id;
+ await call(api+'purchases/'+legacy+'/lines','POST',{stock_id:b,qty:4,unit_cost:10});
+ await call(api+'stock/moves','POST',{stock_id:b,kind:'carico',qty:4,request_id:'legacy-before-upgrade'});
+ db.sqlite.prepare("UPDATE vs_purchase_orders SET status='ricevuto' WHERE id=?").run(legacy);
+ const old=(await call(api+'purchases/'+legacy)).data;assert.equal(old.lines[0].received_qty,4);assert.equal(old.receipts.length,0);
+ assert.equal((await call(api+'purchases/'+legacy+'/receive','POST',{})).data.already,true);assert.equal(await stock(b),7);
+ }finally{db.sqlite.close()}});
