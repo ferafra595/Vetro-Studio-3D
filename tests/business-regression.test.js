@@ -80,3 +80,11 @@ test('production archive permissions preserve tenant and staff boundaries',()=>{
  for(const role of ['magazzino','amministrazione']){assert.equal(allowed(role,path,'GET'),false);assert.equal(allowed(role,path,'POST'),false);assert.equal(allowed(role,path+'/file-1','GET'),false)}
  assert.equal(allowed('produzione',path+'/file-1','DELETE'),false);
 });
+
+test('ZIP creation is restricted to production roles while historical backup belongs to owner',()=>{
+ const path='/api/business/production/job-1/';
+ for(const role of ['commerciale','tecnico','produzione']){assert.equal(allowed(role,path+'package','POST'),true);assert.equal(allowed(role,path+'archive-backup','GET'),false)}
+ for(const role of ['magazzino','amministrazione'])assert.equal(allowed(role,path+'package','POST'),false);
+ assert.equal(allowed('titolare',path+'archive-backup','GET'),true);
+ assert.equal(planAllows(planPolicy('professional'),path+'archive-backup','GET'),true);
+});

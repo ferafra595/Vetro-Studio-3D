@@ -384,3 +384,33 @@ test('archive upload cleans up storage if revision changes during write',async()
   assert.equal(r.status,409);assert.equal(stored.size,0);assert.equal((await call(path+'/archive')).data.items.length,0);
  }finally{db.sqlite.close()}
 });
+
+test('production ZIP and historical backup preserve bytes, reject mixed revisions, and scope QR archives',async()=>{
+ const {db,call,env}=await fixture(),stored=new Map();
+ env.TECH_FILES={put:async(k,v)=>stored.set(k,Uint8Array.from(v)),delete:async k=>stored.delete(k),get:async k=>stored.has(k)?{arrayBuffer:async()=>stored.get(k).buffer}:null};
+ const raw=(path,body,token='session-a',json=false)=>worker.fetch(new Request('https://vetrostudio.test'+path,{method:'POST',headers:{cookie:'vs_session='+token,'content-type':json?'application/json':'application/octet-stream'},body:json?JSON.stringify(body):body}),env);
+ const unpack=async r=>{assert.equal(r.status,200,await r.clone().text());const b=Buffer.from(await r.arrayBuffer()),out={};let p=0;while(b.readUInt32LE(p)===0x04034b50){const size=b.readUInt32LE(p+18),n=b.readUInt16LE(p+26),name=b.subarray(p+30,p+30+n).toString();out[name]=b.subarray(p+30+n,p+30+n+size);p+=30+n+size}assert.equal(b.readUInt32LE(p),0x02014b50);return out};
+ try{
+  const j=(await call('/api/business/jobs','POST',{quote_id:'qa'})).data.id,path='/api/business/production/'+j;
+  const row=(await call('/api/business/production')).data.items.find(r=>r.id===j),rev=row.revision;
+  assert.equal((await call(path+'/approve','POST',{revision:rev,project_id:'qa',panels:row.panels})).status,200);
+  const save=async(format,content,panel='')=>{const r=await raw(path+'/archive?project=qa&revision='+rev+'&format='+format+(panel?'&panel='+panel:''),content);assert.equal(r.status,201,await r.clone().text());return r.json()};
+  const dxf='0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF',html='<!doctype html><html>sheet</html>';
+  const d=await save('dxf',dxf),h=await save('html',html),single=await save('dxf',dxf,row.panels[0].id),other=await save('html',html,row.panels[1].id);
+  const packageBody={ids:[d.id,h.id],revision:rev,project_id:'qa'},bundle=()=>raw(path+'/package',packageBody,'session-a',true);
+  const files=await unpack(await bundle());assert.equal(files['documenti/'+d.filename].toString(),dxf);assert.equal(files['documenti/'+h.filename].toString(),html);
+  assert.ok(files['distinta-lastre.csv']);assert.ok(files['distinta-ferramenta.csv']);assert.match(files['distinta-lastre.csv'].toString(),/#lastra=/);
+  const manifest=JSON.parse(files['manifest.json']);assert.equal(manifest.revision,rev);assert.equal(manifest.documents.find(r=>r.id===d.id).sha256,await hash(dxf));
+  assert.equal((await raw(path+'/package',{...packageBody,ids:[single.id,h.id]},'session-a',true)).status,409);
+  assert.equal((await raw(path+'/package',packageBody,'session-b',true)).status,404);
+  const scoped=path+'/archive?panel='+row.panels[0].id+'&revision='+rev;
+  const list=(await call(scoped)).data.items;assert.ok(list.some(r=>r.id===single.id));assert.ok(list.some(r=>r.id===d.id));assert.ok(!list.some(r=>r.id===other.id));
+  const originalGet=env.TECH_FILES.get;let changed=false;env.TECH_FILES.get=async k=>{if(!changed){changed=true;await db.prepare("UPDATE projects SET revision=revision+1 WHERE id='qa'").run()}return originalGet(k)};
+  assert.equal((await bundle()).status,409);env.TECH_FILES.get=originalGet;
+  assert.equal((await bundle()).status,409);assert.equal((await call(scoped)).status,409);
+  const backupRequest=ids=>worker.fetch(new Request('https://vetrostudio.test'+path+'/archive-backup?'+new URLSearchParams(ids.map(id=>['id',id])),{headers:{cookie:'vs_session=session-a'}}),env);
+  const backup=await unpack(await backupRequest([d.id,single.id]));assert.ok(backup['documenti/'+d.id+'-'+d.filename]);assert.ok(backup['documenti/'+single.id+'-'+single.filename]);assert.match(JSON.parse(backup['manifest.json']).notice,/Copia storica/);
+  stored.set('production-exports/ta/'+d.id,new Uint8Array([1]));
+  assert.equal((await backupRequest([d.id])).status,409);
+ }finally{db.sqlite.close()}
+});

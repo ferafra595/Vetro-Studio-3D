@@ -1,3 +1,4 @@
+import {zipFiles,productionLists,packageLimit} from './production-package.js';
 import {offers,offersReady} from './offers.js';
 import {crm,crmReady} from './crm.js';
 import {analytics} from './analytics.js';
@@ -73,6 +74,46 @@ export async function business(req,env,u){
  const query=(s,...a)=>db.prepare(s).bind(...a), rows=async(s,...a)=>(await query(s,...a).all()).results;
  const job=key=>query('SELECT * FROM vs_jobs WHERE tenant_id=? AND id=?',t,key).first();
  const project=key=>query('SELECT * FROM projects WHERE tenant_id=? AND id=?',t,key).first();
+ // Deliver exact archived artifacts with a manifest. Backups are explicit owner-only selections.
+ const bundle=path.match(/^production\/([\w-]+)\/(package|archive-backup)$/);
+ if(bundle&&(bundle[2]==='archive-backup'?method==='GET':method==='POST')){
+  const backup=bundle[2]==='archive-backup',role=u.staff_role||'titolare';
+  if(backup?role!=='titolare':!['titolare','commerciale','tecnico','produzione'].includes(role))return error('Permessi insufficienti',403);
+  const j=await job(bundle[1]);if(!j)return error('Commessa non trovata',404);
+  if(!env.TECH_FILES)return error('Archivio R2 non collegato',503);
+  let x;try{x=backup?{ids:new URL(req.url).searchParams.getAll('id')}:await req.json()}catch{return error('Dati non validi')}
+  if(!Array.isArray(x?.ids)||!x.ids.length||x.ids.length>(backup?50:3)||new Set(x.ids).size!==x.ids.length||x.ids.some(v=>typeof v!=='string'||!/^[-\w]{1,128}$/.test(v)))return error('Selezione documenti non valida');
+  const records=await rows('SELECT * FROM vs_production_exports WHERE tenant_id=? AND job_id=? AND id IN (SELECT value FROM json_each(?))',t,j.id,JSON.stringify(x.ids));
+  if(records.length!==x.ids.length)return error('Documento non trovato',404);
+  if(records.reduce((n,r)=>n+r.size_bytes,0)>packageLimit)return error('Pacchetto oltre 24 MB: suddividi i documenti',413);
+  let payload=null,p=null,plan=null;
+  if(!backup){
+   p=j.project_id&&await project(j.project_id);
+   if(!p||j.status==='annullata'||x.revision!==p.revision||x.project_id!==p.id)return error('Revisione superata: aggiorna la produzione',409);
+   plan=await query('SELECT panels FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=?',t,j.id,p.id,p.revision).first();
+   if(!plan||productionPlanIssue(decode(p.model),decode(plan.panels)))return error('Revisione tecnica non approvata',409);
+   if(records.some(r=>r.revision!==p.revision||r.project_id!==p.id||r.panel_id!==null)||new Set(records.map(r=>r.format)).size!==records.length||!records.some(r=>r.format==='html')||!records.some(r=>r.format==='dxf'))return error('Servono DXF e scheda dell’intera commessa per la stessa revisione; DWG facoltativo',409);
+   const technical=await business(new Request(new URL('/api/business/production/'+j.id+'/technical?revision='+p.revision,req.url)),env,u);if(!technical.ok)return technical;payload=await technical.json();
+  }
+  const entries=[],manifest=[];
+  for(const record of records){
+   const object=await env.TECH_FILES.get(archiveKey(t,record.id));if(!object)return error('File archiviato non disponibile: '+record.filename,404);
+   const bytes=await object.arrayBuffer();if(bytes.byteLength!==record.size_bytes||await archiveHash(bytes)!==record.sha256)return error('Integrità del documento non verificata: '+record.filename,409);
+   const filename=backup?'documenti/'+record.id+'-'+record.filename:'documenti/'+record.filename;
+   entries.push({name:filename,data:bytes});manifest.push({id:record.id,project_id:record.project_id,revision:record.revision,panel_id:record.panel_id,format:record.format,filename,size_bytes:record.size_bytes,sha256:record.sha256,created_at:record.created_at,created_by:record.created_by});
+  }
+  if(!backup){
+   // Recheck the revision and plan AFTER storage reads; never issue a mixed or superseded bundle.
+   const current=await query("SELECT p.model,a.panels FROM vs_jobs j JOIN projects p ON p.tenant_id=j.tenant_id AND p.id=j.project_id JOIN vs_production_plans a ON a.tenant_id=j.tenant_id AND a.job_id=j.id AND a.project_id=p.id AND a.revision=p.revision WHERE j.tenant_id=? AND j.id=? AND p.id=? AND p.revision=? AND j.status!='annullata'",t,j.id,p.id,p.revision).first();
+   if(!current||current.model!==p.model||current.panels!==plan.panels)return error('Revisione cambiata durante la preparazione',409);
+   entries.push(...productionLists(payload,new URL(req.url).origin));
+  }
+  entries.push({name:'manifest.json',data:JSON.stringify({format:'vetrostudio-production-'+(backup?'backup':'package'),version:1,job_id:j.id,project_id:backup?null:p.id,revision:backup?null:p.revision,generated_at:new Date().toISOString(),documents:manifest,notice:backup?'Copia storica: non utilizzare per produzione senza nuova verifica.':'Verificare elaborati e distinta prima della lavorazione. La distinta contiene misure nominali; i profili CAD valgono per la geometria.'},null,2)});
+  entries.push({name:'LEGGIMI.txt',data:backup?'BACKUP STORICO: i documenti possono essere superati. Non usare per nuove lavorazioni. Conservare manifest e file.':'Pacchetto della revisione approvata. Verificare che sia ancora corrente prima di lavorare. La scheda HTML si può stampare o salvare in PDF. I link etichetta richiedono accesso a VetroStudio. SHA-256 verifica i file, non la geometria.'});
+  let zip;try{zip=zipFiles(entries)}catch(e){return error(e.message,413)}
+  const filename=(backup?'backup-storico-':'produzione-r'+p.revision+'-')+j.id+'.zip';
+  return new Response(zip,{headers:{'content-type':'application/zip','content-disposition':'attachment; filename="'+filename+'"','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+ }
  // The archive stores exact generated bytes, never replaces an existing export.
  const archive=path.match(/^production\/([\w-]+)\/archive(?:\/([\w-]+))?$/);
  if(archive){
@@ -85,7 +126,9 @@ export async function business(req,env,u){
   const url=new URL(req.url);
   if(method==='GET'&&!archive[2]){
    const offset=Number(url.searchParams.get('offset')||0);if(!Number.isSafeInteger(offset)||offset<0)return error('Pagina non valida');
-   const records=await rows('SELECT * FROM vs_production_exports WHERE tenant_id=? AND job_id=? ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET ?',t,j.id,offset);
+   const panel=url.searchParams.get('panel');
+   if(panel!==null&&(!valid||Number(url.searchParams.get('revision'))!==p.revision||!decode(plan.panels).some(v=>v.id===panel)))return error('Etichetta superata o lastra non disponibile',409);
+   const records=panel===null?await rows('SELECT * FROM vs_production_exports WHERE tenant_id=? AND job_id=? ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET ?',t,j.id,offset):await rows('SELECT * FROM vs_production_exports WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=? AND (panel_id=? OR panel_id IS NULL) ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET ?',t,j.id,p.id,p.revision,panel,offset);
    return response({available:!!env.TECH_FILES,items:records.slice(0,50).map(r=>({...r,obsolete:obsolete(r)})),next:records.length>50?offset+50:null});
   }
   if(method==='GET'&&archive[2]){

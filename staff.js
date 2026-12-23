@@ -10,6 +10,7 @@ export function allowed(role,path,method){
  const p=path.replace(/^\/api\//,'');
  if(['commerciale','tecnico','produzione'].includes(role)&&(p==='business/production'||/^business\/production\/[\w-]+\/technical$/.test(p))&&read(method))return true;
  if(['commerciale','tecnico','produzione'].includes(role)&&(/^business\/production\/[\w-]+\/archive(?:\/[\w-]+)?$/.test(p)&&read(method)||/^business\/production\/[\w-]+\/archive$/.test(p)&&method==='POST'))return true;
+ if(['commerciale','tecnico','produzione'].includes(role)&&/^business\/production\/[\w-]+\/package$/.test(p)&&method==='POST')return true;
  if(['commerciale','tecnico'].includes(role)&&/^business\/production\/[\w-]+\/approve$/.test(p)&&method==='POST')return true;
  if(['commerciale','produzione'].includes(role)&&/^business\/production\/[\w-]+\/operations$/.test(p)&&method==='PATCH')return true;
  if(role==='commerciale'&&/^business\/production\/[\w-]+\/assign$/.test(p)&&method==='PATCH')return true;
