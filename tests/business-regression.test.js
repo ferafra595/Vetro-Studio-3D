@@ -88,3 +88,27 @@ test('ZIP creation is restricted to production roles while historical backup bel
  assert.equal(allowed('titolare',path+'archive-backup','GET'),true);
  assert.equal(planAllows(planPolicy('professional'),path+'archive-backup','GET'),true);
 });
+
+import {readFileSync} from 'node:fs';
+import {createContext,runInContext} from 'node:vm';
+test('production counters and cards refresh together after approval and operation updates',async()=>{
+ const nodes={bp_stats:{innerHTML:''},bp_results:{innerHTML:''},bp_0_taglio:{checked:true}};
+ const job={id:'qa',title:'QA',client_name:'QA',project_title:'CAD',revision:3,project_id:'p',status:'produzione',panels:[{id:'p1'}],approved:false,done:0,total:0,progress:0,operations:[]};
+ const data={items:[job,{...job,id:'material',material_only:true}],operators:[]};
+ const ctx=createContext({$:id=>nodes[id],stat:(label,n)=>label+':'+n+';',esc:String,S:{me:{staffRole:'titolare'}},confirm:()=>true,toast:()=>{},api:async(path,method,payload)=>{
+  if(path.endsWith('/approve')){Object.assign(job,{approved:true,total:1,operations:[{status:'da_fare'}]});return {}}
+  if(path.endsWith('/operations')){Object.assign(job,{done:1,progress:100,operations:[{status:'completata'}]});return {}}
+  return data;
+ }});
+ runInContext(readFileSync(new URL('../public/business.js',import.meta.url),'utf8')+'\nfunction bpOpen(){}',ctx);
+ runInContext("bpRefreshData(dataForTest);BP.key='qa'",Object.assign(ctx,{dataForTest:data}));
+ assert.match(nodes.bp_stats.innerHTML,/Verifica tecnica:1;/);
+ assert.match(nodes.bp_results.innerHTML,/1 commesse visualizzate/);
+ await runInContext('bpConfirm()',ctx);
+ assert.match(nodes.bp_stats.innerHTML,/Verifica tecnica:0;Da produrre:1;/);
+ assert.match(nodes.bp_results.innerHTML,/Da produrre/);
+ await runInContext("bpUpdate(['op'],'completata')",ctx);
+ assert.match(nodes.bp_stats.innerHTML,/Da produrre:0;In lavorazione:0;Lavorazioni completate:1;/);
+ assert.match(nodes.bp_results.innerHTML,/100%/);
+ assert.equal(runInContext('BP.items.length',ctx),1);
+});
