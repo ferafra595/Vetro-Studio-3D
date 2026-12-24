@@ -1061,3 +1061,15 @@ test('archive mode captures files without triggering local download or modifying
 
  assert.equal(f.downloaded,null);assert.equal(JSON.stringify(f.m),before);
 });
+
+test('renderer initialization fails safely when WebGL or Three.js is unavailable',()=>{
+ for(const library of [null,{WebGLRenderer:function(){throw Error('WebGL unavailable')}}]){
+  const canvas={},notice={hidden:true},message={},calls=[];
+  const ctx=vm.createContext({T:()=>library,$id:id=>({canvas3d:canvas,vsRenderError:notice,vsRenderErrorText:message})[id],
+   disposeStudio:()=>calls.push('dispose'),renderSidebar:()=>calls.push('sidebar'),renderProps:()=>calls.push('properties'),updatePricing:()=>calls.push('pricing'),saveState:()=>calls.push('state'),console:{warn:()=>{}}});
+  vm.runInContext(range('function setStudioRenderNotice(','function select(id)')+';initStudio()',ctx);
+  assert.equal(notice.hidden,false);assert.match(message.textContent,library?/WebGL/:/Three\.js/);
+  assert.deepEqual(calls,['dispose','sidebar','properties','pricing','state']);
+  vm.runInContext("setStudioRenderNotice()",ctx);assert.equal(notice.hidden,true);
+ }
+});

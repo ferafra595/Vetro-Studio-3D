@@ -544,3 +544,12 @@ test('reserved sheet cut and remnant reuse conserve value, reject invalid/replay
  const exportData=(await call('/api/export')).data.data;assert.equal(exportData.vs_stock_cuts.length,1);
  assert.equal((await call('/api/export','GET',undefined,'session-b')).data.data.vs_stock_cuts.length,0);
  }finally{db.sqlite.close()}});
+
+test('3D offer snapshot uses the individual panel thickness, retaining legacy formats and totals',()=>{
+ const panels=[{kind:'glass',name:'Walk-in',w:900,h:2050,d:8},{kind:'glass',name:'Legacy thickness',w:500,h:1000,thickness:6},{kind:'mirror',name:'Legacy t',w:500,h:1000,t:12},{kind:'glass',name:'Document default',w:500,h:1000}];
+ const project={title:'QA 3D',revision:3,model:JSON.stringify({type:'doccia',glass:'clear',thickness:10,objects:panels}),quote:JSON.stringify({net:421.77,total:514.56})};
+ const snap=offerSnapshot(project,{name:'QA'},{name:'QA'},'',0);
+ assert.deepEqual(snap.items.map(i=>i.thickness),[8,6,12,10]);
+ assert.equal(snap.gross_cents,51456);
+ assert.equal(snap.items[0].width,900);assert.equal(snap.items[0].height,2050);
+});

@@ -13,7 +13,7 @@ const hex=a=>Array.from(new Uint8Array(a),v=>v.toString(16).padStart(2,'0')).joi
 const hash=async s=>hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
 const cents=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100000000?Math.round(x*100):null;
 export function offerSnapshot(project,customer,company,terms,deposit){
- const m=decode(project.model),q=decode(project.quote),isQuote=m?.type==='glass_quote',items=isQuote?m?.quoteData?.items:(m?.objects||[]).filter(o=>['glass','mirror'].includes(o.kind)).map(o=>({description:o.name||'Lastra',system:o.kind,glass:o.glass||o.material||m.glass,finish:o.finish,width:o.w,height:o.h,thickness:o.thickness||o.t||m.thickness,qty:1,panels:1}));
+ const m=decode(project.model),q=decode(project.quote),isQuote=m?.type==='glass_quote',items=isQuote?m?.quoteData?.items:(m?.objects||[]).filter(o=>['glass','mirror'].includes(o.kind)).map(o=>({description:o.name||'Lastra',system:o.kind,glass:o.glass||o.material||m.glass,finish:o.finish,width:o.w,height:o.h,thickness:o.d||o.thickness||o.t||m.thickness,qty:1,panels:1}));
  const net=cents(q?.net),gross=cents(q?.total),vat=isQuote?cents(q?.vat):gross!==null&&net!==null?gross-net:null;
  if(!m||!Array.isArray(items)||!items.length||items.length>1000||net===null||vat===null||gross===null||vat<0||net+vat!==gross||gross<=0||!Number.isSafeInteger(deposit)||deposit<0||deposit>gross)throw Error('Preventivo o acconto non valido');
  const number=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:null;
