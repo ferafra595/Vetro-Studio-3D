@@ -280,3 +280,18 @@ test('GS-MS reale: profilo aperto LINE/ARC riconosciuto con dimensioni CAD misur
  }
 
 });
+
+test('STEP GLB normalizes valid normals and falls back on invalid or missing normals without changing vertices',()=>{
+ const cad={exports:{}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/cad-browser-import.js'),'utf8'),{module:cad,globalThis:{},TextEncoder});
+ const position=[0,0,0,10,0,0,0,20,0],index=[0,1,2];
+ const mesh=normal=>({name:'Piastra',attributes:{position:{array:position},...(normal===undefined?{}:{normal:{array:normal}})},index:{array:index}});
+ const result=cad.exports.blobGlb([mesh([0,0,2,0,0,3,0,0,4]),mesh([0,0,0,0,0,1,0,0,1]),mesh([0,0,NaN,0,0,1,0,0,1]),mesh()]);
+ assert.equal(result.components,4);assert.equal(result.normalFallbacks,3);
+ const bytes=Buffer.from(result.bytes),jsonLength=bytes.readUInt32LE(12),doc=JSON.parse(bytes.subarray(20,20+jsonLength).toString()),binStart=28+jsonLength;
+ const read=(id,integer=false)=>{const a=doc.accessors[id],v=doc.bufferViews[a.bufferView],offset=binStart+v.byteOffset+(a.byteOffset||0),n=a.count*(a.type==='VEC3'?3:1);return Array.from({length:n},(_,i)=>integer?bytes.readUInt32LE(offset+i*4):bytes.readFloatLE(offset+i*4))};
+ for(const [i,m] of doc.meshes.entries()){
+  const p=m.primitives[0];
+  assert.deepEqual(read(p.attributes.POSITION),position);assert.deepEqual(read(p.indices,true),index);
+  if(i===0)assert.deepEqual(read(p.attributes.NORMAL),[0,0,1,0,0,1,0,0,1]);else assert.equal(p.attributes.NORMAL,undefined);
+ }
+});

@@ -107,7 +107,7 @@ let browserEnginePromise;
 function loadBrowserEngine(){
  if(window.VSCADBrowser)return Promise.resolve(window.VSCADBrowser);
  if(!browserEnginePromise)browserEnginePromise=new Promise((resolve,reject)=>{
-  const script=document.createElement('script');script.src='/cad-browser-import.js?v=20261217-material-roles';script.async=true;
+  const script=document.createElement('script');script.src='/cad-browser-import.js?v=20261224-normal-validation';script.async=true;
   script.onload=()=>window.VSCADBrowser?resolve(window.VSCADBrowser):reject(Error('Modulo CAD browser non caricato'));
   script.onerror=()=>reject(Error('Manca public/cad-browser-import.js nel deployment'));
   document.head.append(script);

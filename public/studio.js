@@ -648,7 +648,7 @@ function buildMirror(add,kind){
  const width=1100,height=kind==='circolare'?width:1700;
  add('wall','Parete rivestita',0,1050,-64,2200,2100,96,{finish:'limestone',beveled:true});
  const mirror=add('mirror','Specchio',0,1050,0,width,height,6,{mirrorDetail:true});
- if(kind==='rettangolare')return;
+ if(kind==='rettangolo'||kind==='rettangolare')return;
  const r=width/2,b=Math.tan(Math.PI/8);
  const points=kind==='arco'?[[0,0],[width,0],[width,height-r],[0,height-r]]:[[r,0],[width,r],[r,height],[0,r]];
  const bulges=kind==='arco'?[0,0,1,0]:[b,b,b,b];
@@ -3261,6 +3261,35 @@ function beveledFinishGeometry(Three,o){
  geometry.addGroup(start,position.count-start,previous);
  return geometry;
 }
+// Keep Three.js shader locals namespaced: its lighting chunk already declares
+// a ReflectedLight struct named reflectedLight. A conflicting local prevents
+// the whole transparent glass material from compiling.
+function studioGlassShader(shader){
+ shader.fragmentShader=shader.fragmentShader.replace(
+  'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
+  `vec3 vsTowardViewer = normalize(vViewPosition);
+  float vsAngle = abs(dot(normal, vsTowardViewer));
+  float vsFresnel = 0.04 + 0.96 * pow(1.0 - vsAngle, 5.0);
+  vec3 vsReflected = inverseTransformDirection(reflect(-vsTowardViewer, normal), viewMatrix);
+  float vsKey = pow(max(dot(vsReflected, normalize(vec3(-3.0, 4.0, 3.0))), 0.0), 10.0);
+  float vsRim = pow(max(dot(vsReflected, normalize(vec3(4.0, 2.0, -3.0))), 0.0), 22.0);
+  float vsStudioLight = 0.25 * vsKey + 0.32 * vsRim;
+  vec3 vsStudioReflectedLight = vec3(0.84, 0.92, 0.96) * vsStudioLight;
+  gl_FragColor = vec4( outgoingLight * 0.54 + vsStudioReflectedLight, clamp(diffuseColor.a * 0.60 + vsFresnel * 0.56 + vsStudioLight * 0.34, 0.075, 0.68) );`
+ );
+}
+// ExtrudeGeometry groups both caps together. A mirror reflects only its
+// front (+Z); keep the rear coating and the polished perimeter distinct.
+function splitMirrorFaces(geometry){
+ const normal=geometry.attributes.normal;
+ geometry.clearGroups();
+ let previous=-1,start=0;
+ for(let i=0;i<normal.count;i+=3){
+  const z=normal.getZ(i),index=z>.9?0:z<-.9?2:1;
+  if(index!==previous){if(previous>=0)geometry.addGroup(start,i-start,previous);start=i;previous=index;}
+ }
+ if(previous>=0)geometry.addGroup(start,normal.count-start,previous);
+}
 function createMesh(o){
  const Three=T();
  if(o.profileRole==='stairRail'||o.profileRole==='stairRailJoint'){
@@ -3317,34 +3346,24 @@ function createMesh(o){
    envMapIntensity:studio?.8:1.15,depthWrite:!studio||mirror
   });
   if(!mirror&&cadMaterial(o)!=='clear'){const type=cadMaterial(o);material.color.setHex(cadGlassMaterials[type].color);if(type==='frosted'){material.roughness=.65;material.transmission=studio?0:.65;material.opacity=studio?.55:1}else if(type==='smoked'||type==='bronze'){material.opacity=studio?.32:1;material.transmission=studio?0:.78}}
-  if(viewMode==='technical'){material.transmission=0;material.transparent=true;material.opacity=.55;material.depthWrite=false;}
+  if(viewMode==='technical'){material.transmission=0;material.transparent=!mirror;material.opacity=mirror?1:.55;material.depthWrite=mirror;if(mirror)material.roughness=.45;}
   if(studio&&!mirror){
    material.clearcoat=1;
    material.clearcoatRoughness=.045;
-   material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace(
-     'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
-     `vec3 towardViewer = normalize(vViewPosition);
-     float angle = abs(dot(normal, towardViewer));
-     float fresnel = 0.04 + 0.96 * pow(1.0 - angle, 5.0);
-     vec3 reflected = inverseTransformDirection(reflect(-towardViewer, normal), viewMatrix);
-     float key = pow(max(dot(reflected, normalize(vec3(-3.0, 4.0, 3.0))), 0.0), 10.0);
-     float rim = pow(max(dot(reflected, normalize(vec3(4.0, 2.0, -3.0))), 0.0), 22.0);
-     float studioLight = 0.25 * key + 0.32 * rim;
-     vec3 reflectedLight = vec3(0.84, 0.92, 0.96) * studioLight;
-     gl_FragColor = vec4( outgoingLight * 0.54 + reflectedLight, clamp(diffuseColor.a * 0.60 + fresnel * 0.56 + studioLight * 0.34, 0.075, 0.68) );`
-    );
-   };
+   material.onBeforeCompile=studioGlassShader;
   }
-  if(studio&&mirror){
+  if(mirror){
    const rim=new Three.MeshStandardMaterial({color:0x487064,metalness:.63,roughness:.2});
    const back=new Three.MeshStandardMaterial({color:0x303739,roughness:.7});
-   material=geo.type==='ExtrudeGeometry'?[material,rim]:[rim,rim,rim,rim,material,back];
-   if(geo.type==='ExtrudeGeometry')back.dispose();
+   if(geo.type==='ExtrudeGeometry'){splitMirrorFaces(geo);material=[material,rim,back];}
+   else material=[rim,rim,rim,rim,material,back];
   }
   if(studio&&!mirror&&!o.curve){
    const polishedEdge=material.clone();
+   // Neutral green edge for clear glass; retain the tint of colored glass.
    polishedEdge.color.setHex(0x8cb8a6);
+   const finish=cadMaterial(o);
+   if(finish!=='clear')polishedEdge.color.lerp(new Three.Color(cadGlassMaterials[finish].color),.72);
    polishedEdge.opacity=.54;
    polishedEdge.clearcoat=1;
    polishedEdge.roughness=.085;
@@ -3782,9 +3801,15 @@ function finishGS304(model){
   if(!plate&&!screw&&!gasket&&!insert)return;
   if((Array.isArray(mesh.material)?mesh.material:[mesh.material]).some(m=>m?.userData?.vsManualFinish))return;
   for(const original of Array.isArray(mesh.material)?mesh.material:[mesh.material])original.dispose();
-  if(plate)mesh.material=hardwareMaterial(Three,{metalFinish:'satin'});
-  else if(screw)mesh.material=new Three.MeshStandardMaterial({color:0x74787b,metalness:.91,roughness:.26});
-  else mesh.material=new Three.MeshStandardMaterial({color:gasket?0x263e49:0x242728,metalness:0,roughness:.82});
+  if(plate){
+   mesh.material=hardwareMaterial(Three,{metalFinish:'satin'});
+   mesh.material.roughness=.28;
+   mesh.material.envMapIntensity=.9;
+  }else if(screw)mesh.material=new Three.MeshStandardMaterial({color:0x74787b,metalness:.91,roughness:.26,envMapIntensity:.85});
+  else mesh.material=new Three.MeshStandardMaterial({color:gasket?0x263e49:0x242728,metalness:0,roughness:.82,envMapIntensity:.45});
+  // These finish swatches are authored in display sRGB; Three r128 shades in
+  // linear space. Convert just the calibrated preset, not user-authored GLB materials.
+  mesh.material.color.convertSRGBToLinear();
   mesh.userData.calibratedHardware=true;
  });
 }
@@ -3913,6 +3938,7 @@ function disposeStudioResources(roots,source=false){
    }
   }
  });
+ if(typeof brushedRoughness!=='undefined'&&brushedRoughness)borrowed.add(brushedRoughness);
  for(const texture of materialCache.values())borrowed.add(texture);
  for(const maps of porcelainMaterials.values()){borrowed.add(maps.map);borrowed.add(maps.bump)}
  for(const geometry of geometries)geometry.dispose();
@@ -4434,7 +4460,33 @@ function previewDoors(dt){
   if(!state.value&&!state.target)doorPreviews.delete(id);
  }
 }
-function highlight(){requestStudioRender();for(const [id,node] of renderMeshes){node.traverse(v=>{if(v.isMesh&&v.material?.emissive){v.material.emissive.setHex(id===U.selected?0x13798b:0);v.material.emissiveIntensity=id===U.selected&&!v.userData.calibratedHardware?(v.userData.hardwareFinish?.065:.24):0}})}}
+// Preserve material appearance: a selected mesh can contain multiple materials,
+// and imported GLBs can have their own emissive maps/colors.
+const selectionEmissive=new WeakMap();
+function highlight(){
+ const strengths=new Map();
+ for(const [id,node] of renderMeshes)node.traverse(mesh=>{
+  if(!mesh.isMesh)return;
+  const strength=id===U.selected&&!mesh.userData.calibratedHardware?(mesh.userData.hardwareFinish?.065:.24):0;
+  for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+   if(!material?.emissive)continue;
+   strengths.set(material,Math.max(strengths.get(material)||0,strength));
+  }
+ });
+ for(const [material,strength] of strengths){
+  let base=selectionEmissive.get(material);
+  if(!strength){
+   if(base){material.emissive.copy(base.color);material.emissiveIntensity=base.intensity;selectionEmissive.delete(material);}
+   continue;
+  }
+  if(!base){base={color:material.emissive.clone(),intensity:material.emissiveIntensity};selectionEmissive.set(material,base);}
+  const light=base.color.clone().multiplyScalar(base.intensity);
+  light.add(new (T().Color)(0x13798b).multiplyScalar(strength));
+  const intensity=Math.max(1,light.r,light.g,light.b);
+  material.emissive.copy(light.multiplyScalar(1/intensity));material.emissiveIntensity=intensity;
+ }
+ requestStudioRender();
+}
 function positionCamera(){if(!V?.studio)return;const target=orbit.target||new (T().Vector3)(0,1000,0);let camera=V.camera;camera.position.set(target.x+orbit.dist*Math.sin(orbit.az)*Math.cos(orbit.el),target.y+orbit.dist*Math.sin(orbit.el),target.z+orbit.dist*Math.cos(orbit.az)*Math.cos(orbit.el));camera.lookAt(target);camera.updateMatrixWorld();
  const ceiling=V.stairRoom?.userData.ceilingDetails;
  if(ceiling)ceiling.visible=camera.position.y<V.stairRoom.userData.ceilingY-210;

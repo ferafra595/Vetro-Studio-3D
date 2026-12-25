@@ -28,7 +28,7 @@
   }
   function blobGlb(meshes) {
     const views=[], accessors=[], materials=[], gltfMeshes=[], nodes=[], chunks=[];
-    let cursor=0;
+    let cursor=0,normalFallbacks=0;
     function accessor(array, componentType, type, target, min, max) {
       const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
       const start=cursor;
@@ -49,8 +49,27 @@
       const mins=[Infinity,Infinity,Infinity],maxs=[-Infinity,-Infinity,-Infinity];
       for(let i=0;i<p.length;i++) {const axis=i%3;mins[axis]=Math.min(mins[axis],p[i]);maxs[axis]=Math.max(maxs[axis],p[i]);}
       const attributes={POSITION:accessor(positions,5126,'VEC3',34962,mins,maxs)};
+      // glTF requires finite, normalized vertex normals. Do not let a damaged
+      // optional normal array reject a valid STEP solid or flatten its lighting.
+      // Keep the positions/indices unchanged; without valid normals the loader
+      // uses geometric face normals instead of an invented smooth surface.
       const nn=item.attributes?.normal?.array;
-      if(nn){const n=flattenTri(nn);if(n.length===p.length)attributes.NORMAL=accessor(new Float32Array(n),5126,'VEC3',34962);}
+      let normals=null;
+      try{
+        const n=flattenTri(nn);
+        if(n.length===p.length){
+          const normalized=new Float32Array(n.length);
+          let valid=true;
+          for(let i=0;i<n.length;i+=3){
+            const length=Math.hypot(n[i],n[i+1],n[i+2]);
+            if(!Number.isFinite(length)||length<1e-10){valid=false;break}
+            for(let axis=0;axis<3;axis++)normalized[i+axis]=n[i+axis]/length;
+          }
+          if(valid)normals=normalized;
+        }
+      }catch{/* Normals are optional; the mesh geometry is still valid. */}
+      if(normals)attributes.NORMAL=accessor(normals,5126,'VEC3',34962);
+      else normalFallbacks++;
       const ind=accessor(indices,5125,'SCALAR',34963);
       const {role,...pbr}=componentMaterial(item.name,item.color);
       const mat=materials.push({name:String(item.name||'Componente')+' · '+role,pbrMetallicRoughness:pbr,doubleSided:true,extras:{vsMaterialRole:role}})-1;
@@ -68,7 +87,7 @@
     dv.setUint32(off,jsonLength,true);off+=4;dv.setUint32(off,0x4e4f534a,true);off+=4;
     bytes.fill(32,off,off+jsonLength);bytes.set(encoded,off);off+=jsonLength;
     dv.setUint32(off,bin.length,true);off+=4;dv.setUint32(off,0x004e4942,true);off+=4;bytes.set(bin,off);
-    return {bytes,components:nodes.length};
+    return {bytes,components:nodes.length,normalFallbacks};
   }
   function loadOCCT() {
     if(kernelPromise)return kernelPromise;
@@ -89,7 +108,7 @@
     const kernel=await loadOCCT(),res=kernel.ReadStepFile(raw,{linearUnit:'millimeter'});
     if(!res?.success||!Array.isArray(res.meshes))throw Error('STEP non leggibile dal motore CAD');
     const glb=blobGlb(res.meshes);
-    return {bytes:glb.bytes,components:glb.components,warning:'Confronta scala, orientamento e punti di aggancio con il produttore.'};
+    return {bytes:glb.bytes,components:glb.components,warning:"Confronta scala, orientamento e punti di aggancio con il produttore."+(glb.normalFallbacks?" Normali originali assenti o non valide in "+glb.normalFallbacks+" componenti: illuminazione per facce, controlla l’anteprima.":"")};
   }
   function parseDxf(text, requestedLayers=[]) {
     if(/AutoCAD Binary DXF/i.test(text.slice(0,32)))throw Error('DXF binario non supportato; esporta DXF ASCII');

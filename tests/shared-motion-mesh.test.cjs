@@ -213,3 +213,68 @@ test('configured clearance checks both height and footprint, without changing ge
  assert.equal(sharedSweep(a,[b],pivot,1,.01,3).initial,true);
  b.y=14;assert.equal(sharedSweep(a,[b],pivot,1,.01,3).angle,.01);
 });
+
+test('mirror caps and polished perimeter have separate materials without changing geometry',()=>{
+ const split=vm.runInNewContext(range('function splitMirrorFaces(','function createMesh(')+';splitMirrorFaces');
+ const shape=new THREE.Shape();shape.moveTo(-20,-40);shape.lineTo(20,-40);shape.lineTo(20,40);shape.lineTo(-20,40);shape.closePath();
+ const geo=new THREE.ExtrudeGeometry(shape,{depth:6,bevelEnabled:false});
+ const positions=Array.from(geo.attributes.position.array),normals=Array.from(geo.attributes.normal.array);
+ split(geo);
+ assert.deepEqual(Array.from(geo.attributes.position.array),positions);
+ assert.deepEqual(Array.from(geo.attributes.normal.array),normals);
+ assert.deepEqual([...new Set(geo.groups.map(g=>g.materialIndex))].sort(),[0,1,2]);
+ let count=0;
+ for(const g of geo.groups){
+  assert.equal(g.start,count);count+=g.count;
+  for(let i=g.start;i<g.start+g.count;i++){
+   const z=geo.attributes.normal.getZ(i);
+   assert.equal(g.materialIndex,z>.9?0:z<-.9?2:1);
+  }
+ }
+ assert.equal(count,geo.attributes.normal.count);
+});
+
+test('selection highlights every glass material, preserves emissive GLB finishes and restores them exactly',()=>{
+ const selected={selected:null},nodes=new Map(),api=vm.runInNewContext(range('const selectionEmissive=','function positionCamera(')+';highlight',{renderMeshes:nodes,U:selected,T:()=>THREE,requestStudioRender(){}});
+ const face=new THREE.MeshPhysicalMaterial({color:0xffffff,emissive:0x100101,emissiveIntensity:2});
+ const edge=new THREE.MeshPhysicalMaterial({color:0x226666});
+ const original=face.emissive.clone(),oldIntensity=face.emissiveIntensity;
+ const glass=new THREE.Mesh(new THREE.BoxGeometry(10,20,6),[face,edge]),calibrated=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({emissive:0x123456,emissiveIntensity:3}));
+ calibrated.userData.calibratedHardware=true;
+ nodes.set('glass',glass);nodes.set('calibrated',calibrated);
+ api();assert.ok(face.emissive.equals(original));assert.equal(face.emissiveIntensity,oldIntensity);
+ selected.selected='glass';api();assert.ok(edge.emissive.getHex()!==0);assert.ok(!face.emissive.equals(original));
+ const once=face.emissive.clone();api();assert.ok(once.equals(face.emissive),'repeated selection must not accumulate glow');
+ selected.selected='calibrated';api();assert.ok(face.emissive.equals(original));assert.equal(face.emissiveIntensity,oldIntensity);assert.equal(edge.emissive.getHex(),0);
+ assert.equal(calibrated.material.emissive.getHex(),0x123456);assert.equal(calibrated.material.emissiveIntensity,3);
+});
+
+test('studio glass shader extends actual Three.js r128 without redeclaring the reflectedLight struct',()=>{
+ const patch=vm.runInNewContext(range('function studioGlassShader(','// ExtrudeGeometry groups both caps')+';studioGlassShader');
+ const shader={fragmentShader:THREE.ShaderLib.physical.fragmentShader};
+ assert.match(shader.fragmentShader,/ReflectedLight reflectedLight/);
+ patch(shader);
+ assert.match(shader.fragmentShader,/vec3 vsStudioReflectedLight =/);
+ assert.match(shader.fragmentShader,/gl_FragColor = vec4\( outgoingLight \* 0\.54 \+ vsStudioReflectedLight/);
+ assert.doesNotMatch(shader.fragmentShader,/vec3 reflectedLight\s*=/);
+ assert.equal((shader.fragmentShader.match(/gl_FragColor = vec4\(/g)||[]).length,1);
+});
+
+test('rectangular mirror catalog entry builds a rectangle instead of an invalid curved profile',()=>{
+ const buildMirror=vm.runInNewContext(range('function buildMirror(','function build(cat,')+';buildMirror');
+ const objects=[];buildMirror((kind,name,x,y,z,w,h,d,extra)=>{const o={kind,name,x,y,z,w,h,d,...extra};objects.push(o);return o},'rettangolo');
+ const mirror=objects.find(o=>o.kind==='mirror');
+ assert.equal(mirror.w,1100);assert.equal(mirror.h,1700);assert.equal(mirror.d,6);
+ assert.equal(mirror.shape,undefined);assert.equal(mirror.cadProfile,undefined);
+});
+
+test('GS304 calibrated finishes distinguish metal, screws and seals while preserving manual material overrides',()=>{
+ const finish=vm.runInNewContext(range('function finishGS304(','function stationaryPartAtRest(')+';finishGS304',{T:()=>THREE,hardwareMaterial:()=>new THREE.MeshStandardMaterial({color:0x8a9196,metalness:.91,roughness:.32,envMapIntensity:1.15})});
+ const root=new THREE.Group(),make=(name,manual=false)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:0xffffff}));m.name=name;if(manual)m.material.userData.vsManualFinish=true;root.add(m);return m};
+ const plate=make('GS-304-D-B-990-1-S-B P2'),seal=make('Tesnenie - vlozka'),screw=make('M6x16_DIN 7991'),manual=make('GS-304-D-B-990-1-S-B P1',true);
+ const original=manual.material,geometry=plate.geometry;
+ finish(root);
+ assert.equal(plate.geometry,geometry);assert.equal(plate.material.metalness,.91);assert.equal(plate.material.envMapIntensity,.9);
+ assert.equal(seal.material.metalness,0);assert.ok(seal.material.color.r<plate.material.color.r);assert.equal(screw.material.metalness,.91);
+ assert.equal(manual.material,original);
+});
