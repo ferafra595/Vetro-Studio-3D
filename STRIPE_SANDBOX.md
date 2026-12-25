@@ -40,6 +40,10 @@ dati fittizi: non collegare clienti, progetti o carte reali.
    le funzionalità, lo storico e i casi di fallimento/rinnovo/disdetta.
    Una vetreria revocata non può essere riattivata da un webhook.
 
+Il checkout di collaudo imposta esplicitamente managed_payments[enabled]=false
+per evitare conflitti con Managed Payments e usa soltanto pagamenti di prova.
+Non modifica l'impostazione globale dell'account Stripe.
+
 Gli accessi e gli abbonamenti dei test sono associati a vetrerie dedicate
 nello stesso database, con identificatori separati. Pagamenti reali, IVA
 effettiva, fatturazione elettronica SDI, promozioni, upgrade/downgrade con

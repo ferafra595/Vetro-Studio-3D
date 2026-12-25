@@ -708,11 +708,11 @@ test('Stripe Sandbox: six mapped prices, isolated test tenant, signed paid webho
  const fakeKey='sk_test_fakeFixture',secret='whsec_fakeFixture';
  const priceObject=c=>({id:c.price,livemode:false,active:true,currency:'eur',unit_amount:c.amount,type:'recurring',recurring:{interval:c.interval,interval_count:1,usage_type:'licensed'},tax_behavior:'exclusive'});
  const mapping=stripeChoices.find(c=>c.plan==='essential'&&c.interval==='month');
- let session=null,subscription=null,createCount=0,invalidPrice=false,portalCalls=0;
+ let session=null,subscription=null,createCount=0,invalidPrice=false,portalCalls=0,checkoutReject=false,checkoutKeys=[];
  globalThis.fetch=async (input,opts={})=>{
   const url=new URL(input);assert.equal(url.hostname,'api.stripe.com');assert.equal(opts.headers.Authorization,'Bearer '+fakeKey);const p=url.pathname;
   if(p.startsWith('/v1/prices/')){const c=stripeChoices.find(c=>c.price===p.split('/').pop());assert.ok(c);const data=priceObject(c);if(invalidPrice&&c===mapping)data.unit_amount++;return Response.json(data)}
-  if(p==='/v1/checkout/sessions'){createCount++;const body=new URLSearchParams(opts.body);assert.equal(body.get('mode'),'subscription');assert.equal(body.get('line_items[0][price]'),mapping.price);assert.equal(body.get('payment_method_types[0]'),'card');assert.ok(opts.headers['Idempotency-Key']);session={id:'cs_test_fixture',livemode:false,mode:'subscription',status:'open',url:'https://checkout.stripe.com/c/pay/cs_test_fixture',client_reference_id:body.get('client_reference_id'),metadata:{vs_sandbox_key:body.get('metadata[vs_sandbox_key]'),vs_tenant:body.get('metadata[vs_tenant]')},subscription:null,customer:null};return Response.json(session)}
+  if(p==='/v1/checkout/sessions'){createCount++;const body=new URLSearchParams(opts.body);assert.equal(body.get('mode'),'subscription');assert.equal(body.get('line_items[0][price]'),mapping.price);assert.equal(body.get('payment_method_types[0]'),'card');assert.equal(body.get('managed_payments[enabled]'),'false');assert.match(opts.headers['Idempotency-Key'],/^vs-sandbox-v2-/);checkoutKeys.push(opts.headers['Idempotency-Key']);if(checkoutReject)return Response.json({error:{type:'invalid_request_error',code:'parameter_invalid',param:'payment_method_types',message:'private payload not exposed'}},{status:400,headers:{'request-id':'req_fixture_bad'}});session={id:'cs_test_fixture',livemode:false,mode:'subscription',status:'open',url:'https://checkout.stripe.com/c/pay/cs_test_fixture',client_reference_id:body.get('client_reference_id'),metadata:{vs_sandbox_key:body.get('metadata[vs_sandbox_key]'),vs_tenant:body.get('metadata[vs_tenant]')},subscription:null,customer:null};return Response.json(session)}
   if(p==='/v1/checkout/sessions/cs_test_fixture')return Response.json(session);
   if(p==='/v1/subscriptions/sub_fixture')return Response.json(subscription);
   if(p==='/v1/billing_portal/sessions'){portalCalls++;assert.equal(new URLSearchParams(opts.body).get('customer'),'cus_fixture');return Response.json({url:'https://billing.stripe.com/p/session/test_fixture',livemode:false})}
@@ -739,8 +739,11 @@ test('Stripe Sandbox: six mapped prices, isolated test tenant, signed paid webho
   assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'week'})).status,400);
   invalidPrice=true;assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'})).status,502);invalidPrice=false;
   assert.equal(createCount,0);
+  // A legacy attempt failed before the new request format was deployed.
+  await db.prepare("UPDATE vs_stripe_sandbox SET checkout_key='old-cached-error',checkout_status='creating',price_id=? WHERE tenant_id=?").bind(mapping.price,id).run();
+  checkoutReject=true;const rejected=await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'});assert.equal(rejected.status,502);assert.match(rejected.data.error,/req_fixture_bad/);assert.doesNotMatch(rejected.data.error,/private payload/);assert.equal(checkoutKeys[0],'vs-sandbox-v2-old-cached-error');assert.equal((await t('/api/billing/status')).data.checkout_status,'none');checkoutReject=false;
   const checkout=await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'});assert.equal(checkout.status,200,JSON.stringify(checkout.data));assert.match(checkout.data.url,/checkout.stripe.com/);
-  assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'})).status,200);assert.equal(createCount,1);
+  assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'})).status,200);assert.equal(createCount,2);assert.notEqual(checkoutKeys[0],checkoutKeys[1]);
   assert.equal((await t('/api/billing/checkout','POST',{plan:'professional-v2',interval:'month'})).status,409);
   assert.equal((await t('/api/me')).data.planId,'trial-enterprise');
   session.status='complete';session.subscription='sub_fixture';session.customer='cus_fixture';

@@ -32,7 +32,15 @@ async function stripe(env,path,{method='GET',fields={},key}={}){
  const headers={Authorization:'Bearer '+env.STRIPE_TEST_SECRET_KEY,'Stripe-Version':'2025-04-30.basil'};
  if(method==='POST')headers['Content-Type']='application/x-www-form-urlencoded';if(key)headers['Idempotency-Key']=key;
  const response=await fetch('https://api.stripe.com/v1/'+path,{method,headers,body:method==='POST'?new URLSearchParams(fields):undefined,signal:AbortSignal.timeout(15000)});
- const data=await response.json().catch(()=>({}));if(!response.ok)throw Error('Stripe ha rifiutato la richiesta ('+response.status+')');
+ const data=await response.json().catch(()=>({}));if(!response.ok){
+  // Expose only bounded Stripe identifiers, never payloads, credentials or URLs.
+  const safe=v=>typeof v==='string'&&/^[A-Za-z0-9_\[\].-]{1,120}$/.test(v)?v:null;
+  const type=safe(data?.error?.type),code=safe(data?.error?.code),param=safe(data?.error?.param),requestId=safe(response.headers.get('request-id'));
+  const detail=[code,param,requestId].filter(Boolean).join(' · ');
+  const error=new Error('Stripe ha rifiutato la richiesta ('+response.status+')'+(detail?' · '+detail:''));
+  error.stripeStatus=response.status;error.stripeType=type;
+  throw error;
+ }
  return data;
 }
 function validatePrice(price,c){
@@ -68,6 +76,7 @@ export async function stripeSandboxAPI(req,env,u,staffRole){
   if(row.checkout_status==='open'&&row.checkout_url){
    return json({url:row.checkout_url});
   }
+  let checkoutAttemptKey=null;
   try{
    await checkPrice(env,c);
    if(!row.checkout_key||['expired','none'].includes(row.checkout_status)){
@@ -75,14 +84,24 @@ export async function stripeSandboxAPI(req,env,u,staffRole){
     await db.prepare("UPDATE vs_stripe_sandbox SET checkout_key=?,price_id=?,checkout_status='creating',session_id=NULL,checkout_url=NULL,revision=revision+1,updated_at=? WHERE tenant_id=? AND revision=? AND subscription_id IS NULL").bind(key,c.price,iso(),row.tenant_id,row.revision).run();
     row=await sandboxTenant(db,u.tenant_id);if(row.price_id!==c.price||row.subscription_id)return fail(409,'Checkout modificato nel frattempo');
    }
-   const fields={mode:'subscription','line_items[0][price]':c.price,'line_items[0][quantity]':'1','payment_method_types[0]':'card',client_reference_id:row.tenant_id,success_url:publicOrigin+'/?billing=success',cancel_url:publicOrigin+'/?billing=cancel',customer_email:u.email,'metadata[vs_sandbox_key]':row.checkout_key,'metadata[vs_tenant]':row.tenant_id,'subscription_data[metadata][vs_sandbox_key]':row.checkout_key,'subscription_data[metadata][vs_tenant]':row.tenant_id};
-   const session=await stripe(env,'checkout/sessions',{method:'POST',fields,key:'vs-sandbox-'+row.checkout_key});
+   const fields={mode:'subscription','line_items[0][price]':c.price,'line_items[0][quantity]':'1','payment_method_types[0]':'card','managed_payments[enabled]':'false',client_reference_id:row.tenant_id,success_url:publicOrigin+'/?billing=success',cancel_url:publicOrigin+'/?billing=cancel',customer_email:u.email,'metadata[vs_sandbox_key]':row.checkout_key,'metadata[vs_tenant]':row.tenant_id,'subscription_data[metadata][vs_sandbox_key]':row.checkout_key,'subscription_data[metadata][vs_tenant]':row.tenant_id};
+   // The old idempotency key may contain a cached Stripe 400 from Managed Payments.
+   // Version the request key once; retries of this fixed request still share the same key.
+   checkoutAttemptKey=row.checkout_key;
+   const session=await stripe(env,'checkout/sessions',{method:'POST',fields,key:'vs-sandbox-v2-'+row.checkout_key});
    const url=safeStripeURL(session.url,'checkout');
    if(session.livemode!==false||session.mode!=='subscription'||session.client_reference_id!==row.tenant_id||!stripeId(session.id,'cs_test_')||!url)throw Error('Sessione Stripe Sandbox non valida');
    const saved=await db.prepare("UPDATE vs_stripe_sandbox SET session_id=?,checkout_url=?,checkout_status='open',updated_at=?,revision=revision+1 WHERE tenant_id=? AND checkout_key=? AND checkout_status IN ('creating','open') AND subscription_id IS NULL").bind(session.id,url,iso(),row.tenant_id,row.checkout_key).run();
    if(!saved.meta.changes)return fail(409,'Checkout già elaborato: aggiorna la pagina');
    return json({url});
-  }catch(e){return fail(502,e.message)}
+  }catch(e){
+   // A definite invalid request created no session. Allow a new attempt once
+   // the issue is corrected; keep the key on ambiguous network/server errors.
+   if(checkoutAttemptKey&&e.stripeStatus===400&&e.stripeType==='invalid_request_error'){
+    await db.prepare("UPDATE vs_stripe_sandbox SET checkout_key=NULL,checkout_status='none',price_id=NULL,checkout_url=NULL,revision=revision+1,updated_at=? WHERE tenant_id=? AND checkout_key=? AND checkout_status='creating' AND session_id IS NULL AND subscription_id IS NULL").bind(iso(),row.tenant_id,checkoutAttemptKey).run();
+   }
+   return fail(502,e.message)
+  }
  }
  if(p==='/api/billing/expire'&&m==='POST'){
   if(!row.session_id||row.subscription_id)return fail(409,'Nessuna sessione aperta da annullare');
