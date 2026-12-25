@@ -7,7 +7,13 @@ async function api(path,method='GET',body){let res=await fetch('/api'+path,{meth
 let modalReturn=null;
 function openModal(html,onReturn=null){modalReturn=typeof onReturn==='function'?onReturn:null;$('modal').innerHTML='<div><div class="flex"><strong>VetroStudio 3D</strong><button class="btn" onclick="closeModal()">Chiudi ×</button></div>'+html+'</div>';$('modal').classList.remove('hidden')}
 function closeModal(){const back=modalReturn;modalReturn=null;if(back){back();return}$('modal').classList.add('hidden')}
-const planFeature=k=>S.me?.role==='superadmin'||S.me?.capabilities?.[k]===true;
+const planFeature=k=>{
+ if(S.me?.role==='superadmin')return true;
+ const caps=S.me?.capabilities;
+ if(caps?.version===2||typeof caps?.[k]==='boolean')return caps?.[k]===true;
+ // Compatibility with old server responses and clients using the original Enterprise flag.
+ return k==='designer'||caps?.enterprise!==false;
+};
 const commercialFeature=k=>S.me?.capabilities?.version!==2||planFeature(k);
 const formVal=id=>$(id)?.value||'';
 async function init(){try{S.me=await api('/me');showApp()}catch(e){$('auth').classList.remove('hidden');$('loginForm').classList.remove('hidden');try{await api('/health')}catch{$('authMsg').textContent='Servizio temporaneamente non disponibile.'}}}

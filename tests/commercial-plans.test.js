@@ -22,3 +22,10 @@ test('sidebar and deep navigation share the same tier restrictions and employee 
  ctx.me={role:'tenant',staffRole:'commerciale',capabilities:planPolicy('enterprise-v2')};runInContext('S.me=me',ctx);
  assert.equal(runInContext("a4Can('technical')",ctx),false);
 });
+
+test('original Enterprise capability response remains compatible',()=>{
+ const ctx=createContext({window:{addEventListener(){}},console});
+ runInContext(source('app.js')+'\n'+source('control.js'),ctx);
+ runInContext("S.me={role:'tenant',staffRole:'titolare',capabilities:{enterprise:true}}",ctx);
+ assert.equal(runInContext("['production','technicalExport','finance'].every(planFeature)",ctx),true);
+});
