@@ -1,3 +1,4 @@
+import {projectAllowed} from './entitlements.js';
 import {zipFiles,productionLists,packageLimit} from './production-package.js';
 import {offers,offersReady} from './offers.js';
 import {crm,crmReady} from './crm.js';
@@ -157,10 +158,11 @@ export async function business(req,env,u){
    const panel=url.searchParams.get('panel');
    if(panel!==null&&(!valid||Number(url.searchParams.get('revision'))!==p.revision||!decode(plan.panels).some(v=>v.id===panel)))return error('Etichetta superata o lastra non disponibile',409);
    const records=panel===null?await rows('SELECT * FROM vs_production_exports WHERE tenant_id=? AND job_id=? ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET ?',t,j.id,offset):await rows('SELECT * FROM vs_production_exports WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=? AND (panel_id=? OR panel_id IS NULL) ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET ?',t,j.id,p.id,p.revision,panel,offset);
-   return response({available:!!env.TECH_FILES,items:records.slice(0,50).map(r=>({...r,obsolete:obsolete(r)})),next:records.length>50?offset+50:null});
+   return response({available:!!env.TECH_FILES,items:records.slice(0,50).filter(r=>u.capabilities?.version!==2||u.capabilities.technicalExport||r.format==='html').map(r=>({...r,obsolete:obsolete(r)})),next:records.length>50?offset+50:null});
   }
   if(method==='GET'&&archive[2]){
    const r=await query('SELECT * FROM vs_production_exports WHERE tenant_id=? AND job_id=? AND id=?',t,j.id,archive[2]).first();if(!r)return error('Documento non trovato',404);
+   if(u.capabilities?.version===2&&!u.capabilities.technicalExport&&r.format!=='html')return error('Formato non incluso nel piano attivo',403);
    if(!env.TECH_FILES)return error('Archivio R2 non collegato',503);
    const object=await env.TECH_FILES.get(archiveKey(t,r.id));if(!object)return error('File archiviato non disponibile',404);
    const bytes=await object.arrayBuffer();if(bytes.byteLength!==r.size_bytes||await archiveHash(bytes)!==r.sha256)return error('Integrità del documento non verificata',409);
@@ -169,6 +171,7 @@ export async function business(req,env,u){
   if(method!=='POST'||archive[2])return error('Metodo non previsto',405);
   if(!env.TECH_FILES)return error('Archivio R2 non collegato: esportazione non registrata',503);
   const revision=Number(url.searchParams.get('revision')),format=url.searchParams.get('format'),panelId=url.searchParams.get('panel')||null;
+  if(u.capabilities?.version===2&&!u.capabilities.technicalExport&&format!=='html')return error('Formato non incluso nel piano attivo',403);
   if(!Number.isInteger(revision)||!Object.hasOwn(archiveFormats,format))return error('Formato o revisione non validi');
   if(!valid||revision!==p.revision||url.searchParams.get('project')!==p.id)return error('Revisione non più approvata: aggiorna la produzione',409);
   const panels=decode(plan.panels),index=panelId===null?-1:panels.findIndex(v=>v.id===panelId);
@@ -199,8 +202,9 @@ export async function business(req,env,u){
   const result=await business(new Request(new URL('/api/business/'+key,req.url),{method:'GET'}),env,u);
   if(!result.ok)throw Error('Analytics source unavailable: '+key);
   return (await result.json()).items;
- });
+ },u.capabilities);
  if(/^(supplier-bills|supplier-payments|client-tax)(\/|$)/.test(path)){if(path.startsWith('supplier-'))await inventory(db,t,'suppliers','GET',{});return payables(db,t,path,method,x);}
+ if(u.capabilities?.version===2&&!u.capabilities.advancedStock&&path==='stock/moves'&&method==='POST'&&x.kind==='riserva')return error('Riserve non incluse nel piano attivo',403);
  if(/^(stock|suppliers|purchases)(\/|$)/.test(path))return inventory(db,t,path,method,x);
  if(/^(documents|receipts|job-payments|fiscal-profile)(\/|$)/.test(path))return finance(db,t,path,method,x);
  // Link accepted simple glass quotes to their own immutable source; no extra CAD project is necessary.
@@ -315,6 +319,7 @@ export async function business(req,env,u){
  if(path==='jobs'&&method==='GET'){await financeReady(db);return response({items:await rows("SELECT j.*,c.name client_name,COALESCE((SELECT SUM(k.amount_cents) FROM vs_job_costs k WHERE k.tenant_id=j.tenant_id AND k.job_id=j.id),0) cost_cents,COALESCE((SELECT SUM(CASE WHEN v.kind='nota_credito' THEN -v.amount_cents ELSE v.amount_cents END) FROM vs_job_cash v WHERE v.tenant_id=j.tenant_id AND v.job_id=j.id),0) paid_cents FROM vs_jobs j JOIN clients c ON c.id=j.client_id AND c.tenant_id=j.tenant_id WHERE j.tenant_id=? ORDER BY j.created_at DESC",t)});}
  if(path==='jobs'&&method==='POST'){
   const p=await project(txt(x.quote_id));if(!p||!decode(p.model)||!p.client_id)return error('Preventivo valido con cliente obbligatorio');
+  if(!projectAllowed(u.capabilities,p.model))return error('Progettazione non inclusa nel piano attivo',403);
   const customer=await query('SELECT id FROM clients WHERE tenant_id=? AND id=?',t,p.client_id).first();if(!customer)return error('Cliente non trovato');
   const q=decode(p.quote),net=cents(q?.net),gross=cents(q?.total);if(net===null||gross===null||gross<net)return error('Importi preventivo non validi');
   await offersReady(db);
@@ -330,8 +335,8 @@ export async function business(req,env,u){
   if(method==='PATCH'){
    const status=x.status??j.status,allowed=['confermata','progettazione','produzione','pronta','montaggio','completata','annullata'];if(!allowed.includes(status))return error('Stato non valido');
    const due=x.due_date===undefined?j.due_date:x.due_date||null;if(due&&!day(due))return error('Data non valida');
-   const pid=x.project_id===undefined?j.project_id:x.project_id||null; if(pid){const p=await project(pid);if(!p||p.client_id!==j.client_id||decode(p.model)?.type==='glass_quote'&&(p.id!==j.quote_id||p.revision!==j.quote_revision))return error('Seleziona un progetto tecnico dello stesso cliente')}
-   if(['pronta','montaggio','completata'].includes(status)&&u.capabilities?.enterprise!==false&&pid){
+   const pid=x.project_id===undefined?j.project_id:x.project_id||null; if(x.project_id!==undefined&&u.capabilities?.version===2&&!u.capabilities.designer&&pid!==j.project_id)return error('Progettazione non inclusa nel piano attivo',403); if(pid){const p=await project(pid);if(!p||p.client_id!==j.client_id||decode(p.model)?.type==='glass_quote'&&(p.id!==j.quote_id||p.revision!==j.quote_revision))return error('Seleziona un progetto tecnico dello stesso cliente')}
+   if(['pronta','montaggio','completata'].includes(status)&&(u.capabilities?.production??u.capabilities?.enterprise)!==false&&pid){
     const p=pid&&await project(pid);if(!p)return error('Progetto tecnico obbligatorio');
     const panels=productionPanels(decode(p.model));
     const plan=await query('SELECT revision FROM vs_production_plans WHERE tenant_id=? AND job_id=? AND project_id=? AND revision=?',t,j.id,p.id,p.revision).first();if(!plan)return error('Approva prima la revisione tecnica nel centro produzione',409);

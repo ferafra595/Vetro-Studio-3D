@@ -58,7 +58,7 @@ function open(fittingId=null){const o=window.VSCADBridge?.selected();if(!o){if(w
  s.fittingId=s.fittings.some(f=>f.id===fittingId)?fittingId:null;
  s.initialSnapshot=snapshot();
 
- document.body.appendChild(el);document.body.classList.add('cad-open');bind();window.VS.saveState();fit()}
+ document.body.appendChild(el);document.body.classList.add('cad-open');if(typeof commercialFeature==='function'&&!commercialFeature('technicalExport'))el.querySelector('#cadDxf').hidden=true;bind();window.VS.saveState();fit()}
 function close(){document.body.classList.remove('cad-open');$('cadRoot')?.remove();s=null}
 function panelManager(mode){
  const bridge=window.VSCADBridge;

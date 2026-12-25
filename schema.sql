@@ -58,3 +58,9 @@ CREATE TABLE IF NOT EXISTS vs_production_profiles (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, archived_at TEXT
 );
 CREATE INDEX IF NOT EXISTS vs_production_profiles_tenant ON vs_production_profiles(tenant_id,archived_at,material,thickness);
+
+-- New offers; legacy contract rows remain unchanged.
+INSERT OR IGNORE INTO plans(id,name,monthly,yearly,max_projects,features) VALUES
+('essential','Essential',49,490,0,'{"commercialVersion":2,"level":1}'),
+('professional-v2','Professional',99,990,0,'{"commercialVersion":2,"level":2}'),
+('enterprise-v2','Enterprise',149,1490,0,'{"commercialVersion":2,"level":3}');

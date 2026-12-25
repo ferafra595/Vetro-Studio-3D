@@ -31,7 +31,7 @@ export async function crm(db,u,path,method,x){
  finance={documents,net:fiscal.reduce((a,d)=>a+sign(d)*d.net_cents,0),paid:(await q("SELECT COALESCE(SUM(CASE WHEN v.kind='nota_credito' THEN -v.amount_cents ELSE v.amount_cents END),0) n FROM vs_job_cash v JOIN vs_jobs j ON j.tenant_id=v.tenant_id AND j.id=v.job_id WHERE j.tenant_id=? AND j.client_id=?",t,c.id).first()).n,residual:fiscal.filter(d=>d.kind!=='nota_credito').reduce((a,d)=>a+Math.max(0,d.gross_cents-d.paid_cents-d.credited_cents),0),cost};
  }
  await offersReady(db);const offers=await rows("SELECT o.id,o.quote_id,o.revision,o.status,o.expires_on,o.deposit_cents,p.revision current_revision,EXISTS(SELECT 1 FROM vs_jobs j WHERE j.tenant_id=o.tenant_id AND j.quote_id=o.quote_id) job_exists FROM vs_offers o LEFT JOIN projects p ON p.tenant_id=o.tenant_id AND p.id=o.quote_id WHERE o.tenant_id=? AND o.client_id=? ORDER BY o.created_at DESC,o.id DESC",t,c.id);
- return out({offers:offers.map(o=>({...o,state:offerState(o,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}))})),client:c,profile:profile||{kind:'privato',stage:'attivo'},contacts,deals,activities,projects,jobs,agenda,finance});
+ return out({offers:offers.map(o=>({...o,state:offerState(o,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}))})),client:c,profile:profile||{kind:'privato',stage:'attivo'},contacts,deals,activities,projects:projects.filter(p=>u.capabilities?.version!==2||u.capabilities.designer||p.type==='glass_quote'),jobs,agenda,finance});
  }
  if(cm[2]==='profile'&&method==='PATCH'){
  if(!kinds.includes(x.kind)||!['potenziale','attivo','inattivo'].includes(x.stage))return bad('Tipologia o stato non valido');

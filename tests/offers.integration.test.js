@@ -553,3 +553,85 @@ test('3D offer snapshot uses the individual panel thickness, retaining legacy fo
  assert.equal(snap.gross_cents,51456);
  assert.equal(snap.items[0].width,900);assert.equal(snap.items[0].height,2050);
 });
+
+test('commercial tiers: initial prices, direct API access, shared records and tenant isolation',async()=>{
+ const {db,call}=await fixture();
+ try{
+  const catalog=await db.prepare("SELECT id,monthly,yearly FROM plans WHERE id IN ('essential','professional-v2','enterprise-v2') ORDER BY monthly").all();
+  assert.deepEqual(catalog.results.map(p=>[p.id,p.monthly,p.yearly]),[['essential',49,490],['professional-v2',99,990],['enterprise-v2',149,1490]]);
+  await db.prepare("INSERT INTO projects(id,tenant_id,client_id,title,status,model,quote) VALUES('pa','ta','ca','Progetto tecnico','bozza',?,?)").bind(JSON.stringify({type:'doccia',objects:[]}),quote).run();
+  const select=async id=>db.prepare("UPDATE tenants SET plan_id=? WHERE id='ta'").bind(id).run();
+  await select('essential');
+  let r=await call('/api/me');assert.equal(r.data.capabilities.designer,false);assert.equal(r.data.capabilities.finance,true);
+  for(const path of ['/api/clients','/api/business/jobs','/api/business/agenda','/api/business/documents','/api/business/stock','/api/business/analytics','/api/business/crm/clients/ca','/api/business/stock/quote-catalogue']){
+   r=await call(path);assert.equal(r.status,200,path+': '+JSON.stringify(r.data));
+  }
+  assert.deepEqual((await call('/api/projects')).data.items.map(p=>p.id),['qa']);
+  assert.equal((await call('/api/projects/pa')).status,403);
+  assert.equal((await call('/api/projects/pa','PATCH',{title:'Bloccato'})).status,403);
+  assert.equal((await call('/api/projects/pa','DELETE')).status,403);
+  assert.equal((await call('/api/projects','POST',{title:'3D',model:{type:'doccia'}})).status,403);
+  assert.equal((await call('/api/business/offers/preview/pa')).status,403);
+  assert.equal((await call('/api/business/jobs','POST',{quote_id:'pa'})).status,403);
+  assert.equal((await call('/api/business/offers','POST',{quote_id:'pa',expires_on:today(30),deposit:0})).status,403);
+  assert.equal((await call('/api/business/analytics')).data.jobs,undefined);
+  for(const path of ['/api/business/production','/api/business/operations','/api/production-profiles','/api/business/stock/reservations','/api/business/stock/cut-candidates','/api/technical-accessories','/api/backup/files'])assert.equal((await call(path)).status,403,path);
+  const created=await call('/api/projects','POST',{title:'Nuovo preventivo',client_id:'ca',status:'bozza',model:JSON.parse(model),quote:JSON.parse(quote)});assert.equal(created.status,200,JSON.stringify(created.data));
+  assert.equal((await call('/api/business/jobs','POST',{quote_id:'qa'})).status,200);
+  assert.equal((await call('/api/projects/qb')).status,404);
+  await select('professional-v2');
+  assert.equal((await call('/api/me')).data.capabilities.cad,true);
+  assert.equal((await call('/api/projects/pa')).status,200);
+  assert.equal((await call('/api/business/production')).status,200);
+  assert.equal((await call('/api/business/stock/reservations')).status,200);
+  assert.equal((await call('/api/business/analytics')).data.jobs.length,1);
+  for(const [path,method] of [['/api/export-dwg','POST'],['/api/technical-accessories','GET'],['/api/business/stock/cut-candidates','GET'],['/api/business/production/x/package','POST']])assert.equal((await call(path,method,method==='POST'?{}:undefined)).status,403,path);
+  await select('enterprise-v2');assert.equal((await call('/api/me')).data.capabilities.technicalExport,true);
+  assert.equal((await call('/api/technical-accessories')).status,200);
+  assert.equal((await call('/api/business/stock/cut-candidates')).status,200);
+  await select('professional');assert.equal((await call('/api/me')).data.capabilities.version,1);assert.equal((await call('/api/projects/pa')).status,200);
+  assert.equal((await db.prepare("SELECT monthly FROM plans WHERE id='professional'").first()).monthly,49);
+  assert.equal((await call('/api/me','GET',undefined,'session-b')).data.planId,'enterprise');
+ }finally{db.sqlite.close()}
+});
+
+test('all three commercial plans support public offer acceptance, including cumulative offers',async()=>{
+ for(const id of ['essential','professional-v2','enterprise-v2']){
+  const {db,call,publish,pub}=await fixture();
+  try{
+   await db.prepare("UPDATE tenants SET plan_id=? WHERE id='ta'").bind(id).run();
+   const a=await publish();assert.equal(a.status,200,id+': '+JSON.stringify(a.data));
+   assert.equal((await pub(a.data.token,'view')).data.canRespond,true,id);
+   const accepted=await pub(a.data.token,'accept',{name:'Cliente A',confirm:true});assert.equal(accepted.status,200,id+': '+JSON.stringify(accepted.data));
+   for(const key of ['q2','q3'])await db.prepare("INSERT INTO projects(id,tenant_id,client_id,title,status,model,quote) VALUES(?,'ta','ca','Vetrata','bozza',?,?)").bind(key,model,quote).run();
+   const g=await call('/api/business/offers/group','POST',{project_ids:['q2','q3'],client_id:'ca',title:'Cumulativo',expires_on:today(30),deposit:0});
+   assert.equal(g.status,200,id+': '+JSON.stringify(g.data));
+   const b=await pub(g.data.token,'accept',{name:'Cliente A',confirm:true});assert.equal(b.status,200,id+': '+JSON.stringify(b.data));
+  }finally{db.sqlite.close()}
+ }
+});
+
+test('superadmin seeds offers safely on an existing database; plan changes take effect on existing sessions',async()=>{
+ const {db,call}=await fixture();
+ try{
+  await db.prepare("DELETE FROM plans WHERE id IN ('essential','professional-v2','enterprise-v2')").run();
+  await db.prepare("INSERT INTO users(id,email,password_salt,password_hash,role) VALUES('admin','admin@example.test','s','h','superadmin')").run();
+  await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash('admin-session'),'admin',new Date(Date.now()+86400000).toISOString()).run();
+  const a=(p,m='GET',b)=>call(p,m,b,'admin-session');
+  const plans=await a('/api/plans');assert.equal(plans.status,200);assert.equal(plans.data.items.filter(p=>p.commercial).length,3);
+  assert.equal((await a('/api/plans')).data.items.length,5);
+  assert.equal((await a('/api/tenants/ta','PATCH',{name:'Vetreria invariata'})).status,200);
+  assert.equal((await call('/api/me')).data.planId,'enterprise');
+  assert.equal((await a('/api/tenants/ta','PATCH',{plan_id:'bogus'})).status,400);
+  assert.equal((await call('/api/tenants/ta','PATCH',{plan_id:'enterprise-v2'})).status,403);
+  assert.equal((await a('/api/tenants/ta','PATCH',{plan_id:'essential'})).status,200);
+  assert.equal((await call('/api/me')).data.planId,'essential');
+  assert.equal((await call('/api/business/production')).status,403);
+  assert.equal((await a('/api/tenants/ta','PATCH',{plan_id:'professional-v2'})).status,200);
+  assert.equal((await call('/api/business/production')).status,200);
+  assert.equal((await call('/api/me','GET',undefined,'session-b')).data.planId,'enterprise');
+  assert.equal((await db.prepare("SELECT yearly FROM plans WHERE id='enterprise'").first()).yearly,1788);
+  const request=await call('/api/signup-request','POST',{company:'Vetreria nuova',email:'new@example.test',plan_id:'professional-v2'},null);
+  assert.equal(request.status,200);assert.match((await a('/api/signup-requests')).data.items[0].note,/Professional/);
+ }finally{db.sqlite.close()}
+});

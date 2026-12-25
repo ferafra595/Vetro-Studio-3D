@@ -325,7 +325,7 @@ async function picker(beforeOpen,onDone,focusId=null){
  const owner=window.VSTechBridge?.selected();
  if(!owner)return notify('Seleziona prima una lastra');
  try{
-  let items=[];try{items=(await request('/technical-accessories')).items||[]}catch(e){notify('Libreria tecnica non disponibile: puoi usare gli accessori standard')}
+  let items=[];try{if(typeof commercialFeature!=='function'||commercialFeature('technical'))items=(await request('/technical-accessories')).items||[]}catch(e){notify('Libreria tecnica non disponibile: puoi usare gli accessori standard')}
   if(window.VSTechBridge.selected()?.id!==owner.id)return;
   const compatible=[...standardAccessories(),...items];
   const existing=window.VSTechBridge.mounted(owner.id);
