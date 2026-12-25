@@ -1,3 +1,4 @@
+import {TRIAL_PLAN,accessReady,trialWindow,trialInfo} from './access-lifecycle.js';
 import {productionProfilesAPI} from './production-profiles.js';
 import {inventoryReady,technicalStockStatements} from './inventory.js';
 import {publicOffer} from './offers.js';
@@ -21,7 +22,7 @@ async function setPass(pass){let salt=b64(crypto.getRandomValues(new Uint8Array(
 function cookie(token){return `vs_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800`}
 const fail=(s,msg)=>json({error:msg},s);
 async function auth(req,env){const token=req.headers.get('cookie')?.match(/(?:^|;\s*)vs_session=([^;]+)/)?.[1];if(!token)return null;const row=await env.DB.prepare('SELECT u.id,u.tenant_id,u.email,u.role,u.active,t.status tenant_status,t.name tenant_name,t.plan_id,t.ends_at FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN tenants t ON t.id=u.tenant_id WHERE s.token_hash=? AND s.expires_at>?').bind(await sha(token),iso()).first();if(!row||!row.active||(row.role==='tenant'&&(!row.tenant_id||!['active','paused'].includes(row.tenant_status))))return null;return row}
-async function begin(req,env,user){const token=hex(crypto.getRandomValues(new Uint8Array(32)));let expires=new Date(Date.now()+7*86400000).toISOString();await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await sha(token),user.id,expires).run();return json({ok:true,role:user.role,tenantId:user.tenant_id},200, {'set-cookie':cookie(token)})}
+async function begin(req,env,user){const token=hex(crypto.getRandomValues(new Uint8Array(32)));const expires=new Date(Date.now()+7*86400000).toISOString();const result=await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) SELECT ?,u.id,? FROM users u LEFT JOIN tenants t ON t.id=u.tenant_id WHERE u.id=? AND u.active=1 AND (u.role='superadmin' OR t.status IN ('active','paused'))").bind(await sha(token),expires,user.id).run();if(!result.meta.changes)return fail(403,'Accesso non disponibile');return json({ok:true,role:user.role,tenantId:user.tenant_id},200,{'set-cookie':cookie(token)})}
 const parse=async req=>{try{return await req.json()}catch{return {}}};
 const num=x=>Number.isFinite(Number(x))?Number(x):0;
 const textv=(v,l=10000)=>String(v??'').slice(0,l);
@@ -33,7 +34,16 @@ async function handle(req,env){const url=new URL(req.url),p=url.pathname,method=
 if(p==='/api/health')return json({ok:true,service:'VetroStudio 3D',time:iso()});
 if(p==='/api/setup-status')return json({needsSetup:false,adminConfigured:!!(env.SUPER_ADMIN_EMAIL&&env.SUPER_ADMIN_PASSWORD)});
 if(p==='/api/bootstrap')return fail(404,'Endpoint disattivato');
-if(p==='/api/signup-request'&&method==='POST'){const x=await parse(req);if(x.plan_id!==undefined&&!isCommercialPlan(x.plan_id))return fail(400,'Piano non valido');if(!String(x.email||'').includes('@')||!String(x.company||'').trim())return fail(400,'Ragione sociale ed email valide sono obbligatorie');await env.DB.prepare('INSERT INTO signup_requests(id,company,email,vat,phone,note) VALUES(?,?,?,?,?,?)').bind(uid(),textv(x.company,160),textv(x.email,200),textv(x.vat,60),textv(x.phone,80),textv((isCommercialPlan(x.plan_id)?'Piano richiesto: '+commercialPlans.find(p=>p.id===x.plan_id).name+' · ':'')+String(x.note||''),500)).run();return json({ok:true,message:'Richiesta inviata'})}
+if(p==='/api/signup-request'&&method==='POST'){
+ const x=await parse(req),mode=x.mode??'paid',planId=x.plan_id??'essential',email=String(x.email||'').trim().toLowerCase(),company=String(x.company||'').trim();
+ if(!['trial','paid'].includes(mode)||!isCommercialPlan(planId))return fail(400,'Piano o modalità non validi');
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>200||!company||company.length>160)return fail(400,'Ragione sociale ed email valide sono obbligatorie');
+ await accessReady(env.DB);const id=uid();
+ await env.DB.batch([
+  env.DB.prepare('INSERT INTO signup_requests(id,company,email,vat,phone,note) VALUES(?,?,?,?,?,?)').bind(id,company,email,textv(x.vat,60),textv(x.phone,80),textv((mode==='trial'?'Prova Enterprise 14 giorni · ':'')+'Piano richiesto: '+commercialPlans.find(p=>p.id===planId).name+' · '+String(x.note||''),500)),
+  env.DB.prepare('INSERT INTO vs_signup_intents(request_id,mode,requested_plan) VALUES(?,?,?)').bind(id,mode,planId)
+ ]);return json({ok:true,message:'Richiesta inviata'})
+}
 if(p==='/api/login'&&method==='POST'){
  const x=await parse(req),email=String(x.email||'').trim().toLowerCase(),password=String(x.password||'');
  if(!email||!password)return fail(400,'Credenziali richieste');
@@ -54,18 +64,18 @@ if(p==='/api/login'&&method==='POST'){
  if(!row||!row.active)return fail(401,'Credenziali non valide');
  if(!(await safeEqual(await passhash(password,row.password_salt),row.password_hash)))return fail(401,'Credenziali non valide');
  const t=await env.DB.prepare('SELECT status FROM tenants WHERE id=?').bind(row.tenant_id).first();
- if(!t||t.status==='blocked')return fail(403,'Account sospeso: contatta il supporto');
+ if(!t||!['active','paused'].includes(t.status))return fail(403,'Accesso non disponibile: contatta il supporto');
  return await begin(req,env,row);
 }
 if(p==='/api/public/offer')return publicOffer(req,env,ensureOfferBusiness,ensureOfferCrm);
 const u=await auth(req,env);if(!u)return fail(401,'Sessione non valida. Effettua l’accesso.');
-if(u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}))&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Account in sola lettura: abbonamento sospeso');
+if(u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),u.plan_id)&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,u.plan_id===TRIAL_PLAN?'Prova scaduta o sospesa: account in sola lettura':'Account in sola lettura: abbonamento sospeso');
 if(u.role==='tenant'){
  const plan=await env.DB.prepare('SELECT name,features,enabled FROM plans WHERE id=?').bind(u.plan_id||'professional').first();
  let features={};try{features=JSON.parse(plan?.features||'{}')}catch{}
- u.capabilities=planPolicy(u.plan_id,features);u.plan_name=plan?.name||null;
+ u.capabilities=planPolicy(u.plan_id,features);u.plan_name=u.plan_id===TRIAL_PLAN?'Prova Enterprise':plan?.name||null;
  if(!planAllows(u.capabilities,p,method))return fail(403,'Funzionalità non inclusa nel piano attivo');
- if(plan&& !plan.enabled && !['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Piano disabilitato: accesso in sola lettura');
+ if(u.plan_id!==TRIAL_PLAN&&plan&& !plan.enabled && !['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,'Piano disabilitato: accesso in sola lettura');
  u.staff_role=await staffRole(env.DB,u);
  if(!allowed(u.staff_role,p,method))return fail(403,'Permessi insufficienti per questa operazione');
  if(/^\/api\/business\/(staff|activity)(\/|$)/.test(p))return staffAPI(req,env,u,{json,fail,uid,setPass,audit,parse});
@@ -190,16 +200,78 @@ if(p.startsWith('/api/technical-accessories')){
  }
  return fail(405,'Metodo non supportato');
 }
-if(p==='/api/me')return json({id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,capabilities:u.capabilities||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,planName:u.plan_name||null,tenantStatus:u.tenant_status,endsAt:u.ends_at});
+if(p==='/api/me')return json({id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,capabilities:u.capabilities||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,planName:u.plan_name||null,tenantStatus:u.tenant_status,endsAt:u.ends_at,trial:u.plan_id===TRIAL_PLAN?trialInfo(u.ends_at):null,readOnly:u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),u.plan_id)});
 if(p==='/api/logout'&&method==='POST'){const token=req.headers.get('cookie')?.match(/vs_session=([^;]+)/)?.[1];if(token)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(token)).run();return json({ok:true},200,{'set-cookie':'vs_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'})}
 if(p==='/api/account/password'&&method==='POST'){if(u.role==='superadmin')return fail(403,'Modifica le credenziali SUPER ADMIN dai segreti Cloudflare');const x=await parse(req);if(typeof x.current!=='string'||typeof x.next!=='string'||x.next.length<12||x.next.length>128)return fail(400,'Password nuova di 12–128 caratteri obbligatoria');const row=await env.DB.prepare('SELECT password_salt,password_hash FROM users WHERE id=?').bind(u.id).first();if(!await safeEqual(await passhash(x.current,row.password_salt),row.password_hash))return fail(403,'Password attuale errata');const [salt,hash]=await setPass(x.next);await env.DB.batch([env.DB.prepare('UPDATE users SET password_salt=?,password_hash=? WHERE id=?').bind(salt,hash,u.id),env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(u.id,await sha(req.headers.get('cookie')?.match(/(?:^|;\s*)vs_session=([^;]+)/)?.[1]||''))]);await audit(env,u,'password.changed');return json({ok:true})}
-if(p==='/api/signup-requests'&&u.role==='superadmin'&&method==='GET')return json({items:(await env.DB.prepare('SELECT * FROM signup_requests ORDER BY created_at DESC LIMIT 300').all()).results});
-const signMatch=p.match(/^\/api\/signup-requests\/([\w-]+)$/);if(signMatch&&u.role==='superadmin'&&method==='PATCH'){const x=await parse(req);if(!['pending','reviewed','rejected'].includes(x.status))return fail(400,'Stato non valido');await env.DB.prepare('UPDATE signup_requests SET status=? WHERE id=?').bind(x.status,signMatch[1]).run();return json({ok:true})}
+if(p==='/api/signup-requests'&&u.role==='superadmin'&&method==='GET'){await accessReady(env.DB);return json({items:(await env.DB.prepare('SELECT r.*,i.mode,i.requested_plan,i.activated_tenant FROM signup_requests r LEFT JOIN vs_signup_intents i ON i.request_id=r.id ORDER BY r.created_at DESC LIMIT 300').all()).results})}
+const signMatch=p.match(/^\/api\/signup-requests\/([\w-]+)$/);if(signMatch&&u.role==='superadmin'&&method==='PATCH'){const x=await parse(req);if(!['pending','reviewed','rejected'].includes(x.status))return fail(400,'Stato non valido');const result=await env.DB.prepare('UPDATE signup_requests SET status=? WHERE id=? AND status<>\'activated\'').bind(x.status,signMatch[1]).run();return result.meta.changes?json({ok:true}):fail(409,'Richiesta non modificabile')}
 if(p==='/api/plans'&&method==='GET'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');await ensureCommercialPlans(env.DB);const items=(await env.DB.prepare('SELECT * FROM plans ORDER BY monthly,created_at').all()).results;return json({items:items.map(p=>({...p,commercial:isCommercialPlan(p.id)}))})}
-if(p==='/api/plans'&&method==='POST'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=x.id||uid();if(!x.name)return fail(400,'Nome obbligatorio');await env.DB.prepare('INSERT INTO plans(id,name,monthly,yearly,max_projects,enabled,features) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,monthly=excluded.monthly,yearly=excluded.yearly,max_projects=excluded.max_projects,enabled=excluded.enabled,features=excluded.features').bind(id,textv(x.name,120),num(x.monthly),num(x.yearly),isCommercialPlan(id)?0:num(x.max_projects),x.enabled===false?0:1,JSON.stringify(isCommercialPlan(id)?{commercialVersion:2,level:commercialPlans.find(p=>p.id===id).level}:x.features||{})).run();await audit(env,u,'plan.upsert',id);return json({ok:true,id})}
-if(p==='/api/tenants'&&method==='GET'){await staffRole(env.DB,{id:'',tenant_id:''});if(u.role!=='superadmin')return fail(403,'Non autorizzato');return json({items:(await env.DB.prepare('SELECT t.*,u.email login_email FROM tenants t LEFT JOIN users u ON u.tenant_id=t.id AND NOT EXISTS(SELECT 1 FROM vs_staff s WHERE s.user_id=u.id) ORDER BY t.created_at DESC').all()).results})}
-if(p==='/api/tenants'&&method==='POST'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');let x=await parse(req);await ensureCommercialPlans(env.DB);x.plan_id=x.plan_id||'essential';if(!isCommercialPlan(x.plan_id)||!(await env.DB.prepare('SELECT enabled FROM plans WHERE id=?').bind(x.plan_id).first())?.enabled)return fail(400,'Seleziona un piano commerciale attivo');if(!x.name||!x.email||!x.password)return fail(400,'Ragione sociale, email e password obbligatorie');const id=uid(),userId=uid(),[salt,hash]=await setPass(x.password);try{await env.DB.batch([env.DB.prepare('INSERT INTO tenants(id,name,email,phone,address,vat,plan_id,status,ends_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,textv(x.name,160),textv(x.email,200),textv(x.phone,70),textv(x.address,250),textv(x.vat,40),x.plan_id,'active',x.ends_at||null),env.DB.prepare("INSERT INTO users(id,tenant_id,email,password_salt,password_hash,role) VALUES(?,?,?,?,?,'tenant')").bind(userId,id,String(x.email).toLowerCase(),salt,hash)]);await audit(env,u,'tenant.create',id);return json({ok:true,id})}catch(e){return fail(400,'Creazione fallita: email già presente o dati non validi')}}
-const tmatch=p.match(/^\/api\/tenants\/([^/]+)$/);if(tmatch&&method==='PATCH'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=tmatch[1];const t=await env.DB.prepare('SELECT * FROM tenants WHERE id=?').bind(id).first();if(!t)return fail(404,'Vetreria non trovata');if(x.plan_id!==undefined&&x.plan_id!==t.plan_id){await ensureCommercialPlans(env.DB);if(!isCommercialPlan(x.plan_id)||!(await env.DB.prepare('SELECT enabled FROM plans WHERE id=?').bind(x.plan_id).first())?.enabled)return fail(400,'Seleziona un piano commerciale attivo')}await env.DB.prepare('UPDATE tenants SET name=?,status=?,plan_id=?,ends_at=?,phone=?,address=?,vat=? WHERE id=?').bind(textv(x.name??t.name,160),x.status??t.status,x.plan_id??t.plan_id,x.ends_at===undefined?t.ends_at:x.ends_at,textv(x.phone??t.phone,70),textv(x.address??t.address,250),textv(x.vat??t.vat,40),id).run();await audit(env,u,'tenant.update',id);return json({ok:true})}
+if(p==='/api/plans'&&method==='POST'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=x.id||uid();if(!x.name||id===TRIAL_PLAN)return fail(400,'Piano non valido');await env.DB.prepare('INSERT INTO plans(id,name,monthly,yearly,max_projects,enabled,features) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,monthly=excluded.monthly,yearly=excluded.yearly,max_projects=excluded.max_projects,enabled=excluded.enabled,features=excluded.features').bind(id,textv(x.name,120),num(x.monthly),num(x.yearly),isCommercialPlan(id)?0:num(x.max_projects),x.enabled===false?0:1,JSON.stringify(isCommercialPlan(id)?{commercialVersion:2,level:commercialPlans.find(p=>p.id===id).level}:x.features||{})).run();await audit(env,u,'plan.upsert',id);return json({ok:true,id})}
+if(p==='/api/tenants'&&method==='GET'){
+ if(u.role!=='superadmin')return fail(403,'Non autorizzato');await staffRole(env.DB,{id:'',tenant_id:''});await accessReady(env.DB);
+ const {results}=await env.DB.prepare("SELECT t.*,u.email login_email, tr.started_at trial_started_at,tr.ends_at trial_ends_at,tr.converted_at trial_converted_at,tr.requested_plan trial_requested_plan,(SELECT COUNT(*) FROM users a WHERE a.tenant_id=t.id AND a.role='tenant' AND a.active=1) active_users,(SELECT MAX(created_at) FROM audit a WHERE a.tenant_id=t.id AND a.action='tenant.access_revoked') revoked_at FROM tenants t LEFT JOIN users u ON u.tenant_id=t.id AND u.role='tenant' AND NOT EXISTS(SELECT 1 FROM vs_staff s WHERE s.user_id=u.id) LEFT JOIN vs_access_trials tr ON tr.tenant_id=t.id ORDER BY t.created_at DESC").all();
+ return json({items:results.map(t=>({...t,trial:t.plan_id===TRIAL_PLAN?trialInfo(t.ends_at):null}))})
+}
+if(p==='/api/tenants'&&method==='POST'){
+ if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req);await ensureCommercialPlans(env.DB);await accessReady(env.DB);
+ const trial=x.mode==='trial',planId=trial?TRIAL_PLAN:x.plan_id||'essential',requestedPlan=x.plan_id||'essential',email=String(x.email||'').trim().toLowerCase(),name=String(x.name||'').trim(),password=typeof x.password==='string'?x.password:'',requestId=x.request_id||null;
+ if(x.mode!==undefined&&!['trial','paid'].includes(x.mode))return fail(400,'Modalità non valida');
+ if(!isCommercialPlan(requestedPlan)||!trial&&!(await env.DB.prepare('SELECT enabled FROM plans WHERE id=?').bind(planId).first())?.enabled)return fail(400,'Seleziona un piano commerciale attivo');
+ if(!name||name.length>160||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>200||password.length<12||password.length>128)return fail(400,'Ragione sociale, email valida e password di 12–128 caratteri obbligatorie');
+ const day=x.ends_at||null;if(!trial&&day&&!/^\d{4}-\d{2}-\d{2}$/.test(day))return fail(400,'Scadenza non valida');
+ if(requestId){const r=await env.DB.prepare("SELECT r.email,r.status,i.mode,i.requested_plan,i.activated_tenant FROM signup_requests r JOIN vs_signup_intents i ON i.request_id=r.id WHERE r.id=?").bind(requestId).first();if(!trial||!r||!['pending','reviewed'].includes(r.status)||r.mode!=='trial'||r.activated_tenant||r.email.toLowerCase()!==email||r.requested_plan!==requestedPlan)return fail(409,'Richiesta di prova non attivabile');}
+ // Email remains reserved even after permanent revocation, preserving identity and preventing a second trial.
+ if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return fail(409,'Email già associata a una vetreria, anche archiviata');
+ const id=uid(),userId=uid(),[salt,hash]=await setPass(password),window=trial?trialWindow():null,endsAt=trial?window.endsAt:day;
+ const statements=[
+  env.DB.prepare('INSERT INTO tenants(id,name,email,phone,address,vat,plan_id,status,ends_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,name,email,textv(x.phone,70),textv(x.address,250),textv(x.vat,40),planId,'active',endsAt),
+  env.DB.prepare("INSERT INTO users(id,tenant_id,email,password_salt,password_hash,role) VALUES(?,?,?,?,?,'tenant')").bind(userId,id,email,salt,hash)
+ ];
+ if(trial){
+  statements.push(env.DB.prepare('INSERT INTO vs_access_trials(tenant_id,request_id,requested_plan,started_at,ends_at) VALUES(?,?,?,?,?)').bind(id,requestId,requestedPlan,window.startedAt,window.endsAt));
+  if(requestId){statements.push(env.DB.prepare('UPDATE vs_signup_intents SET activated_tenant=? WHERE request_id=? AND activated_tenant IS NULL').bind(id,requestId),env.DB.prepare("UPDATE signup_requests SET status='activated' WHERE id=?").bind(requestId))}
+ }
+ statements.push(env.DB.prepare('INSERT INTO audit(id,actor_id,tenant_id,action,details) VALUES(?,?,?,?,?)').bind(uid(),u.id,id,trial?'tenant.trial_started':'tenant.create',trial?JSON.stringify(window):''));
+ try{await env.DB.batch(statements);return json({ok:true,id,trial:trial?trialInfo(endsAt):null})}catch(e){return fail(409,'Creazione non riuscita: email o richiesta già utilizzata, oppure dati non validi')}
+}
+const revokeMatch=p.match(/^\/api\/tenants\/([\w-]+)\/revoke-access$/);
+if(revokeMatch&&method==='POST'){
+ if(u.role!=='superadmin')return fail(403,'Non autorizzato');const id=revokeMatch[1],x=await parse(req);
+ if(x.confirm!==id)return fail(400,'Conferma esplicita obbligatoria');await accessReady(env.DB);
+ const t=await env.DB.prepare('SELECT id,status FROM tenants WHERE id=?').bind(id).first();if(!t)return fail(404,'Vetreria non trovata');if(t.status==='revoked')return json({ok:true,alreadyRevoked:true});
+ // Keep users as historical actors; destroy login credentials and all sessions atomically.
+ const result=await env.DB.batch([
+  env.DB.prepare("UPDATE tenants SET status='revoked' WHERE id=? AND status<>'revoked'").bind(id),
+  env.DB.prepare("INSERT INTO audit(id,actor_id,tenant_id,action,details) SELECT ?,?,?,'tenant.access_revoked','Credenziali e sessioni revocate; storico conservato' WHERE changes()>0").bind(uid(),u.id,id),
+  env.DB.prepare("UPDATE users SET active=0,password_salt='',password_hash='' WHERE tenant_id=? AND role='tenant'").bind(id),
+  env.DB.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE tenant_id=? AND role='tenant')").bind(id)
+ ]);return json({ok:true,revokedUsers:result[2].meta.changes,revokedSessions:result[3].meta.changes})
+}
+const historyMatch=p.match(/^\/api\/tenants\/([\w-]+)\/history$/);
+if(historyMatch&&method==='GET'){
+ if(u.role!=='superadmin')return fail(403,'Non autorizzato');const id=historyMatch[1];await accessReady(env.DB);
+ const company=await env.DB.prepare('SELECT id,name,status,plan_id,ends_at,created_at FROM tenants WHERE id=?').bind(id).first();if(!company)return fail(404,'Vetreria non trovata');
+ const available=new Set((await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(t=>t.name)),counts={};
+ for(const [key,table] of Object.entries({clients:'clients',projects:'projects',jobs:'vs_jobs',documents:'vs_documents',users:'users',tickets:'tickets',activity:'audit'}))counts[key]=available.has(table)?(await env.DB.prepare('SELECT COUNT(*) n FROM '+table+' WHERE tenant_id=?').bind(id).first()).n:0;
+ const trial=await env.DB.prepare('SELECT * FROM vs_access_trials WHERE tenant_id=?').bind(id).first();
+ const events=(await env.DB.prepare("SELECT action,created_at,details FROM audit WHERE tenant_id=? AND action LIKE 'tenant.%' ORDER BY created_at DESC LIMIT 100").bind(id).all()).results;
+ return json({company,counts,trial,events})
+}
+const tmatch=p.match(/^\/api\/tenants\/([^/]+)$/);
+if(tmatch&&method==='PATCH'){
+ if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=tmatch[1],t=await env.DB.prepare('SELECT * FROM tenants WHERE id=?').bind(id).first();if(!t)return fail(404,'Vetreria non trovata');
+ if(t.status==='revoked')return fail(409,'Accessi revocati definitivamente: lo storico rimane archiviato');
+ const status=x.status??t.status,planId=x.plan_id??t.plan_id,converting=t.plan_id===TRIAL_PLAN&&planId!==TRIAL_PLAN;
+ if(!['active','paused','blocked'].includes(status))return fail(400,'Stato non valido');
+ if(planId!==t.plan_id){await ensureCommercialPlans(env.DB);if(!isCommercialPlan(planId)||!(await env.DB.prepare('SELECT enabled FROM plans WHERE id=?').bind(planId).first())?.enabled)return fail(400,'Seleziona un piano commerciale attivo')}
+ let endsAt=planId===TRIAL_PLAN?t.ends_at:x.ends_at===undefined?(converting?null:t.ends_at):x.ends_at||null;
+ if(planId!==TRIAL_PLAN&&x.ends_at!==undefined&&endsAt&&!/^\d{4}-\d{2}-\d{2}$/.test(endsAt))return fail(400,'Scadenza non valida');
+ const update=env.DB.prepare("UPDATE tenants SET name=?,status=?,plan_id=?,ends_at=?,phone=?,address=?,vat=? WHERE id=? AND status<>'revoked' AND plan_id IS ?").bind(textv(x.name??t.name,160),status,planId,endsAt,textv(x.phone??t.phone,70),textv(x.address??t.address,250),textv(x.vat??t.vat,40),id,t.plan_id);
+ const statements=[update];
+ if(converting){await accessReady(env.DB);statements.push(env.DB.prepare('UPDATE vs_access_trials SET converted_at=?,converted_plan=? WHERE tenant_id=? AND converted_at IS NULL AND changes()>0').bind(iso(),planId,id));}
+ const result=await env.DB.batch(statements);if(!result[0].meta.changes)return fail(409,'Vetreria modificata nel frattempo');
+ await env.DB.prepare('INSERT INTO audit(id,actor_id,tenant_id,action,details) VALUES(?,?,?,?,?)').bind(uid(),u.id,id,converting?'tenant.trial_converted':'tenant.update',converting?planId:'').run();return json({ok:true})
+}
 if(p==='/api/tenant/profile'&&method==='PATCH'){if(u.role!=='tenant')return fail(403,'Non autorizzato');const x=await parse(req);await env.DB.prepare('UPDATE tenants SET name=?,vat=?,phone=?,address=? WHERE id=?').bind(textv(x.name,160),textv(x.vat,40),textv(x.phone,70),textv(x.address,250),u.tenant_id).run();return json({ok:true})}
 // Preferenze e identità aziendale; ogni operazione è vincolata al tenant autenticato.
 if(p==='/api/tenant/preferences'&&u.role==='tenant'){

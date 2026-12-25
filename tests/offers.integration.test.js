@@ -635,3 +635,69 @@ test('superadmin seeds offers safely on an existing database; plan changes take 
   assert.equal(request.status,200);assert.match((await a('/api/signup-requests')).data.items[0].note,/Professional/);
  }finally{db.sqlite.close()}
 });
+
+async function accessAdmin(db,call){
+ await db.prepare("INSERT INTO users(id,email,password_salt,password_hash,role) VALUES('admin','admin@example.test','s','h','superadmin')").run();
+ await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash('admin-session'),'admin',new Date(Date.now()+86400000).toISOString()).run();
+ return (p,m='GET',b)=>call(p,m,b,'admin-session');
+}
+test('trial signup, manual activation, exact expiry, read-only and conversion preserve tenant history',async()=>{
+ const {db,call,env}=await fixture();
+ try{
+  const a=await accessAdmin(db,call),email='trial@example.test',password='Trial-strong-1234';
+  assert.equal((await call('/api/signup-request','POST',{company:'Vetreria prova',email,mode:'trial',plan_id:'professional-v2'},null)).status,200);
+  const request=(await a('/api/signup-requests')).data.items[0];assert.equal(request.mode,'trial');assert.equal(request.requested_plan,'professional-v2');
+  const body={mode:'trial',plan_id:'professional-v2',name:'Vetreria prova',email,password,request_id:request.id,ends_at:'2099-12-31'};
+  const created=await a('/api/tenants','POST',body);assert.equal(created.status,200,JSON.stringify(created.data));
+  const id=created.data.id,trial=await db.prepare('SELECT * FROM vs_access_trials WHERE tenant_id=?').bind(id).first();
+  assert.equal(Date.parse(trial.ends_at)-Date.parse(trial.started_at),14*86400000);
+  assert.equal((await a('/api/tenants','POST',body)).status,409);
+  assert.equal((await a('/api/signup-requests/'+request.id,'PATCH',{status:'rejected'})).status,409);
+  assert.equal((await a('/api/signup-requests')).data.items[0].status,'activated');
+  const login=await worker.fetch(new Request('https://vetrostudio.test/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password})}),env);
+  assert.equal(login.status,200);const token=login.headers.get('set-cookie').match(/vs_session=([^;]+)/)[1],tenant=(p,m='GET',b)=>call(p,m,b,token);
+  let me=(await tenant('/api/me')).data;assert.equal(me.planId,'trial-enterprise');assert.equal(me.capabilities.technicalExport,true);assert.equal(me.readOnly,false);assert.equal(me.trial.remainingDays,14);
+  assert.equal((await tenant('/api/clients','POST',{name:'Cliente prova'})).status,200);
+  assert.equal((await a('/api/tenants/'+id,'PATCH',{ends_at:'2099-12-31'})).status,200);
+  assert.equal((await db.prepare('SELECT ends_at FROM tenants WHERE id=?').bind(id).first()).ends_at,trial.ends_at);
+  const expired=new Date(Date.now()-1000).toISOString();await db.prepare('UPDATE tenants SET ends_at=? WHERE id=?').bind(expired,id).run();
+  me=(await tenant('/api/me')).data;assert.equal(me.readOnly,true);assert.equal(me.trial.expired,true);assert.equal(me.trial.remainingDays,0);
+  assert.equal((await tenant('/api/clients')).data.items.length,1);assert.equal((await tenant('/api/clients','POST',{name:'No'})).status,403);
+  assert.equal((await a('/api/tenants/'+id,'PATCH',{plan_id:'professional-v2',ends_at:today(30)})).status,200);
+  me=(await tenant('/api/me')).data;assert.equal(me.planId,'professional-v2');assert.equal(me.readOnly,false);assert.equal(me.trial,null);
+  assert.equal((await tenant('/api/clients')).data.items.length,1);
+  const history=await a('/api/tenants/'+id+'/history');assert.equal(history.status,200,JSON.stringify(history.data));assert.equal(history.data.trial.converted_plan,'professional-v2');assert.equal(history.data.counts.clients,1);
+  assert.equal((await a('/api/tenants/'+id,'PATCH',{plan_id:'trial-enterprise'})).status,400);
+ }finally{db.sqlite.close()}
+});
+test('revocation completely invalidates owner and staff access but retains company data and public links cannot respond',async()=>{
+ const {db,call,publish,pub,env}=await fixture();
+ try{
+  const a=await accessAdmin(db,call),offer=await publish();assert.equal(offer.status,200);
+  await db.prepare("INSERT INTO users(id,tenant_id,email,password_salt,password_hash,role) VALUES('employee','ta','staff@example.test','staff-salt','staff-hash','tenant')").run();
+  await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash('staff-session'),'employee',new Date(Date.now()+86400000).toISOString()).run();
+  assert.equal((await call('/api/tenants/ta/revoke-access','POST',{confirm:'ta'})).status,403);
+  assert.equal((await a('/api/tenants/ta/revoke-access','POST',{})).status,400);
+  const r=await a('/api/tenants/ta/revoke-access','POST',{confirm:'ta'});assert.equal(r.status,200,JSON.stringify(r.data));assert.equal(r.data.revokedUsers,2);assert.equal(r.data.revokedSessions,2);
+  assert.equal((await call('/api/me')).status,401);assert.equal((await call('/api/me','GET',undefined,'staff-session')).status,401);assert.equal((await call('/api/me','GET',undefined,'session-b')).status,200);
+  const users=(await db.prepare("SELECT active,password_salt,password_hash FROM users WHERE tenant_id='ta'").all()).results;assert.ok(users.every(u=>u.active===0&&!u.password_salt&&!u.password_hash));
+  assert.equal((await pub(offer.data.token,'view')).status,404);
+  assert.equal((await a('/api/tenants/ta','PATCH',{status:'active'})).status,409);
+  assert.equal((await a('/api/tenants/ta/revoke-access','POST',{confirm:'ta'})).data.alreadyRevoked,true);
+  const h=await a('/api/tenants/ta/history');assert.equal(h.status,200,JSON.stringify(h.data));assert.equal(h.data.counts.projects,1);assert.equal(h.data.counts.clients,1);assert.equal(h.data.counts.users,2);assert.equal(h.data.events.filter(e=>e.action==='tenant.access_revoked').length,1);
+  assert.equal((await a('/api/tenants')).data.items.find(t=>t.id==='ta').status,'revoked');
+  assert.equal((await a('/api/tenants','POST',{name:'Duplicato',email:'a@example.test',password:'Test-password-123',plan_id:'essential'})).status,409);
+  const login=await worker.fetch(new Request('https://vetrostudio.test/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'a@example.test',password:'anything'})}),env);assert.equal(login.status,401);
+  assert.throws(()=>db.sqlite.exec("UPDATE users SET active=1 WHERE id='ua'"),/Accessi revocati/);
+ }finally{db.sqlite.close()}
+});
+test('trial public offer cannot be accepted at exact expiry, even within the same calendar day',async()=>{
+ const {db,publish,pub}=await fixture();
+ try{
+  await db.prepare("UPDATE tenants SET plan_id='trial-enterprise',ends_at=? WHERE id='ta'").bind(new Date(Date.now()+60000).toISOString()).run();
+  const r=await publish();assert.equal(r.status,200,JSON.stringify(r.data));assert.equal((await pub(r.data.token,'view')).data.canRespond,true);
+  await db.prepare("UPDATE tenants SET ends_at=? WHERE id='ta'").bind(new Date(Date.now()-1000).toISOString()).run();
+  assert.equal((await pub(r.data.token,'view')).data.canRespond,false);
+  assert.equal((await pub(r.data.token,'accept',{name:'Cliente A',confirm:true})).status,409);
+ }finally{db.sqlite.close()}
+});

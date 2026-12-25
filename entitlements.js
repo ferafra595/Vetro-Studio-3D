@@ -1,3 +1,4 @@
+import {TRIAL_PLAN,trialInfo} from './access-lifecycle.js';
 // Versioned offers: legacy IDs retain their existing contract, prices and permissions.
 export const commercialPlans=Object.freeze([
  {id:'essential',name:'Essential',monthly:49,yearly:490,level:1},
@@ -6,7 +7,7 @@ export const commercialPlans=Object.freeze([
 ]);
 export const isCommercialPlan=id=>commercialPlans.some(p=>p.id===id);
 export function planPolicy(planId,features={}){
- const plan=commercialPlans.find(p=>p.id===planId);
+ const plan=commercialPlans.find(p=>p.id===(planId===TRIAL_PLAN?'enterprise-v2':planId));
  if(plan){
   const advanced=plan.level>=2,enterprise=plan.level===3;
   return {version:2,level:plan.level,enterprise,management:true,designer:advanced,cad:advanced,production:advanced,finance:true,staff:true,analytics:true,advancedAnalytics:advanced,advancedStock:advanced,technical:enterprise,technicalExport:enterprise,optimization:enterprise,simulation:enterprise};
@@ -39,4 +40,9 @@ export function projectAllowed(policy,model){
  if(policy?.version!==2||policy.designer)return true;
  try{return (typeof model==='string'?JSON.parse(model):model)?.type==='glass_quote'}catch{return false}
 }
-export function subscriptionReadOnly(status,endsAt,today){return status!=='active'||!!(endsAt&&String(endsAt).slice(0,10)<today)}
+export function subscriptionReadOnly(status,endsAt,today,planId,now=Date.now()){
+ if(status!=='active')return true;
+ if(planId===TRIAL_PLAN)return trialInfo(endsAt,now).expired;
+ // Preserve existing inclusive calendar-day semantics for ordinary contracts.
+ return !!(endsAt&&String(endsAt).slice(0,10)<today);
+}

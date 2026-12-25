@@ -64,3 +64,11 @@ INSERT OR IGNORE INTO plans(id,name,monthly,yearly,max_projects,features) VALUES
 ('essential','Essential',49,490,0,'{"commercialVersion":2,"level":1}'),
 ('professional-v2','Professional',99,990,0,'{"commercialVersion":2,"level":2}'),
 ('enterprise-v2','Enterprise',149,1490,0,'{"commercialVersion":2,"level":3}');
+
+-- Trial requests and activation history. Expiration never deletes tenant records.
+CREATE TABLE IF NOT EXISTS vs_signup_intents(request_id TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('trial','paid')),requested_plan TEXT NOT NULL,activated_tenant TEXT);
+CREATE TABLE IF NOT EXISTS vs_access_trials(tenant_id TEXT PRIMARY KEY,request_id TEXT UNIQUE,requested_plan TEXT NOT NULL,started_at TEXT NOT NULL,ends_at TEXT NOT NULL,converted_at TEXT,converted_plan TEXT,FOREIGN KEY(tenant_id) REFERENCES tenants(id));
+
+CREATE TRIGGER IF NOT EXISTS vs_trial_request_guard BEFORE INSERT ON vs_access_trials WHEN NEW.request_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM signup_requests r JOIN vs_signup_intents i ON i.request_id=r.id WHERE r.id=NEW.request_id AND r.status IN ('pending','reviewed') AND i.mode='trial' AND i.activated_tenant IS NULL AND i.requested_plan=NEW.requested_plan) BEGIN SELECT RAISE(ABORT,'Richiesta di prova non attivabile'); END;
+CREATE TRIGGER IF NOT EXISTS vs_revoked_user_insert BEFORE INSERT ON users WHEN NEW.role='tenant' AND EXISTS(SELECT 1 FROM tenants WHERE id=NEW.tenant_id AND status='revoked') BEGIN SELECT RAISE(ABORT,'Accessi revocati'); END;
+CREATE TRIGGER IF NOT EXISTS vs_revoked_user_update BEFORE UPDATE ON users WHEN NEW.role='tenant' AND (NEW.active<>0 OR NEW.password_salt<>'' OR NEW.password_hash<>'') AND EXISTS(SELECT 1 FROM tenants WHERE id=NEW.tenant_id AND status='revoked') BEGIN SELECT RAISE(ABORT,'Accessi revocati'); END;
