@@ -1,0 +1,47 @@
+# Stripe Sandbox — Vetro Studio 3D
+
+Questa integrazione è deliberatamente disabilitata per i clienti reali. Funziona
+solo per nuove vetrerie marcate Sandbox dal Super Admin. Usa esclusivamente
+dati fittizi: non collegare clienti, progetti o carte reali.
+
+## Configurazione
+
+1. Restare nella Sandbox "Vetro Studio" in Stripe. Verificare che i sei prezzi
+   ricorrenti siano EUR, 49/490, 99/990, 149/1490 e IVA esclusa. Se Enterprise
+   mensile è 150 EUR, correggere il prezzo e aggiornare il relativo price ID
+   nel codice: la verifica rifiuta importi errati.
+2. In Cloudflare, progetto vetro-studio-3d, aggiungere come segreto server
+   `STRIPE_TEST_SECRET_KEY` la chiave privata di TEST (sk_test_..., oppure
+   restricted test con i permessi necessari). Non usare chiavi live, non
+   scriverla nel repository, nel frontend, in chat o nei log.
+3. In Stripe Sandbox, Workbench / Webhooks, aggiungere una destinazione:
+   `https://vetro-studio-3d.pages.dev/api/billing/webhook`.
+   Selezionare eventi snapshot (non thin), preferibilmente API 2025-04-30.basil:
+   - checkout.session.completed
+   - checkout.session.expired
+   - customer.subscription.created
+   - customer.subscription.updated
+   - customer.subscription.deleted
+   - invoice.paid
+   - invoice.payment_failed
+4. Copiare il segreto di firma webhook (whsec_...) direttamente nel segreto
+   Cloudflare `STRIPE_TEST_WEBHOOK_SECRET`. Ridistribuire se necessario.
+5. In Stripe, configurare il Customer Portal della Sandbox per aggiornare il
+   metodo di pagamento, vedere le fatture e disdire a fine periodo. Non abilitare
+   cambi di piano o quantità nel portale durante questa fase di test; la
+   gestione delle differenze prorata non è inclusa.
+6. In Vetro Studio, Super Admin > Pagamenti (Sandbox) > Verifica i 6 prezzi.
+   Crea una vetreria di collaudo con email fittizia, password unica e prova
+   Enterprise. Accedi con il titolare e apri Configurazione > Abbonamento di
+   test. Scegli piano e periodicità. Utilizza la carta Stripe di test 4242 4242
+   4242 4242, scadenza futura e CVC fittizio. Non inserire una carta reale.
+7. Al ritorno, aggiorna lo stato: il solo redirect non attiva alcun piano.
+   Servono evento firmato, dati canonici Stripe e fattura pagata. Verificare
+   le funzionalità, lo storico e i casi di fallimento/rinnovo/disdetta.
+   Una vetreria revocata non può essere riattivata da un webhook.
+
+Gli accessi e gli abbonamenti dei test sono associati a vetrerie dedicate
+nello stesso database, con identificatori separati. Pagamenti reali, IVA
+effettiva, fatturazione elettronica SDI, promozioni, upgrade/downgrade con
+prorata e riabbonamento dopo una disdetta non sono ancora attivi. Per un nuovo
+ciclo di collaudo dopo la disdetta creare una nuova vetreria Sandbox.

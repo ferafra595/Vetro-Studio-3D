@@ -1,3 +1,4 @@
+import {stripeReady,sandboxTenant,stripeSandboxAPI,stripeWebhook} from './stripe-sandbox.js';
 import {TRIAL_PLAN,accessReady,trialWindow,trialInfo} from './access-lifecycle.js';
 import {productionProfilesAPI} from './production-profiles.js';
 import {inventoryReady,technicalStockStatements} from './inventory.js';
@@ -67,8 +68,10 @@ if(p==='/api/login'&&method==='POST'){
  if(!t||!['active','paused'].includes(t.status))return fail(403,'Accesso non disponibile: contatta il supporto');
  return await begin(req,env,row);
 }
+if(p==='/api/billing/webhook')return stripeWebhook(req,env);
 if(p==='/api/public/offer')return publicOffer(req,env,ensureOfferBusiness,ensureOfferCrm);
 const u=await auth(req,env);if(!u)return fail(401,'Sessione non valida. Effettua l’accesso.');
+if(p.startsWith('/api/billing/'))return stripeSandboxAPI(req,env,u,u.role==='tenant'?await staffRole(env.DB,u):null);
 if(u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),u.plan_id)&&!['GET','HEAD'].includes(method)&&!['/api/logout','/api/account/password'].includes(p))return fail(403,u.plan_id===TRIAL_PLAN?'Prova scaduta o sospesa: account in sola lettura':'Account in sola lettura: abbonamento sospeso');
 if(u.role==='tenant'){
  const plan=await env.DB.prepare('SELECT name,features,enabled FROM plans WHERE id=?').bind(u.plan_id||'professional').first();
@@ -200,7 +203,7 @@ if(p.startsWith('/api/technical-accessories')){
  }
  return fail(405,'Metodo non supportato');
 }
-if(p==='/api/me')return json({id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,capabilities:u.capabilities||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,planName:u.plan_name||null,tenantStatus:u.tenant_status,endsAt:u.ends_at,trial:u.plan_id===TRIAL_PLAN?trialInfo(u.ends_at):null,readOnly:u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),u.plan_id)});
+if(p==='/api/me')return json({billingSandbox:u.role==='tenant'&&!!(await sandboxTenant(env.DB,u.tenant_id)),id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,capabilities:u.capabilities||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,planName:u.plan_name||null,tenantStatus:u.tenant_status,endsAt:u.ends_at,trial:u.plan_id===TRIAL_PLAN?trialInfo(u.ends_at):null,readOnly:u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),u.plan_id)});
 if(p==='/api/logout'&&method==='POST'){const token=req.headers.get('cookie')?.match(/vs_session=([^;]+)/)?.[1];if(token)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(token)).run();return json({ok:true},200,{'set-cookie':'vs_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'})}
 if(p==='/api/account/password'&&method==='POST'){if(u.role==='superadmin')return fail(403,'Modifica le credenziali SUPER ADMIN dai segreti Cloudflare');const x=await parse(req);if(typeof x.current!=='string'||typeof x.next!=='string'||x.next.length<12||x.next.length>128)return fail(400,'Password nuova di 12–128 caratteri obbligatoria');const row=await env.DB.prepare('SELECT password_salt,password_hash FROM users WHERE id=?').bind(u.id).first();if(!await safeEqual(await passhash(x.current,row.password_salt),row.password_hash))return fail(403,'Password attuale errata');const [salt,hash]=await setPass(x.next);await env.DB.batch([env.DB.prepare('UPDATE users SET password_salt=?,password_hash=? WHERE id=?').bind(salt,hash,u.id),env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(u.id,await sha(req.headers.get('cookie')?.match(/(?:^|;\s*)vs_session=([^;]+)/)?.[1]||''))]);await audit(env,u,'password.changed');return json({ok:true})}
 if(p==='/api/signup-requests'&&u.role==='superadmin'&&method==='GET'){await accessReady(env.DB);return json({items:(await env.DB.prepare('SELECT r.*,i.mode,i.requested_plan,i.activated_tenant FROM signup_requests r LEFT JOIN vs_signup_intents i ON i.request_id=r.id ORDER BY r.created_at DESC LIMIT 300').all()).results})}
@@ -208,12 +211,15 @@ const signMatch=p.match(/^\/api\/signup-requests\/([\w-]+)$/);if(signMatch&&u.ro
 if(p==='/api/plans'&&method==='GET'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');await ensureCommercialPlans(env.DB);const items=(await env.DB.prepare('SELECT * FROM plans ORDER BY monthly,created_at').all()).results;return json({items:items.map(p=>({...p,commercial:isCommercialPlan(p.id)}))})}
 if(p==='/api/plans'&&method==='POST'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=x.id||uid();if(!x.name||id===TRIAL_PLAN)return fail(400,'Piano non valido');await env.DB.prepare('INSERT INTO plans(id,name,monthly,yearly,max_projects,enabled,features) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,monthly=excluded.monthly,yearly=excluded.yearly,max_projects=excluded.max_projects,enabled=excluded.enabled,features=excluded.features').bind(id,textv(x.name,120),num(x.monthly),num(x.yearly),isCommercialPlan(id)?0:num(x.max_projects),x.enabled===false?0:1,JSON.stringify(isCommercialPlan(id)?{commercialVersion:2,level:commercialPlans.find(p=>p.id===id).level}:x.features||{})).run();await audit(env,u,'plan.upsert',id);return json({ok:true,id})}
 if(p==='/api/tenants'&&method==='GET'){
- if(u.role!=='superadmin')return fail(403,'Non autorizzato');await staffRole(env.DB,{id:'',tenant_id:''});await accessReady(env.DB);
- const {results}=await env.DB.prepare("SELECT t.*,u.email login_email, tr.started_at trial_started_at,tr.ends_at trial_ends_at,tr.converted_at trial_converted_at,tr.requested_plan trial_requested_plan,(SELECT COUNT(*) FROM users a WHERE a.tenant_id=t.id AND a.role='tenant' AND a.active=1) active_users,(SELECT MAX(created_at) FROM audit a WHERE a.tenant_id=t.id AND a.action='tenant.access_revoked') revoked_at FROM tenants t LEFT JOIN users u ON u.tenant_id=t.id AND u.role='tenant' AND NOT EXISTS(SELECT 1 FROM vs_staff s WHERE s.user_id=u.id) LEFT JOIN vs_access_trials tr ON tr.tenant_id=t.id ORDER BY t.created_at DESC").all();
+ if(u.role!=='superadmin')return fail(403,'Non autorizzato');await staffRole(env.DB,{id:'',tenant_id:''});await accessReady(env.DB);await stripeReady(env.DB);
+ const {results}=await env.DB.prepare("SELECT t.*,u.email login_email,CASE WHEN bs.tenant_id IS NULL THEN 0 ELSE 1 END billing_sandbox, tr.started_at trial_started_at,tr.ends_at trial_ends_at,tr.converted_at trial_converted_at,tr.requested_plan trial_requested_plan,(SELECT COUNT(*) FROM users a WHERE a.tenant_id=t.id AND a.role='tenant' AND a.active=1) active_users,(SELECT MAX(created_at) FROM audit a WHERE a.tenant_id=t.id AND a.action='tenant.access_revoked') revoked_at FROM tenants t LEFT JOIN users u ON u.tenant_id=t.id AND u.role='tenant' AND NOT EXISTS(SELECT 1 FROM vs_staff s WHERE s.user_id=u.id) LEFT JOIN vs_access_trials tr ON tr.tenant_id=t.id LEFT JOIN vs_stripe_sandbox bs ON bs.tenant_id=t.id ORDER BY t.created_at DESC").all();
  return json({items:results.map(t=>({...t,trial:t.plan_id===TRIAL_PLAN?trialInfo(t.ends_at):null}))})
 }
 if(p==='/api/tenants'&&method==='POST'){
  if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req);await ensureCommercialPlans(env.DB);await accessReady(env.DB);
+ const sandbox=x.sandbox===true;
+ if(sandbox&&(x.mode!=='trial'||x.request_id))return fail(400,'La sandbox richiede una nuova vetreria di prova senza richiesta cliente');
+ if(sandbox)await stripeReady(env.DB);
  const trial=x.mode==='trial',planId=trial?TRIAL_PLAN:x.plan_id||'essential',requestedPlan=x.plan_id||'essential',email=String(x.email||'').trim().toLowerCase(),name=String(x.name||'').trim(),password=typeof x.password==='string'?x.password:'',requestId=x.request_id||null;
  if(x.mode!==undefined&&!['trial','paid'].includes(x.mode))return fail(400,'Modalità non valida');
  if(!isCommercialPlan(requestedPlan)||!trial&&!(await env.DB.prepare('SELECT enabled FROM plans WHERE id=?').bind(planId).first())?.enabled)return fail(400,'Seleziona un piano commerciale attivo');
@@ -224,9 +230,10 @@ if(p==='/api/tenants'&&method==='POST'){
  if(await env.DB.prepare('SELECT id FROM users WHERE email=?').bind(email).first())return fail(409,'Email già associata a una vetreria, anche archiviata');
  const id=uid(),userId=uid(),[salt,hash]=await setPass(password),window=trial?trialWindow():null,endsAt=trial?window.endsAt:day;
  const statements=[
-  env.DB.prepare('INSERT INTO tenants(id,name,email,phone,address,vat,plan_id,status,ends_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,name,email,textv(x.phone,70),textv(x.address,250),textv(x.vat,40),planId,'active',endsAt),
+  env.DB.prepare('INSERT INTO tenants(id,name,email,phone,address,vat,plan_id,status,ends_at) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,sandbox?'[SANDBOX] '+name:name,email,textv(x.phone,70),textv(x.address,250),textv(x.vat,40),planId,'active',endsAt),
   env.DB.prepare("INSERT INTO users(id,tenant_id,email,password_salt,password_hash,role) VALUES(?,?,?,?,?,'tenant')").bind(userId,id,email,salt,hash)
  ];
+ if(sandbox)statements.push(env.DB.prepare('INSERT INTO vs_stripe_sandbox(tenant_id) VALUES(?)').bind(id));
  if(trial){
   statements.push(env.DB.prepare('INSERT INTO vs_access_trials(tenant_id,request_id,requested_plan,started_at,ends_at) VALUES(?,?,?,?,?)').bind(id,requestId,requestedPlan,window.startedAt,window.endsAt));
   if(requestId){statements.push(env.DB.prepare('UPDATE vs_signup_intents SET activated_tenant=? WHERE request_id=? AND activated_tenant IS NULL').bind(id,requestId),env.DB.prepare("UPDATE signup_requests SET status='activated' WHERE id=?").bind(requestId))}
@@ -322,7 +329,7 @@ if(cdetail&&method==='GET'&&u.role==='tenant'){
  const projects=(await env.DB.prepare('SELECT id,title,status,model,quote,revision,created_at,updated_at FROM projects WHERE tenant_id=? AND client_id=? ORDER BY updated_at DESC').bind(u.tenant_id,id).all()).results;
  return json({client:c,projects:projects.filter(p=>projectAllowed(u.capabilities,p.model))});
 }
-if(p==='/api/admin/stats'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const [a,b,c]=await Promise.all([env.DB.prepare('SELECT COUNT(*) n FROM tenants').first(),env.DB.prepare("SELECT COUNT(*) n FROM tenants WHERE status='active'").first(),env.DB.prepare("SELECT COUNT(*) n FROM tickets WHERE status!='risolto'").first()]);return json({companies:a.n,active:b.n,openTickets:c.n})}
+if(p==='/api/admin/stats'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');await stripeReady(env.DB);const [a,b,c]=await Promise.all([env.DB.prepare('SELECT COUNT(*) n FROM tenants t WHERE NOT EXISTS(SELECT 1 FROM vs_stripe_sandbox b WHERE b.tenant_id=t.id)').first(),env.DB.prepare("SELECT COUNT(*) n FROM tenants t WHERE status='active' AND NOT EXISTS(SELECT 1 FROM vs_stripe_sandbox b WHERE b.tenant_id=t.id)").first(),env.DB.prepare("SELECT COUNT(*) n FROM tickets t WHERE status!='risolto' AND NOT EXISTS(SELECT 1 FROM vs_stripe_sandbox b WHERE b.tenant_id=t.tenant_id)").first()]);return json({companies:a.n,active:b.n,openTickets:c.n})}
 const specs={clients:{fields:['name','email','phone','address','notes'],required:'name'},projects:{fields:['title','client_id','status','model','quote'],required:'title'},catalogue:{fields:['kind','name','unit','cost','price','metadata'],required:'name'},tickets:{fields:['subject','body','priority','status','project_id'],required:'subject'}};
 const m=p.match(/^\/api\/(clients|projects|catalogue|tickets)(?:\/([\w-]+))?$/);if(m){const table=m[1],id=m[2],spec=specs[table];if(table!=='tickets'&&u.role!=='tenant'&&table!=='catalogue')return fail(403,'Non autorizzato');if(u.role==='superadmin'&&table==='catalogue'&&!id){if(method==='GET')return json({items:(await env.DB.prepare('SELECT * FROM catalogue WHERE tenant_id IS NULL ORDER BY kind,name').all()).results});}
 if(u.role==='superadmin'&&table==='tickets'){if(method==='GET')return json({items:(await env.DB.prepare('SELECT k.*,t.name tenant_name FROM tickets k JOIN tenants t ON k.tenant_id=t.id ORDER BY k.created_at DESC').all()).results})}

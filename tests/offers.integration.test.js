@@ -701,3 +701,68 @@ test('trial public offer cannot be accepted at exact expiry, even within the sam
   assert.equal((await pub(r.data.token,'accept',{name:'Cliente A',confirm:true})).status,409);
  }finally{db.sqlite.close()}
 });
+
+test('Stripe Sandbox: six mapped prices, isolated test tenant, signed paid webhook and lifecycle',async()=>{
+ const {db,call,env}=await fixture(),originalFetch=globalThis.fetch;
+ const {stripeChoices}=await import('../stripe-sandbox.js');
+ const fakeKey='sk_test_fakeFixture',secret='whsec_fakeFixture';
+ const priceObject=c=>({id:c.price,livemode:false,active:true,currency:'eur',unit_amount:c.amount,type:'recurring',recurring:{interval:c.interval,interval_count:1,usage_type:'licensed'},tax_behavior:'exclusive'});
+ const mapping=stripeChoices.find(c=>c.plan==='essential'&&c.interval==='month');
+ let session=null,subscription=null,createCount=0,invalidPrice=false,portalCalls=0;
+ globalThis.fetch=async (input,opts={})=>{
+  const url=new URL(input);assert.equal(url.hostname,'api.stripe.com');assert.equal(opts.headers.Authorization,'Bearer '+fakeKey);const p=url.pathname;
+  if(p.startsWith('/v1/prices/')){const c=stripeChoices.find(c=>c.price===p.split('/').pop());assert.ok(c);const data=priceObject(c);if(invalidPrice&&c===mapping)data.unit_amount++;return Response.json(data)}
+  if(p==='/v1/checkout/sessions'){createCount++;const body=new URLSearchParams(opts.body);assert.equal(body.get('mode'),'subscription');assert.equal(body.get('line_items[0][price]'),mapping.price);assert.equal(body.get('payment_method_types[0]'),'card');assert.ok(opts.headers['Idempotency-Key']);session={id:'cs_test_fixture',livemode:false,mode:'subscription',status:'open',url:'https://checkout.stripe.com/c/pay/cs_test_fixture',client_reference_id:body.get('client_reference_id'),metadata:{vs_sandbox_key:body.get('metadata[vs_sandbox_key]'),vs_tenant:body.get('metadata[vs_tenant]')},subscription:null,customer:null};return Response.json(session)}
+  if(p==='/v1/checkout/sessions/cs_test_fixture')return Response.json(session);
+  if(p==='/v1/subscriptions/sub_fixture')return Response.json(subscription);
+  if(p==='/v1/billing_portal/sessions'){portalCalls++;assert.equal(new URLSearchParams(opts.body).get('customer'),'cus_fixture');return Response.json({url:'https://billing.stripe.com/p/session/test_fixture',livemode:false})}
+  throw Error('Unexpected mocked Stripe call: '+p);
+ };
+ try{
+  const a=await accessAdmin(db,call);
+  assert.equal((await a('/api/billing/admin')).data.configured,false);
+  assert.equal((await call('/api/billing/status')).status,403);
+  assert.equal((await a('/api/billing/verify','POST',{})).status,503);
+  env.STRIPE_TEST_SECRET_KEY='sk_live_fakeFixture';env.STRIPE_TEST_WEBHOOK_SECRET=secret;
+  assert.equal((await a('/api/billing/admin')).data.configured,false);
+  env.STRIPE_TEST_SECRET_KEY=fakeKey;
+  assert.equal((await a('/api/billing/verify','POST',{})).data.ok,true);
+  invalidPrice=true;const bad=await a('/api/billing/verify','POST',{});assert.equal(bad.data.ok,false);assert.equal(bad.data.items.filter(x=>!x.ok).length,1);invalidPrice=false;
+  assert.equal((await a('/api/tenants','POST',{mode:'paid',sandbox:true,plan_id:'essential',name:'QA',email:'qa@example.test',password:'Test-password-123'})).status,400);
+  const created=await a('/api/tenants','POST',{mode:'trial',sandbox:true,plan_id:'essential',name:'QA',email:'qa@example.test',password:'Test-password-123'});assert.equal(created.status,200,JSON.stringify(created.data));
+  const id=created.data.id,user=await db.prepare("SELECT id FROM users WHERE tenant_id=?").bind(id).first();
+  await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash('sandbox-session'),user.id,new Date(Date.now()+86400000).toISOString()).run();
+  const t=(p,m='GET',b)=>call(p,m,b,'sandbox-session');
+  assert.equal((await t('/api/me')).data.billingSandbox,true);assert.equal((await call('/api/me')).data.billingSandbox,false);
+  assert.equal((await t('/api/me')).data.planId,'trial-enterprise');
+  assert.equal((await t('/api/billing/admin')).status,403);
+  assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'week'})).status,400);
+  invalidPrice=true;assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'})).status,502);invalidPrice=false;
+  assert.equal(createCount,0);
+  const checkout=await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'});assert.equal(checkout.status,200,JSON.stringify(checkout.data));assert.match(checkout.data.url,/checkout.stripe.com/);
+  assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'})).status,200);assert.equal(createCount,1);
+  assert.equal((await t('/api/billing/checkout','POST',{plan:'professional-v2',interval:'month'})).status,409);
+  assert.equal((await t('/api/me')).data.planId,'trial-enterprise');
+  session.status='complete';session.subscription='sub_fixture';session.customer='cus_fixture';
+  const period=Math.floor(Date.now()/1000)+3600*24*30;
+  subscription={id:'sub_fixture',livemode:false,status:'active',customer:'cus_fixture',metadata:session.metadata,latest_invoice:{id:'in_fixture',livemode:false,status:'paid',currency:'eur',amount_paid:4900},items:{data:[{quantity:1,price:priceObject(mapping),current_period_end:period}]}};
+  const sign=async(raw,timestamp)=>{const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return Buffer.from(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(timestamp+'.'+raw))).toString('hex')};
+  const webhook=async(event,{badSig=false,old=false,live=false}={})=>{const raw=JSON.stringify({...event,livemode:live});const timestamp=Math.floor(Date.now()/1000)-(old?1000:0),sig=badSig?'0'.repeat(64):await sign(raw,timestamp);const res=await worker.fetch(new Request('https://vetrostudio.test/api/billing/webhook',{method:'POST',headers:{'stripe-signature':'t='+timestamp+',v1='+sig},body:raw}),env);return {status:res.status,data:await res.json()}};
+  const completed={id:'evt_fixture_complete',type:'checkout.session.completed',data:{object:session}};
+  assert.equal((await webhook(completed,{badSig:true})).status,400);assert.equal((await webhook(completed,{old:true})).status,400);assert.equal((await webhook(completed,{live:true})).status,400);
+  assert.equal((await t('/api/me')).data.planId,'trial-enterprise');
+  let r=await webhook(completed);assert.equal(r.status,200,JSON.stringify(r.data));assert.equal((await t('/api/me')).data.planId,'essential');assert.equal((await t('/api/me')).data.capabilities.designer,false);assert.equal((await call('/api/me')).data.planId,'enterprise');
+  assert.equal((await webhook(completed)).data.duplicate,true);
+  assert.equal((await t('/api/billing/portal','POST',{})).status,200);assert.equal(portalCalls,1);
+  assert.equal((await t('/api/billing/checkout','POST',{plan:'essential',interval:'month'})).status,409);
+  subscription.status='past_due';subscription.latest_invoice={...subscription.latest_invoice,id:'in_due',status:'open',amount_paid:0};
+  r=await webhook({id:'evt_fixture_failed',type:'invoice.payment_failed',data:{object:{parent:{subscription_details:{subscription:'sub_fixture'}}}}});assert.equal(r.status,200,JSON.stringify(r.data));assert.equal((await t('/api/me')).data.readOnly,true);assert.equal((await t('/api/clients','POST',{name:'Blocked'})).status,403);assert.equal((await t('/api/billing/portal','POST',{})).status,200);
+  subscription.status='active';subscription.latest_invoice={...subscription.latest_invoice,id:'in_renewed',status:'paid',amount_paid:4900};subscription.items.data[0].current_period_end=period+86400*30;
+  assert.equal((await webhook({id:'evt_fixture_renewed',type:'invoice.paid',data:{object:{parent:{subscription_details:{subscription:'sub_fixture'}}}}})).status,200);assert.equal((await t('/api/me')).data.readOnly,false);
+  // A verified payment must never undo a permanent access revocation.
+  assert.equal((await a('/api/tenants/'+id+'/revoke-access','POST',{confirm:id})).status,200);
+  assert.equal((await webhook({id:'evt_fixture_revoked',type:'customer.subscription.updated',data:{object:{id:'sub_fixture'}}})).status,200);
+  assert.equal((await t('/api/me')).status,401);assert.equal((await db.prepare('SELECT status FROM tenants WHERE id=?').bind(id).first()).status,'revoked');
+  assert.equal((await a('/api/billing/admin')).data.items[0].tenant_status,'revoked');
+ }finally{globalThis.fetch=originalFetch;db.sqlite.close()}
+});

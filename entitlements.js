@@ -42,7 +42,7 @@ export function projectAllowed(policy,model){
 }
 export function subscriptionReadOnly(status,endsAt,today,planId,now=Date.now()){
  if(status!=='active')return true;
- if(planId===TRIAL_PLAN)return trialInfo(endsAt,now).expired;
+ if(planId===TRIAL_PLAN||typeof endsAt==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(endsAt))return trialInfo(endsAt,now).expired;
  // Preserve existing inclusive calendar-day semantics for ordinary contracts.
  return !!(endsAt&&String(endsAt).slice(0,10)<today);
 }
