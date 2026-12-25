@@ -26,10 +26,11 @@ dati fittizi: non collegare clienti, progetti o carte reali.
    - invoice.payment_failed
 4. Copiare il segreto di firma webhook (whsec_...) direttamente nel segreto
    Cloudflare `STRIPE_TEST_WEBHOOK_SECRET`. Ridistribuire se necessario.
-5. In Stripe, configurare il Customer Portal della Sandbox per aggiornare il
-   metodo di pagamento, vedere le fatture e disdire a fine periodo. Non abilitare
-   cambi di piano o quantità nel portale durante questa fase di test; la
-   gestione delle differenze prorata non è inclusa.
+5. Il primo accesso al portale crea una configurazione dedicata Sandbox,
+   senza modificare quella predefinita. Il titolare può aggiornare la carta,
+   consultare fatture, disdire a fine periodo e passare tra i sei prezzi.
+   Cambi immediati con conguaglio Stripe; nessun rimborso automatico.
+   Una modifica non pagata non attribuisce il nuovo piano.
 6. In Vetro Studio, Super Admin > Pagamenti (Sandbox) > Verifica i 6 prezzi.
    Crea una vetreria di collaudo con email fittizia, password unica e prova
    Enterprise. Accedi con il titolare e apri Configurazione > Abbonamento di
@@ -46,6 +47,7 @@ Non modifica l'impostazione globale dell'account Stripe.
 
 Gli accessi e gli abbonamenti dei test sono associati a vetrerie dedicate
 nello stesso database, con identificatori separati. Pagamenti reali, IVA
-effettiva, fatturazione elettronica SDI, promozioni, upgrade/downgrade con
-prorata e riabbonamento dopo una disdetta non sono ancora attivi. Per un nuovo
-ciclo di collaudo dopo la disdetta creare una nuova vetreria Sandbox.
+effettiva, fatturazione elettronica SDI, promozioni non sono ancora attivi. Il riabbonamento dopo una disdetta
+conclusa riusa la stessa vetreria e lo stesso cliente Stripe, conservando lo
+storico. Una disdetta programmata mantiene gli accessi fino alla scadenza.
+I rinnovi sono elaborati dalle fatture pagate, non dal semplice cambio di data.
