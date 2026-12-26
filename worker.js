@@ -1,3 +1,4 @@
+import {receiveSignup,listSignup,changeSignupState} from './commercial-requests.js';
 import {stripeReady,sandboxTenant,stripeSandboxAPI,stripeWebhook} from './stripe-sandbox.js';
 import {TRIAL_PLAN,accessReady,trialWindow,trialInfo} from './access-lifecycle.js';
 import {productionProfilesAPI} from './production-profiles.js';
@@ -31,20 +32,11 @@ async function audit(env,u,action,details=''){await env.DB.prepare('INSERT INTO 
 async function ensureCommercialPlans(db){
  await db.batch(commercialPlans.map(p=>db.prepare('INSERT OR IGNORE INTO plans(id,name,monthly,yearly,max_projects,features) VALUES(?,?,?,?,0,?)').bind(p.id,p.name,p.monthly,p.yearly,JSON.stringify({commercialVersion:2,level:p.level}))));
 }
-async function handle(req,env){const url=new URL(req.url),p=url.pathname,method=req.method;if(!['GET','HEAD','OPTIONS'].includes(method)){const origin=req.headers.get('origin');if(origin&&new URL(origin).host!==url.host)return fail(403,'Origine non autorizzata')} if(method==='OPTIONS')return new Response(null,{status:204});
+async function handle(req,env){const url=new URL(req.url),p=url.pathname,method=req.method;if(!['GET','HEAD','OPTIONS'].includes(method)){const origin=req.headers.get('origin');if(origin){try{if(new URL(origin).host!==url.host)return fail(403,'Origine non autorizzata')}catch{return fail(403,'Origine non autorizzata')}}} if(method==='OPTIONS')return new Response(null,{status:204});
 if(p==='/api/health')return json({ok:true,service:'VetroStudio 3D',time:iso()});
 if(p==='/api/setup-status')return json({needsSetup:false,adminConfigured:!!(env.SUPER_ADMIN_EMAIL&&env.SUPER_ADMIN_PASSWORD)});
 if(p==='/api/bootstrap')return fail(404,'Endpoint disattivato');
-if(p==='/api/signup-request'&&method==='POST'){
- const x=await parse(req),mode=x.mode??'paid',planId=x.plan_id??'essential',email=String(x.email||'').trim().toLowerCase(),company=String(x.company||'').trim();
- if(!['trial','paid'].includes(mode)||!isCommercialPlan(planId))return fail(400,'Piano o modalità non validi');
- if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>200||!company||company.length>160)return fail(400,'Ragione sociale ed email valide sono obbligatorie');
- await accessReady(env.DB);const id=uid();
- await env.DB.batch([
-  env.DB.prepare('INSERT INTO signup_requests(id,company,email,vat,phone,note) VALUES(?,?,?,?,?,?)').bind(id,company,email,textv(x.vat,60),textv(x.phone,80),textv((mode==='trial'?'Prova Enterprise 14 giorni · ':'')+'Piano richiesto: '+commercialPlans.find(p=>p.id===planId).name+' · '+String(x.note||''),500)),
-  env.DB.prepare('INSERT INTO vs_signup_intents(request_id,mode,requested_plan) VALUES(?,?,?)').bind(id,mode,planId)
- ]);return json({ok:true,message:'Richiesta inviata'})
-}
+if(p==='/api/signup-request'&&method==='POST')return receiveSignup(req,env);
 if(p==='/api/login'&&method==='POST'){
  const x=await parse(req),email=String(x.email||'').trim().toLowerCase(),password=String(x.password||'');
  if(!email||!password)return fail(400,'Credenziali richieste');
@@ -206,8 +198,8 @@ if(p.startsWith('/api/technical-accessories')){
 if(p==='/api/me')return json({billingSandbox:u.role==='tenant'&&!!(await sandboxTenant(env.DB,u.tenant_id)),id:u.id,email:u.email,role:u.role,staffRole:u.staff_role||null,capabilities:u.capabilities||null,tenantId:u.tenant_id,tenantName:u.tenant_name,planId:u.plan_id,planName:u.plan_name||null,tenantStatus:u.tenant_status,endsAt:u.ends_at,trial:u.plan_id===TRIAL_PLAN?trialInfo(u.ends_at):null,readOnly:u.role==='tenant'&&subscriptionReadOnly(u.tenant_status,u.ends_at,new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Rome'}),u.plan_id)});
 if(p==='/api/logout'&&method==='POST'){const token=req.headers.get('cookie')?.match(/vs_session=([^;]+)/)?.[1];if(token)await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(token)).run();return json({ok:true},200,{'set-cookie':'vs_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'})}
 if(p==='/api/account/password'&&method==='POST'){if(u.role==='superadmin')return fail(403,'Modifica le credenziali SUPER ADMIN dai segreti Cloudflare');const x=await parse(req);if(typeof x.current!=='string'||typeof x.next!=='string'||x.next.length<12||x.next.length>128)return fail(400,'Password nuova di 12–128 caratteri obbligatoria');const row=await env.DB.prepare('SELECT password_salt,password_hash FROM users WHERE id=?').bind(u.id).first();if(!await safeEqual(await passhash(x.current,row.password_salt),row.password_hash))return fail(403,'Password attuale errata');const [salt,hash]=await setPass(x.next);await env.DB.batch([env.DB.prepare('UPDATE users SET password_salt=?,password_hash=? WHERE id=?').bind(salt,hash,u.id),env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(u.id,await sha(req.headers.get('cookie')?.match(/(?:^|;\s*)vs_session=([^;]+)/)?.[1]||''))]);await audit(env,u,'password.changed');return json({ok:true})}
-if(p==='/api/signup-requests'&&u.role==='superadmin'&&method==='GET'){await accessReady(env.DB);return json({items:(await env.DB.prepare('SELECT r.*,i.mode,i.requested_plan,i.activated_tenant FROM signup_requests r LEFT JOIN vs_signup_intents i ON i.request_id=r.id ORDER BY r.created_at DESC LIMIT 300').all()).results})}
-const signMatch=p.match(/^\/api\/signup-requests\/([\w-]+)$/);if(signMatch&&u.role==='superadmin'&&method==='PATCH'){const x=await parse(req);if(!['pending','reviewed','rejected'].includes(x.status))return fail(400,'Stato non valido');const result=await env.DB.prepare('UPDATE signup_requests SET status=? WHERE id=? AND status<>\'activated\'').bind(x.status,signMatch[1]).run();return result.meta.changes?json({ok:true}):fail(409,'Richiesta non modificabile')}
+if(p==='/api/signup-requests'&&method==='GET'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');return json({items:await listSignup(env.DB)})}
+const signMatch=p.match(/^\/api\/signup-requests\/([\w-]+)$/);if(signMatch&&method==='PATCH'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req);return changeSignupState(env.DB,signMatch[1],x.status,u.id)}
 if(p==='/api/plans'&&method==='GET'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');await ensureCommercialPlans(env.DB);const items=(await env.DB.prepare('SELECT * FROM plans ORDER BY monthly,created_at').all()).results;return json({items:items.map(p=>({...p,commercial:isCommercialPlan(p.id)}))})}
 if(p==='/api/plans'&&method==='POST'){if(u.role!=='superadmin')return fail(403,'Non autorizzato');const x=await parse(req),id=x.id||uid();if(!x.name||id===TRIAL_PLAN)return fail(400,'Piano non valido');await env.DB.prepare('INSERT INTO plans(id,name,monthly,yearly,max_projects,enabled,features) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,monthly=excluded.monthly,yearly=excluded.yearly,max_projects=excluded.max_projects,enabled=excluded.enabled,features=excluded.features').bind(id,textv(x.name,120),num(x.monthly),num(x.yearly),isCommercialPlan(id)?0:num(x.max_projects),x.enabled===false?0:1,JSON.stringify(isCommercialPlan(id)?{commercialVersion:2,level:commercialPlans.find(p=>p.id===id).level}:x.features||{})).run();await audit(env,u,'plan.upsert',id);return json({ok:true,id})}
 if(p==='/api/tenants'&&method==='GET'){

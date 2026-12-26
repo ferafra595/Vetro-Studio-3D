@@ -641,6 +641,64 @@ async function accessAdmin(db,call){
  await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(await hash('admin-session'),'admin',new Date(Date.now()+86400000).toISOString()).run();
  return (p,m='GET',b)=>call(p,m,b,'admin-session');
 }
+test('commercial requests: legacy proxy demo, dedicated intent, deduplication, safe transitions and throttling',async()=>{
+ const {db,call,env}=await fixture();
+ try{
+  const a=await accessAdmin(db,call);
+  // Existing deployments must initialize new tables without touching old rows.
+  db.sqlite.exec("DROP TABLE vs_signup_details; DROP TABLE vs_signup_rate; DROP INDEX vs_signup_email_status");
+  await db.prepare("INSERT INTO signup_requests(id,company,email,note) VALUES('legacy-demo','Storica','legacy@example.test','Piano richiesto: Essential · [SITO WEB] DEMO COMMERCIALE (solo contatto, non attivare) · Periodicità indicativa: annuale · Test')").run();
+  await db.prepare("INSERT INTO vs_signup_intents(request_id,mode,requested_plan) VALUES('legacy-demo','paid','essential')").run();
+  const before=await a('/api/signup-requests');assert.equal(before.data.items[0].mode,'demo');assert.equal(before.data.items[0].billing_interval,'year');
+  const submit=(b)=>call('/api/signup-request','POST',b,null),base={company:'Vetreria QA',email:'qa-commercial@example.test',plan_id:'professional-v2'};
+  const proxyDemo={...base,mode:'paid',note:'[SITO WEB] DEMO COMMERCIALE (solo contatto, non attivare) · Periodicità indicativa: annuale · Dimostrazione'};
+  assert.equal((await submit(proxyDemo)).status,200);
+  const duplicate=await Promise.all([submit({...proxyDemo,email:base.email.toUpperCase(),company:'Duplicata'}),submit({...proxyDemo,plan_id:'essential'})]);assert.ok(duplicate.every(x=>x.status===200));assert.deepEqual(duplicate[0].data,duplicate[1].data);
+  assert.equal((await submit({...base,mode:'trial',note:'[SITO WEB] PROVA GRATUITA · Periodicità indicativa: mensile ·'})).status,200);
+  assert.equal((await submit({...base,mode:'paid',billing_interval:'year',source:'web'})).status,200);
+  assert.equal((await submit({...base,mode:'demo',email:'native@example.test'})).status,200);
+  const list=(await a('/api/signup-requests')).data.items;
+  const same=list.filter(r=>r.email===base.email);assert.equal(same.length,3);assert.deepEqual(same.map(r=>r.mode).sort(),['demo','paid','trial']);
+  const demo=same.find(r=>r.mode==='demo'),paid=same.find(r=>r.mode==='paid'),trial=same.find(r=>r.mode==='trial');
+  assert.equal(demo.company,base.company);assert.equal(demo.requested_plan,'professional-v2');assert.equal(demo.source,'web');assert.equal(demo.billing_interval,'year');assert.equal(trial.billing_interval,'month');assert.equal(paid.billing_interval,'year');
+  const activation={mode:'trial',plan_id:'professional-v2',name:'QA',email:base.email,password:'Strong-test-1234'};
+  assert.equal((await a('/api/tenants','POST',{...activation,request_id:demo.id})).status,409);
+  assert.equal((await a('/api/tenants','POST',{...activation,request_id:paid.id})).status,409);
+  assert.equal((await call('/api/signup-requests')).status,403);
+  assert.equal((await call('/api/signup-requests/'+demo.id,'PATCH',{status:'closed'})).status,403);
+  assert.equal((await a('/api/signup-requests/'+demo.id,'PATCH',{status:'reviewed'})).status,200);
+  assert.equal((await a('/api/signup-requests/'+demo.id,'PATCH',{status:'closed'})).status,200);
+  assert.equal((await a('/api/signup-requests/'+demo.id,'PATCH',{status:'pending'})).status,409);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM audit WHERE action='signup.status_changed'").first()).n,2);
+  assert.equal((await a('/api/tenants','POST',{...activation,request_id:trial.id})).status,200);
+  const after=(await a('/api/signup-requests')).data.items;
+  assert.equal(after.find(r=>r.id===trial.id).status,'activated');
+  assert.equal(after.find(r=>r.id===demo.id).status,'closed');
+  assert.equal(after.find(r=>r.id===paid.id).status,'pending');
+  assert.equal((await submit({...base,mode:'trial'})).status,200);
+  assert.equal((await a('/api/signup-requests')).data.items.filter(r=>r.email===base.email&&r.mode==='trial').length,1);
+  assert.equal((await submit({...base,mode:'demo',website:'spam'})).status,400);
+  assert.equal((await submit({...base,mode:'unknown'})).status,400);
+  assert.equal((await submit({...base,company:{text:'invalid'}})).status,400);
+  assert.equal((await submit({...base,note:'x'.repeat(6500)})).status,413);
+  const request=(headers,body)=>worker.fetch(new Request('https://vetrostudio.test/api/signup-request',{method:'POST',headers,body}),env);
+  assert.equal((await request({'content-type':'text/plain'},'{}')).status,415);
+  assert.equal((await request({'content-type':'application/json','origin':'https://foreign.example'},JSON.stringify(base))).status,403);
+  assert.equal((await request({'content-type':'application/json','origin':'null'},JSON.stringify(base))).status,403);
+  assert.equal((await request({'content-type':'application/json','origin':'http://vetrostudio.test'},JSON.stringify(base))).status,403);
+  const spam={...base,email:'rate@example.test',mode:'demo'};for(let i=0;i<8;i++)assert.equal((await submit(spam)).status,200);
+  assert.equal((await submit(spam)).status,429);
+  assert.equal((await a('/api/signup-requests')).data.items.filter(r=>r.email===spam.email).length,1);
+  const slot=Math.floor(Date.now()/600000),ip='192.0.2.42',ipBucket='ip:'+await hash('signup-ip:'+ip)+':'+slot;
+  await db.prepare('INSERT INTO vs_signup_rate(bucket,attempts,expires_at) VALUES(?,?,?)').bind(ipBucket,60,(slot+1)*600).run();
+  assert.equal((await request({'content-type':'application/json','cf-connecting-ip':ip},JSON.stringify({...base,email:'ip-limit@example.test'}))).status,429);
+  await db.prepare('UPDATE vs_signup_rate SET attempts=300 WHERE bucket=?').bind('global:'+slot).run();
+  assert.equal((await submit({...base,email:'global-limit@example.test'})).status,429);
+  const rows=(await db.prepare('SELECT bucket FROM vs_signup_rate').all()).results;assert.ok(rows.every(r=>!r.bucket.includes('@')&&!r.bucket.includes(ip)));
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM tenants WHERE id IN ('ta','tb') AND status='active'").first()).n,2);
+ }finally{db.sqlite.close()}
+});
+
 test('trial signup, manual activation, exact expiry, read-only and conversion preserve tenant history',async()=>{
  const {db,call,env}=await fixture();
  try{

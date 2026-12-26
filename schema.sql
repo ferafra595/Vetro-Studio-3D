@@ -80,3 +80,9 @@ CREATE TABLE IF NOT EXISTS vs_stripe_sandbox_paid(tenant_id TEXT PRIMARY KEY,sub
 CREATE TABLE IF NOT EXISTS vs_stripe_sandbox_invoices(invoice_id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,subscription_id TEXT NOT NULL,price_id TEXT NOT NULL,period_end TEXT NOT NULL,amount INTEGER NOT NULL,recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS vs_stripe_sandbox_archive(subscription_id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,price_id TEXT,period_end TEXT,invoice_id TEXT,invoice_paid INTEGER NOT NULL,archived_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS vs_stripe_sandbox_config(name TEXT PRIMARY KEY,value TEXT NOT NULL);
+
+-- Commercial intake, additive migration: legacy trial/paid intents are preserved.
+CREATE TABLE IF NOT EXISTS vs_signup_details(request_id TEXT PRIMARY KEY,intent TEXT NOT NULL CHECK(intent IN ('trial','paid','demo')),source TEXT NOT NULL CHECK(source IN ('web','app')),billing_interval TEXT CHECK(billing_interval IN ('month','year')),FOREIGN KEY(request_id) REFERENCES signup_requests(id));
+CREATE TABLE IF NOT EXISTS vs_signup_rate(bucket TEXT PRIMARY KEY,attempts INTEGER NOT NULL,expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS vs_signup_rate_expiry ON vs_signup_rate(expires_at);
+CREATE INDEX IF NOT EXISTS vs_signup_email_status ON signup_requests(lower(email),status);
