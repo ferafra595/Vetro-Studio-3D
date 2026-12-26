@@ -771,7 +771,38 @@ test('Stripe Sandbox: six mapped prices, isolated test tenant, signed paid webho
   assert.equal((await webhook(event('scheduled'))).status,200);assert.equal((await t('/api/billing/status')).data.cancel_at_end,true);assert.equal((await t('/api/me')).data.readOnly,false);
   subscription.cancel_at_period_end=false;
   assert.equal((await webhook(event('unscheduled'))).status,200);assert.equal((await t('/api/billing/status')).data.cancel_at_end,false);
-  subscription.status='past_due';subscription.latest_invoice={...subscription.latest_invoice,id:'in_due',status:'open',amount_paid:0};
+  // The next billing cycle starts and Stripe has not finalized its invoice.
+  const renewalEnd=period+86400*30,paidUntil=new Date(period*1000).toISOString(),graceUntil=new Date((period+86400)*1000).toISOString();
+  subscription.items.data[0].current_period_start=period;
+  subscription.items.data[0].current_period_end=renewalEnd;
+  // Subscription can advance before the invoice appears.
+  assert.equal((await webhook(event('cycle_transition'))).status,200);
+  assert.equal((await t('/api/billing/status')).data.billing_status,'renewal_processing');
+  subscription.latest_invoice={id:'in_due',livemode:false,status:'draft',billing_reason:'subscription_cycle',collection_method:'charge_automatically',auto_advance:true,currency:'eur',amount_paid:0,attempted:false,attempt_count:0,lines:{data:[{pricing:{price_details:{price:professional.price}},currency:'eur',amount:9900,period:{start:period,end:renewalEnd}}]}};
+  assert.equal((await webhook(event('draft','invoice.created'))).status,200);
+  let grace=(await t('/api/billing/status')).data;
+  assert.equal(grace.billing_status,'renewal_processing');assert.equal(grace.grace_until,graceUntil);assert.equal(grace.paid_until,paidUntil);assert.equal(grace.history.length,2);
+  assert.equal((await t('/api/me')).data.endsAt,graceUntil);assert.equal((await t('/api/me')).data.readOnly,false);
+  assert.equal((await t('/api/clients','POST',{name:'Rinnovo in elaborazione'})).status,200);
+  assert.equal((await webhook(event('draft_again'))).status,200);assert.equal((await t('/api/billing/status')).data.grace_until,graceUntil);
+  const {subscriptionReadOnly}=await import('../entitlements.js');
+  assert.equal(subscriptionReadOnly('active',graceUntil,'2099-01-01','professional-v2',Date.parse(graceUntil)-1),false);
+  assert.equal(subscriptionReadOnly('active',graceUntil,'2099-01-01','professional-v2',Date.parse(graceUntil)),true);
+  const realNow=Date.now;
+  try{
+   Date.now=()=>Date.parse(graceUntil);
+   assert.equal((await t('/api/me')).data.readOnly,true);
+   assert.equal((await t('/api/clients','POST',{name:'Grace expired'})).status,403);
+   assert.equal((await t('/api/billing/status')).data.billing_status,'renewal_expired');
+  }finally{Date.now=realNow}
+
+  subscription.latest_invoice.status='open';subscription.latest_invoice.attempted=true;subscription.latest_invoice.attempt_count=1;
+  assert.equal((await webhook(event('finalized','invoice.finalized'))).status,200);assert.equal((await t('/api/billing/status')).data.billing_status,'renewal_processing');
+  // A payment failure must immediately stop grace, even before status flips.
+  assert.equal((await webhook(event('failed_before_status','invoice.payment_failed'))).status,200);
+  assert.equal((await t('/api/me')).data.readOnly,true);assert.equal((await t('/api/me')).data.endsAt,paidUntil);assert.equal((await t('/api/billing/status')).data.grace_until,null);
+  assert.equal((await webhook(event('late_finalized','invoice.finalized'))).status,200);assert.equal((await t('/api/me')).data.readOnly,true);assert.equal((await t('/api/billing/status')).data.billing_status,'past_due');
+  subscription.status='past_due';
   r=await webhook({id:'evt_fixture_failed',type:'invoice.payment_failed',data:{object:{parent:{subscription_details:{subscription:'sub_fixture'}}}}});assert.equal(r.status,200,JSON.stringify(r.data));assert.equal((await t('/api/me')).data.readOnly,true);assert.equal((await t('/api/clients','POST',{name:'Blocked'})).status,403);assert.equal((await t('/api/billing/portal','POST',{})).status,200);
   subscription.status='active';subscription.latest_invoice={...subscription.latest_invoice,id:'in_renewed',status:'paid',amount_paid:9900,lines:{data:[{pricing:{price_details:{price:professional.price}},currency:'eur',amount:9900,period:{end:period+86400*30}}]}};subscription.items.data[0].current_period_end=period+86400*30;
   assert.equal((await webhook({id:'evt_fixture_renewed',type:'invoice.paid',data:{object:{parent:{subscription_details:{subscription:'sub_fixture'}}}}})).status,200);assert.equal((await t('/api/me')).data.readOnly,false);

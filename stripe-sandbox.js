@@ -59,7 +59,14 @@ async function paidState(db,row,company){
  if(!row.subscription_id||!row.invoice_id||!row.period_end||row.billing_status!=='active'||choiceByPrice(row.price_id)?.plan!==company?.plan_id||row.period_end!==company?.ends_at)return null;
  return {tenant_id:row.tenant_id,subscription_id:row.subscription_id,price_id:row.price_id,period_end:row.period_end,invoice_id:row.invoice_id,cancel_at_end:0};
 }
-function view(row,paid){const c=choiceByPrice(row.price_id),effective=choiceByPrice(paid?.price_id);return {tenant_id:row.tenant_id,plan:c?.plan||null,interval:c?.interval||null,paid_plan:effective?.plan||null,paid_interval:effective?.interval||null,paid_until:paid?.period_end||null,cancel_at_end:!!paid?.cancel_at_end,checkout_status:row.checkout_status,billing_status:row.billing_status,period_end:row.period_end,invoice_paid:row.invoice_paid,updated_at:row.updated_at,hasSubscription:!!row.subscription_id,hasCustomer:!!row.customer_id,canCheckout:!row.subscription_id||terminal(row.billing_status)}}
+const RENEWAL_GRACE_MS=24*60*60*1000;
+const graceDeadline=paid=>{const time=Date.parse(paid?.period_end);return Number.isFinite(time)?new Date(time+RENEWAL_GRACE_MS).toISOString():null};
+function view(row,paid){
+ const c=choiceByPrice(row.price_id),effective=choiceByPrice(paid?.price_id);
+ const grace=row.billing_status==='renewal_processing'?graceDeadline(paid):null;
+ const expired=grace&&Date.parse(grace)<=Date.now();
+ return {tenant_id:row.tenant_id,plan:c?.plan||null,interval:c?.interval||null,paid_plan:effective?.plan||null,paid_interval:effective?.interval||null,paid_until:paid?.period_end||null,grace_until:grace,cancel_at_end:!!paid?.cancel_at_end,checkout_status:row.checkout_status,billing_status:expired?'renewal_expired':row.billing_status,period_end:row.period_end,invoice_paid:row.invoice_paid,updated_at:row.updated_at,hasSubscription:!!row.subscription_id,hasCustomer:!!row.customer_id,canCheckout:!row.subscription_id||terminal(row.billing_status)}
+}
 async function portalConfiguration(env){
  const db=env.DB,name='plans-v1';
  const cached=await db.prepare('SELECT value FROM vs_stripe_sandbox_config WHERE name=?').bind(name).first();
@@ -84,7 +91,7 @@ export async function stripeSandboxAPI(req,env,u,staffRole){
   if(u.role!=='superadmin')return fail(403,'Non autorizzato');
   const rows=(await db.prepare("SELECT b.*,t.name,t.status,t.plan_id,t.ends_at FROM vs_stripe_sandbox b JOIN tenants t ON t.id=b.tenant_id ORDER BY b.updated_at DESC LIMIT 200").all()).results;
   const invoices=(await db.prepare("SELECT i.price_id,i.period_end,i.amount,i.recorded_at,t.name FROM vs_stripe_sandbox_invoices i JOIN vs_stripe_sandbox b ON b.tenant_id=i.tenant_id JOIN tenants t ON t.id=i.tenant_id ORDER BY i.recorded_at DESC,i.rowid DESC LIMIT 100").all()).results;
-  return json({mode:'sandbox',configured:stripeConfigured(env),prices:catalog(),items:await Promise.all(rows.map(async r=>({...view(r,await paidState(db,r,r)),name:r.name,tenant_status:r.status,active_plan:r.plan_id}))),invoices:invoices.map(i=>({...i,plan:choiceByPrice(i.price_id)?.plan,interval:choiceByPrice(i.price_id)?.interval}))})
+  return json({mode:'sandbox',configured:stripeConfigured(env),prices:catalog(),items:await Promise.all(rows.map(async r=>{const v=view(r,await paidState(db,r,r));return {...v,name:r.name,tenant_status:r.status==='active'&&v.billing_status==='renewal_expired'?'paused':r.status,active_plan:r.plan_id}})),invoices:invoices.map(i=>({...i,plan:choiceByPrice(i.price_id)?.plan,interval:choiceByPrice(i.price_id)?.interval}))})
  }
  if(p==='/api/billing/verify'&&m==='POST'){
   if(u.role!=='superadmin')return fail(403,'Non autorizzato');if(!stripeConfigured(env))return fail(503,'Configura i due segreti Stripe di test su Cloudflare.');
@@ -166,7 +173,7 @@ export async function verifyStripeSignature(raw,header,secret,now=Date.now()){
  for(const sig of sigs){if(!/^[a-f0-9]{64}$/i.test(sig||''))continue;const bytes=Uint8Array.from(sig.match(/../g),s=>parseInt(s,16));if(await crypto.subtle.verify('HMAC',k,bytes,enc.encode(t+'.'+raw)))return true}
  return false;
 }
-const evtTypes=new Set(['checkout.session.completed','checkout.session.expired','customer.subscription.created','customer.subscription.updated','customer.subscription.deleted','invoice.paid','invoice.payment_failed']);
+const evtTypes=new Set(['checkout.session.completed','checkout.session.expired','customer.subscription.created','customer.subscription.updated','customer.subscription.deleted','invoice.created','invoice.finalized','invoice.paid','invoice.payment_failed']);
 function subFromInvoice(o){return o.parent?.subscription_details?.subscription||o.subscription||null}
 function subIdOf(o,type){return type.startsWith('customer.subscription.')?o.id:type.startsWith('invoice.')?subFromInvoice(o):o.subscription}
 export async function stripeWebhook(req,env){
@@ -224,17 +231,27 @@ export async function stripeWebhook(req,env){
    if(all.has_more)throw Error('Fattura con troppe righe da verificare');
    lines=all.data||[];
   }
-  const matchingLine=lines.some(l=>{
+  const matchesLine=l=>{
    const price=l.pricing?.price_details?.price??l.price?.id;
    const owner=l.parent?.subscription_item_details?.subscription_item??l.subscription_item;
    return price===c.price&&Number(l.period?.end)===end&&Number(l.amount)>=0&&l.currency==='eur'&&(!owner||owner===item.id);
-  });
-  const invoiceValid=stripeId(invoice?.id,'in_')&&invoice.status==='paid'&&invoice.livemode===false&&invoice.currency==='eur'&&Number.isSafeInteger(invoice.amount_paid)&&invoice.amount_paid>=0&&(!invoice.customer||invoice.customer===sub.customer)&&(!subFromInvoice(invoice)||subFromInvoice(invoice)===sub.id);
+  };
+  const matchingLine=lines.some(matchesLine);
+  const invoiceOwned=stripeId(invoice?.id,'in_')&&invoice.livemode===false&&invoice.currency==='eur'&&(!invoice.customer||invoice.customer===sub.customer)&&(!subFromInvoice(invoice)||subFromInvoice(invoice)===sub.id);
+  const invoiceValid=invoiceOwned&&invoice.status==='paid'&&Number.isSafeInteger(invoice.amount_paid)&&invoice.amount_paid>=0;
   const proof=!!samePaid||matchingLine&&(!row.subscription_id?invoice.amount_paid>=c.amount:invoice.id!==previous?.invoice_id);
   const paid=!!(sub.status==='active'&&invoiceValid&&proof&&period&&end*1000>Date.now());
   const keepPrevious=!!(!paid&&previous&&previous.price_id!==c.price&&Date.parse(previous.period_end)>Date.now()&&['active','past_due'].includes(sub.status)&&!terminal(row.billing_status));
   const paidBefore=!!previous||row.billing_status==='active'||!!row.period_end;
-  const billingStatus=paid?'active':sub.status==='active'?'payment_pending':String(sub.status||'unknown');
+  // The access deadline may have a strictly bounded renewal grace; the paid
+  // ledger and history never advance until the new invoice is actually paid.
+  const graceUntil=graceDeadline(previous);
+  const failedCurrent=(evt.type==='invoice.payment_failed'&&(!o.id||o.id===invoice?.id))||(row.billing_status==='past_due'&&row.invoice_id===invoice?.id);
+  const pendingCycle=invoiceOwned&&invoice.id!==previous?.invoice_id&&invoice.billing_reason==='subscription_cycle'&&invoice.collection_method==='charge_automatically'&&invoice.auto_advance!==false&&['draft','open'].includes(invoice.status)&&lines.some(l=>matchesLine(l)&&Number(l.period?.start)*1000===Date.parse(previous?.period_end));
+  // Stripe can advance the subscription just before its new invoice is visible.
+  const cycleTransition=invoiceValid&&invoice.id===previous?.invoice_id&&Number(item.current_period_start)*1000===Date.parse(previous?.period_end);
+  const ordinaryRenewal=!!(!paid&&previous&&previous.price_id===c.price&&c.plan===company.plan_id&&company.status==='active'&&['active','renewal_processing'].includes(row.billing_status)&&!previous.cancel_at_end&&!sub.cancel_at_period_end&&sub.status==='active'&&!failedCurrent&&(pendingCycle||cycleTransition)&&end*1000>Date.parse(previous.period_end)&&graceUntil&&Date.parse(graceUntil)>Date.now());
+  const billingStatus=paid?'active':ordinaryRenewal?'renewal_processing':sub.status==='active'?(failedCurrent&&!keepPrevious?'past_due':'payment_pending'):String(sub.status||'unknown');
   // Compare-and-swap guards concurrent deliveries; Stripe retries HTTP 503.
   const statements=[db.prepare("UPDATE vs_stripe_sandbox SET subscription_id=?,customer_id=?,price_id=?,checkout_status='complete',checkout_url=NULL,billing_status=?,period_end=?,invoice_id=?,invoice_paid=?,revision=revision+1,updated_at=? WHERE tenant_id=? AND revision=? AND (subscription_id IS NULL OR subscription_id=?) AND EXISTS(SELECT 1 FROM tenants t WHERE t.id=vs_stripe_sandbox.tenant_id AND t.status IN ('active','paused'))").bind(sub.id,sub.customer,c.price,billingStatus,period,row.invoice_id===invoice?.id?row.invoice_id:invoice?.id||null,Number(invoice?.amount_paid)||0,iso(),row.tenant_id,row.revision,sub.id),
    db.prepare("INSERT OR IGNORE INTO vs_stripe_sandbox_events(id,tenant_id,event_type) SELECT ?,?,? WHERE changes()>0").bind(evt.id,row.tenant_id,evt.type)];
@@ -251,8 +268,14 @@ export async function stripeWebhook(req,env){
    statements.push(db.prepare("INSERT OR IGNORE INTO vs_stripe_sandbox_invoices(invoice_id,tenant_id,subscription_id,price_id,period_end,amount) SELECT ?,?,?,?,?,? WHERE "+guard).bind(invoice.id,row.tenant_id,sub.id,c.price,period,invoice.amount_paid,...guardArgs));
    statements.push(db.prepare("UPDATE tenants SET plan_id=?,ends_at=?,status='active' WHERE id=? AND status IN ('active','paused') AND "+guard).bind(c.plan,period,row.tenant_id,...guardArgs));
    statements.push(db.prepare("UPDATE vs_access_trials SET converted_at=?,converted_plan=? WHERE tenant_id=? AND converted_at IS NULL AND changes()>0").bind(iso(),c.plan,row.tenant_id));
-  }else if(paidBefore&&!keepPrevious&&company.plan_id!==TRIAL_PLAN){
-   statements.push(db.prepare("UPDATE tenants SET status='paused' WHERE id=? AND status IN ('active','paused') AND "+guard).bind(row.tenant_id,...guardArgs));
+  }else if(ordinaryRenewal){
+   // Anchor to the last paid period end, never to the latest webhook time.
+   statements.push(db.prepare("UPDATE tenants SET ends_at=? WHERE id=? AND status='active' AND plan_id=? AND "+guard).bind(graceUntil,row.tenant_id,c.plan,...guardArgs));
+  }else if(paidBefore&&company.plan_id!==TRIAL_PLAN){
+   // A definite failure, cancellation, or unverified period removes any grace.
+   // Preserve the prior paid plan on an unpaid plan change, but never its grace.
+   const restore=previous&&choiceByPrice(previous.price_id)?.plan===company.plan_id?previous.period_end:null;
+   statements.push(db.prepare("UPDATE tenants SET status=CASE WHEN ?=1 THEN status ELSE 'paused' END,ends_at=COALESCE(?,ends_at) WHERE id=? AND status IN ('active','paused') AND "+guard).bind(keepPrevious?1:0,restore,row.tenant_id,...guardArgs));
   }
   const result=await db.batch(statements);if(!result[0].meta.changes)return fail(503,'Aggiornamento concorrente, riprovare');
   return json({ok:true})

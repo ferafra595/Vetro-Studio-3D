@@ -22,6 +22,8 @@ dati fittizi: non collegare clienti, progetti o carte reali.
    - customer.subscription.created
    - customer.subscription.updated
    - customer.subscription.deleted
+   - invoice.created
+   - invoice.finalized
    - invoice.paid
    - invoice.payment_failed
 4. Copiare il segreto di firma webhook (whsec_...) direttamente nel segreto
@@ -51,3 +53,13 @@ effettiva, fatturazione elettronica SDI, promozioni non sono ancora attivi. Il r
 conclusa riusa la stessa vetreria e lo stesso cliente Stripe, conservando lo
 storico. Una disdetta programmata mantiene gli accessi fino alla scadenza.
 I rinnovi sono elaborati dalle fatture pagate, non dal semplice cambio di data.
+
+## Rinnovo in elaborazione
+
+Una fattura di rinnovo ordinario in bozza o in elaborazione senza un fallimento confermato, sullo stesso
+prezzo di un abbonamento già pagato e attivo, conserva l’accesso fino a 24 ore
+dopo l’ultimo periodo pagato. La scadenza tecnica di accesso può essere
+temporaneamente estesa, ma il registro dei periodi pagati e delle fatture resta
+invariato. Eventi ripetuti non prorogano la tolleranza. Un pagamento fallito,
+una disdetta effettiva o una fattura non verificata interrompe la tolleranza;
+non è applicata agli upgrade, ai nuovi abbonamenti o alle vetrerie reali.
